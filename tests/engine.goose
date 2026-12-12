@@ -1,6 +1,6 @@
 // The engine seam and the null engine, and finding what to evaluate.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.4.0";
+import loon from "nicodes/loon@v0.5.0";
 import .support;
 import os;
 import std;
