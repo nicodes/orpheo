@@ -1,0 +1,48 @@
+name: Build and test
+
+run-name: "${{ case(github.event.pull_request.draft == true, format('Draft PR #{0} · ', github.event.pull_request.number), '') }}${{ github.event.pull_request.title || github.event.head_commit.message || github.ref_name }}"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-test-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MISE_LOCKED: "true"
+
+jobs:
+  checks:
+    if: "${{ (github.event.pull_request.draft != true) }}"
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}Build and test (${{ matrix.target }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: Linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: Linux-arm64
+          - runner: macos-15-intel
+            target: Darwin-x86_64
+          - runner: macos-15
+            target: Darwin-arm64
+          - runner: windows-2025
+            target: Windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - run: mise run build
+      - run: mise run test

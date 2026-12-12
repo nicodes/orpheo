@@ -1,0 +1,77 @@
+min_version = "2026.11.7"
+
+[tools]
+cmake = "4.1.2"
+ninja = "1.13.1"
+python = "3.13.11"
+
+[settings]
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"]
+task.run_auto_install = false
+
+[env]
+GOOSE_HOME = "{{config_root}}/.artifacts/goose"
+PYTHONUTF8 = "1"
+PYTHONDONTWRITEBYTECODE = "1"
+_.path = ["{{config_root}}/.artifacts/goose-build"]
+
+[tasks.help]
+description = "List the implemented commands"
+run = "mise tasks ls"
+
+[tasks.setup]
+description = "Build the pinned Goose compiler, fetch Loon and Aukio, write their platform files and install the PTY test dependency"
+run = [
+  "mise install --locked",
+  "python tools/setup_goose.py",
+  "python tools/platforms.py {{os()}}",
+  "goose fetch app/main.goose",
+  "python -m pip install --quiet --require-hashes --target .artifacts/pty-python -r tests/requirements.txt",
+]
+
+[tasks.build]
+description = "Build the native orpheo executable into .artifacts/build and check that it runs"
+run = "python tools/build.py"
+
+[tasks.fmt]
+description = "Format the Goose sources"
+run = "goose format ."
+
+[tasks.test]
+description = "Run every test group against the current build"
+run = [
+  { task = "test:lint" },
+  { task = "test:unit" },
+  { task = "test:security" },
+  { task = "test:e2e" },
+]
+
+[tasks."test:lint"]
+description = "Check Goose formatting, the headless boundary, the README digest, and that the app and every test program type-check"
+run = [
+  "goose format --check .",
+  "python tools/check_boundaries.py",
+  "python tools/check_readme.py",
+  "goose check --offline app/main.goose",
+  "goose check --offline tests/engine.goose",
+  "goose check --offline tests/reducer.goose",
+  "goose check --offline tests/workspace.goose",
+  "goose check --offline tests/security.goose",
+]
+
+[tasks."test:unit"]
+description = "Run the engine seam, reducer, workspace and view checks headlessly"
+run = [
+  "goose run --offline --debug tests/engine.goose",
+  "goose run --offline --debug tests/reducer.goose",
+  "goose run --offline --debug tests/workspace.goose",
+]
+
+[tasks."test:security"]
+description = "Check that file access stays inside the workspace and never overwrites when creating"
+run = "goose run --offline --debug tests/security.goose"
+
+[tasks."test:e2e"]
+description = "Drive the built executable: the command line, then journeys in a pseudo-terminal on POSIX and ConPTY on Windows"
+run = ["python tests/test_cli.py", "python tests/test_tui.py", "python tests/test_conpty.py"]

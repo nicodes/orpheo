@@ -1,0 +1,320 @@
+"""Drive the built Orpheo in a POSIX pseudo-terminal, as a user would. The journeys assert on what is on screen and
+on disk, never on positions, so the placeholder layout can change without touching them."""
+
+import codecs
+import os
+from pathlib import Path
+import select
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from harness import (ALT_DOT, ALT_ENTER, BINARY, CTRL_DOT, CTRL_ENTER, CTRL_N, CTRL_Q, CTRL_S, CTRL_T, DOWN, ESCAPE,
+                     F2, F5, FIRST, PAGE_UP, ROOT, SECOND, TAB, UP, workspace)
+
+if os.name != 'nt':
+    import fcntl
+    import pty
+    import termios
+
+    sys.path.insert(0, str(ROOT / '.artifacts/pty-python'))
+    import pyte
+
+
+class Terminal:
+    """Orpheo in a pseudo-terminal, behind tests/pty_session.py, which reports its exit status and whether it put
+    the terminal's modes back."""
+
+    def __init__(self, *args, cwd, columns=80, rows=24):
+        self.master, self.slave = pty.openpty()
+        self.screen = pyte.Screen(columns, rows)
+        self.stream = pyte.Stream(self.screen)
+        self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        self.raw = bytearray()
+        self.reports = bytearray()
+        self.resize(columns, rows)
+
+        def attach_terminal():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        self.report, reply = os.pipe()
+        release, self.release = os.pipe()
+        env = dict(os.environ, TERM='xterm-256color')
+        for name in ('WT_SESSION', 'TERM_PROGRAM', 'KITTY_WINDOW_ID', 'VTE_VERSION', 'TMUX'):
+            env[name] = ''
+        try:
+            self.process = subprocess.Popen(
+                [sys.executable, ROOT / 'tests/pty_session.py', str(reply), str(release), BINARY, *args],
+                stdin=self.slave, stdout=self.slave, stderr=self.slave, cwd=cwd,
+                preexec_fn=attach_terminal, pass_fds=(reply, release), env=env)
+        except BaseException:
+            for descriptor in (self.master, self.slave, self.report, self.release):
+                os.close(descriptor)
+            raise
+        finally:
+            os.close(reply)
+            os.close(release)
+
+    def __enter__(self):
+        try:
+            self.child = self.wait_for_report()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        try:
+            if self.process.poll() is None:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    self.process.kill()
+                self.process.wait(timeout=5)
+        finally:
+            for descriptor in (self.master, self.slave, self.report, self.release):
+                os.close(descriptor)
+
+    def resize(self, columns, rows):
+        self.screen.resize(lines=rows, columns=columns)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+
+    def send(self, text):
+        os.write(self.master, text.encode())
+        # Keys a human types arrive apart; an Escape followed at once by text would read as Alt.
+        time.sleep(0.03)
+
+    def pump(self, timeout=.05):
+        if not select.select([self.master], [], [], timeout)[0]:
+            return False
+        try:
+            data = os.read(self.master, 65536)
+        except OSError:
+            return False
+        if not data:
+            return False
+        self.raw.extend(data)
+        self.stream.feed(self.decoder.decode(data))
+        return True
+
+    def display(self):
+        return '\n'.join(self.screen.display)
+
+    def contains(self, text, seconds=15):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.pump()
+            if text in self.display():
+                return
+            if self.process.poll() is not None:
+                break
+        raise AssertionError(f'Missing {text!r}, exit {self.process.poll()}:\n{self.display()}')
+
+    def lacks(self, text, seconds=0.5):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.pump()
+        if text in self.display():
+            raise AssertionError(f'Unexpected {text!r}:\n{self.display()}')
+
+    def wait_for_report(self):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            newline = self.reports.find(b'\n')
+            if newline >= 0:
+                value = int(self.reports[:newline])
+                del self.reports[:newline + 1]
+                return value
+            self.pump()
+            if select.select([self.report], [], [], 0)[0]:
+                data = os.read(self.report, 128)
+                if not data:
+                    break
+                self.reports.extend(data)
+        raise AssertionError(f'Orpheo did not report its state: {self.raw[-500:]!r}\n{self.display()}')
+
+    def restored(self, status=0):
+        exit_code = self.wait_for_report()
+        restored_mode = self.wait_for_report()
+        while self.pump(0):
+            pass
+        if exit_code != status:
+            raise AssertionError(f'Orpheo exited {exit_code}: {self.raw[-500:]!r}')
+        if not restored_mode:
+            raise AssertionError(f'Terminal mode was not restored: {self.raw[-700:]!r}')
+        for sequence in (b'\x1b[?1049l', b'\x1b[<u', b'\x1b[?25h'):
+            if sequence not in self.raw:
+                raise AssertionError(f'Missing terminal restoration sequence {sequence!r}')
+        os.write(self.release, b'1')
+        self.process.wait(timeout=5)
+
+
+def open_first(terminal):
+    """Open a.strudel, the first file, from the file list."""
+    terminal.contains('a.strudel')
+    terminal.contains('b.strudel')
+    terminal.send('\r')
+    terminal.contains('opened a.strudel')
+    terminal.contains('note("c e g")')
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX PTY journeys run on Linux and macOS')
+class Journeys(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix='orpheo-tui-')
+        self.addCleanup(self.folder.cleanup)
+        self.path = Path(self.folder.name)
+        workspace(self.path)
+
+    def test_start_lists_pattern_files_and_starts_the_engine(self):
+        with Terminal(cwd=self.path) as terminal:
+            terminal.contains('a.strudel')
+            terminal.contains('b.strudel')
+            terminal.contains('null engine ready')
+            terminal.contains('running')
+            terminal.lacks('.hidden')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_edit_evaluate_hush_and_save(self):
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            open_first(terminal)
+            terminal.send('x')
+            terminal.contains('(modified)')
+            # Ctrl+Enter evaluates the block at the caret: the first line only, since a blank line follows it.
+            terminal.send(CTRL_ENTER)
+            terminal.contains('eval #1 block lines 1-1')
+            terminal.contains('): xs("bd sd")')
+            terminal.send(CTRL_DOT)
+            terminal.contains('hush')
+            # The fallbacks for terminals without the kitty keyboard protocol.
+            terminal.send(DOWN + DOWN)
+            terminal.send(ALT_ENTER)
+            terminal.contains('eval #2 block lines 3-4')
+            terminal.send(F5)
+            terminal.contains('eval #3 document lines 1-4')
+            terminal.send(ALT_DOT)
+            terminal.send(CTRL_S)
+            terminal.contains('saved a.strudel')
+            terminal.lacks('(modified)')
+            self.assertEqual((self.path / 'a.strudel').read_bytes(), ('x' + FIRST).encode())
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_quit_with_unsaved_changes_asks_and_can_cancel_save_or_discard(self):
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            open_first(terminal)
+            terminal.send('1')
+            terminal.send(CTRL_Q)
+            terminal.contains('Unsaved changes in a.strudel')
+            terminal.send(ESCAPE)
+            terminal.lacks('Unsaved changes')
+            terminal.send('2')
+            terminal.send(CTRL_Q)
+            terminal.contains('Unsaved changes in a.strudel')
+            terminal.send('y')
+            terminal.restored()
+        self.assertEqual((self.path / 'a.strudel').read_bytes(), ('12' + FIRST).encode())
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            open_first(terminal)
+            terminal.send('3')
+            # Ctrl+C asks too.
+            terminal.send('\x03')
+            terminal.contains('Unsaved changes in a.strudel')
+            terminal.send('n')
+            terminal.restored()
+        self.assertEqual((self.path / 'a.strudel').read_bytes(), ('12' + FIRST).encode())
+
+    def test_quit_without_changes_does_not_ask(self):
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            open_first(terminal)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_switching_files_with_unsaved_changes(self):
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            open_first(terminal)
+            terminal.send('z')
+            terminal.send(TAB + TAB)  # editor -> log -> files
+            terminal.send(DOWN + '\r')
+            terminal.contains('Unsaved changes in a.strudel')
+            terminal.send('n')
+            terminal.contains('opened b.strudel')
+            terminal.contains('sound("hh*4")')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assertEqual((self.path / 'a.strudel').read_bytes(), FIRST.encode())
+        self.assertEqual((self.path / 'b.strudel').read_bytes(), SECOND.encode())
+
+    def test_new_file_tempo_and_engine_toggle(self):
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            terminal.contains('a.strudel')
+            terminal.send(CTRL_N)
+            terminal.contains('New file name:')
+            terminal.send('sub/escape.strudel\r')
+            terminal.contains('may not contain a path separator')
+            terminal.send('\x7f' * 20 + 'c.strudel\r')
+            terminal.contains('created c.strudel')
+            terminal.contains('Editor: c.strudel')
+            terminal.send('stack(s("bd"))')
+            terminal.send(CTRL_S)
+            terminal.contains('saved c.strudel')
+            terminal.send(CTRL_T)
+            terminal.contains('Tempo (bpm):')
+            terminal.send('132\r')
+            terminal.contains('tempo 132.0 bpm')
+            terminal.send(F2)
+            terminal.contains('null engine stopped')
+            terminal.send(CTRL_ENTER)
+            terminal.contains('the engine is not running')
+            terminal.send(F2)
+            terminal.contains('null engine ready')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assertEqual((self.path / 'c.strudel').read_bytes(), b'stack(s("bd"))')
+        self.assertFalse((self.path / 'sub' / 'escape.strudel').exists())
+
+    def test_log_scrolls(self):
+        with Terminal(str(self.path), cwd=ROOT) as terminal:
+            open_first(terminal)
+            for _ in range(8):
+                terminal.send(F5)
+            terminal.contains('eval #8 document')
+            terminal.lacks('eval #1 document')
+            terminal.send(TAB)  # editor -> log
+            terminal.contains('[Log]')
+            for _ in range(5):
+                terminal.send(PAGE_UP)
+            terminal.contains('eval #1 document')
+            terminal.contains('newer below')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_resize_reflows_and_stays_usable(self):
+        with Terminal(str(self.path), cwd=ROOT, columns=80, rows=24) as terminal:
+            open_first(terminal)
+            for columns, rows in ((120, 40), (60, 16), (30, 8), (80, 24)):
+                terminal.resize(columns, rows)
+                os.killpg(os.getpgid(terminal.child), signal.SIGWINCH)
+                if columns < 40 or rows < 10:
+                    terminal.contains('Orpheo needs at least')
+                else:
+                    terminal.contains('note("c e g")')
+                    terminal.contains('a.strudel')
+                    terminal.contains('Log')
+            terminal.contains('C-q quit')
+            terminal.send('w')
+            terminal.contains('(modified)')
+            terminal.send(CTRL_S)
+            terminal.contains('saved a.strudel')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
