@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 3de34e6a8780953bde75f537e9f05888e5528b2c80d7d1135981aabf4f918555 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: d563892ae0e5f142416c8ef09e62f7a8ca36750d0137a4a2821c6e3a0d6bd4c6 -->
 
 # Orpheo
 
@@ -45,7 +45,7 @@ Copying writes to the system clipboard through the terminal (OSC 52) where the t
 
 ## Strudel
 
-[Strudel](https://strudel.cc) runs in a Chromium-family browser: Chrome, Chromium, Edge, Brave or `chrome-headless-shell`. Orpheo looks for one on the `PATH` and in the usual install places, lightest first, or uses the one you name with `--browser PATH` or the `ORPHEO_BROWSER` environment variable. If none is found, Orpheo starts on the null engine and its log says how to name one.
+[Strudel](https://strudel.cc) runs in a Chromium-family browser: Chrome, Chromium, Edge, Brave or `chrome-headless-shell`. Orpheo looks for one on the `PATH` and in the usual install places, lightest first, or uses the one you name with `--browser PATH` or the `ORPHEO_BROWSER` environment variable. If none is found, Orpheo starts on the null engine and its log says how to name one. On Ubuntu 23.10 and later, use a Chrome or Chromium installed from the system's packages: there a browser unpacked by hand cannot start its sandbox, and Orpheo never turns the sandbox off.
 
 The browser runs headless, with a fresh private profile that Orpheo removes when it quits; one browser serves every open file, each in a page of its own, so each file has its own clock and a crash in one leaves the others playing. Orpheo talks to it over a private pipe, never a network port. Each time the engine starts, the browser fetches Strudel (`@strudel/web` 1.4.0, checked against its integrity hash) from cdn.jsdelivr.net, then the lists of Strudel's sample collections from Strudel's CDN, and each sample the first time a pattern plays it, so Strudel needs the network. Nothing about your files is sent anywhere: their code goes only to the local browser.
 
