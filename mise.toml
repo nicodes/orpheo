@@ -66,6 +66,7 @@ run = [
   "python tools/check_boundaries.py",
   "python tools/check_readme.py",
   "goose check --offline app/main.goose",
+  "goose check --offline tests/cdp.goose",
   "goose check --offline tests/engine.goose",
   "goose check --offline tests/core.goose",
   "goose check --offline tests/reducer.goose",
@@ -78,8 +79,9 @@ run = [
 ]
 
 [tasks."test:unit"]
-description = "Run the engine seam, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
+description = "Run the DevTools Protocol client, the engine seam, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
 run = [
+  "goose run --offline --debug tests/cdp.goose",
   "goose run --offline --debug tests/engine.goose",
   "goose run --offline --debug tests/core.goose",
   "goose run --offline --debug tests/reducer.goose",

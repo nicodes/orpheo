@@ -4,6 +4,7 @@ namespace orpheo;
 // reads the clock or names an operating-system type; the terminal loop lives in app/.
 import .src.version;
 import .src.text;
+import .src.cdp.cdp;
 import .src.engine;
 import .src.telemetry;
 import .src.dialect;
