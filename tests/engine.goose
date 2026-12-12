@@ -5,8 +5,8 @@ import .support;
 import os;
 import std;
 
-fn messages_have(messages: const orpheo::EngineMessage[:], text: const u8[:]) -> bool {
-    for m in messages { if find(m.text[..], text) >= 0 { return true; } }
+fn messages_have(messages: const orpheo::EngineMessage[:], texts: const u8[:], text: const u8[:]) -> bool {
+    for m in messages { if find(orpheo::message_text(texts, m), text) >= 0 { return true; } }
     return false;
 }
 
@@ -14,43 +14,64 @@ fn null_engine_lifecycle() {
     var host = orpheo::EngineHost { .. };
     let caps = orpheo::engine_caps(host);
     assert(caps.name == "null" && caps.unit == orpheo::EvalUnit.Block && caps.tempo);
+    assert(caps.dialect == orpheo::Dialect.Strudel && caps.telemetry.spectrum && !caps.telemetry.pattern_audio);
 
-    var out: orpheo::EngineMessage[>..<] = [];
+    var out:   orpheo::EngineMessage[>..<] = [];
+    var texts: u8[>..<]                    = [];
+    fn clear() { out.clear(); texts.clear(); }
     // Evaluating before the start is refused with a warning, never silently dropped.
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 1, 1 }, "s(\"bd\")", out);
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 1, 1 }, "s(\"bd\")", out, texts);
     assert(out.len == 1 && out[0].event == orpheo::EngineEvent.Log { orpheo::LogLevel.Warning });
-    out.clear();
+    clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Start, "", out);
+    orpheo::engine_send(host, orpheo::EngineRequest.Start, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Starting });
-    assert(out[1].event == orpheo::EngineEvent.Version && starts_with(out[1].text[..], "null "));
+    assert(out[1].event == orpheo::EngineEvent.Version && starts_with(orpheo::message_text(texts[..], out[1]), "null "));
     assert(out[2].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Running });
-    out.clear();
+    clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 3, 4 }, "note(\"c\")\n.slow(2)", out);
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 3, 4 }, "note(\"c\")\n.slow(2)", out,
+                        texts);
     assert(out.len == 1);
-    assert(out[0].text == "eval #1 block lines 3-4 (18 bytes): note(\"c\")");
-    out.clear();
+    assert(orpheo::message_text(texts[..], out[0]) == "eval #1 block lines 3-4 (18 bytes): note(\"c\")");
+    clear();
 
     // A line marked @error comes back as an evaluation error on its own source line.
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 }, "a\nb @error\nc", out);
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 }, "a\nb @error\nc", out, texts);
     assert(out.len == 2);
     assert(out[1].event == orpheo::EngineEvent.EvalError { 2, 2 });
-    out.clear();
+    clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Hush, "", out);
-    assert(messages_have(out[..], "hush"));
-    out.clear();
+    orpheo::engine_send(host, orpheo::EngineRequest.Hush, "", out, texts);
+    assert(messages_have(out[..], texts[..], "hush"));
+    clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.SetTempo { 140.0 }, "", out);
+    orpheo::engine_send(host, orpheo::EngineRequest.SetTempo { 140.0 }, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Tempo { 140.0 });
-    out.clear();
-    orpheo::engine_send(host, orpheo::EngineRequest.SetTempo { -1.0 }, "", out);
+    clear();
+    orpheo::engine_send(host, orpheo::EngineRequest.SetTempo { -1.0 }, "", out, texts);
     assert(out.len == 1 && out[0].event == orpheo::EngineEvent.Log { orpheo::LogLevel.Error });
-    out.clear();
+    clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Stop, "", out);
+    orpheo::engine_send(host, orpheo::EngineRequest.Stop, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Stopped });
+}
+
+// Long engine text is kept whole up to MAX_MESSAGE_BYTES and cut on a character boundary after that.
+fn long_messages() {
+    var out:   orpheo::EngineMessage[>..<] = [];
+    var texts: u8[>..<]                    = [];
+    var long:  u8[>..]                     = [];
+    for i in 1000 { long.append("abcdefghi\n"); }
+    orpheo::post(out, texts, orpheo::EngineEvent.Log { orpheo::LogLevel.Info }, long[..]);
+    assert(orpheo::message_text(texts[..], out[0]) == long[..]);
+    var huge: u8[>..] = [];
+    for i in orpheo::MAX_MESSAGE_BYTES { huge.append("é"); }
+    orpheo::post(out, texts, orpheo::EngineEvent.Log { orpheo::LogLevel.Info }, huge[..]);
+    let cut = orpheo::message_text(texts[..], out[1]);
+    assert(cut.len <= orpheo::MAX_MESSAGE_BYTES && cut.len % 2 == 0 && cut.len > 0);
+    // Two messages share one arena and keep their own text.
+    assert(orpheo::message_text(texts[..], out[0]) == long[..]);
 }
 
 fn blocks() {
@@ -79,8 +100,8 @@ fn blocks() {
 }
 
 fn key_table() {
-    fn command(event: loon_terminal::Event) -> orpheo::Command {
-        return match event { Key k => orpheo::command_for(k.key), _ => orpheo::Command.None };
+    fn command(event: loon_terminal::Event, editing: bool = true) -> orpheo::Command {
+        return match event { Key k => orpheo::command_for(k.key, editing), _ => orpheo::Command.None };
     }
     let enter = loon_terminal::KeyCode.Enter;
     assert(command(check::key(enter, 0, true)) == orpheo::Command.Evaluate);
@@ -94,12 +115,36 @@ fn key_table() {
     assert(command(check::ctrl('S')) == orpheo::Command.Save);
     assert(command(check::ctrl('q')) == orpheo::Command.Quit);
     assert(command(check::function(2)) == orpheo::Command.ToggleEngine);
-    assert(command(check::key(loon_terminal::KeyCode.Tab)) == orpheo::Command.FocusNext);
+    assert(command(check::function(3)) == orpheo::Command.CycleLayout);
+    assert(command(check::tab()) == orpheo::Command.FocusNext);
     assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true)) == orpheo::Command.FocusPrevious);
-    // Plain keys belong to the focused part.
+    // While typing, plain keys belong to the editor, and Escape leaves it.
     assert(command(check::enter()) == orpheo::Command.None);
     assert(command(check::char('.')) == orpheo::Command.None);
     assert(command(check::char('s')) == orpheo::Command.None);
+    assert(command(check::char('m')) == orpheo::Command.None);
+    assert(command(check::right()) == orpheo::Command.None);
+    assert(command(check::escape()) == orpheo::Command.LeaveEditor);
+    // Mute and solo have Alt fallbacks there; Alt+digit mutes a pattern by number.
+    assert(command(check::alt('m')) == orpheo::Command.Mute);
+    assert(command(check::alt('s')) == orpheo::Command.Solo);
+    assert(command(check::alt('3')) == orpheo::Command.MuteNumber);
+    assert(command(check::key(loon_terminal::KeyCode.Right, 0, false, true)) == orpheo::Command.NextPattern);
+    // Outside the editor the plain keys navigate.
+    assert(command(check::enter(), false) == orpheo::Command.ZoomIn);
+    assert(command(check::escape(), false) == orpheo::Command.ZoomOut);
+    assert(command(check::right(), false) == orpheo::Command.NextPattern);
+    assert(command(check::left(), false) == orpheo::Command.PreviousPattern);
+    assert(command(check::char('m'), false) == orpheo::Command.Mute);
+    assert(command(check::char('S'), false) == orpheo::Command.Solo);
+    assert(command(check::char('h'), false) == orpheo::Command.HidePanel);
+    assert(command(check::char('u'), false) == orpheo::Command.ShowPanels);
+    // Every hint names a command some binding runs.
+    for help in orpheo::KEY_HELP {
+        var bound = false;
+        for b in orpheo::BINDINGS { if b.command == help.command { bound = true; } }
+        assert(bound);
+    }
     // A key release runs nothing.
     let release = loon_terminal::Key { code: enter, modifiers: loon_terminal::Modifiers { control: true, .. },
                                        action: loon_terminal::KeyAction.Release, .. };
@@ -108,6 +153,7 @@ fn key_table() {
 
 fn main() {
     null_engine_lifecycle();
+    long_messages();
     blocks();
     key_table();
     print("engine: ok");

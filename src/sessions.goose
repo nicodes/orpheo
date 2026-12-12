@@ -1,0 +1,217 @@
+namespace orpheo;
+
+import loon;
+import math;
+import std;
+
+// Session state that is not a reaction to one message: finding a document's patterns and keeping their identities,
+// taking in telemetry, per-pattern panel overrides, and which layout a level shows.
+
+// Rescans session `index`'s text for patterns. A pattern keeps its id (and with it its solo state, traits and
+// pinned panels) across edits: first by its label name, then by its label line's text, then, for a pattern whose
+// label line was edited, by the nearest unclaimed old pattern.
+fn refresh_patterns(model: Model&, index: i64) {
+    var spans: PatternSpan[..MAX_PATTERNS] = [];
+    let total = scan_patterns(model.sessions[index].caps.dialect, session_text(model, index), spans);
+    let s .= model.sessions[index];
+    let old = s.patterns;
+    var taken: bool[MAX_PATTERNS] = [false; MAX_PATTERNS];
+    var owner: i64[MAX_PATTERNS]  = [-1; MAX_PATTERNS];
+    for j in spans.len {
+        if spans[j].name.len == 0 { continue; }
+        for k in old.len {
+            if !taken[k] && old[k].span.name[..] == spans[j].name[..] { taken[k] = true; owner[j] = k; break; }
+        }
+    }
+    for j in spans.len {
+        if owner[j] >= 0 { continue; }
+        for k in old.len {
+            if !taken[k] && old[k].span.key == spans[j].key && old[k].span.name[..] == spans[j].name[..] {
+                taken[k] = true;
+                owner[j] = k;
+                break;
+            }
+        }
+    }
+    for j in spans.len {
+        if owner[j] >= 0 { continue; }
+        var best = -1;
+        for k in old.len {
+            if taken[k] { continue; }
+            if best < 0 || abs(old[k].span.first_line - spans[j].first_line) < abs(old[best].span.first_line - spans[j].first_line) {
+                best = k;
+            }
+        }
+        if best >= 0 { taken[best] = true; owner[j] = best; }
+    }
+    s.patterns.clear();
+    for j in spans.len {
+        var p = if owner[j] >= 0 { old[owner[j]] } else { Pattern { .. } };
+        if owner[j] < 0 {
+            p.id = s.next_id;
+            s.next_id += 1;
+            p.eval_line = 0;
+        }
+        p.span = spans[j];
+        p.display.clear();
+        if spans[j].name.len > 0 { p.display.append(spans[j].name[..]); }
+        else { format(p.display, "$", j + 1); }
+        s.patterns.push(p);
+    }
+    s.pattern_total = total;
+    if pattern_index(s, s.focus_pattern) < 0 {
+        s.focus_pattern = if s.patterns.len > 0 { s.patterns[0].id } else { 0 };
+    }
+}
+
+// Focuses the pattern holding the caret, when there is one.
+fn follow_caret(model: Model&) {
+    if model.current < 0 { return; }
+    let line = line_number(buffer_text(model.buffer), buffer_caret(model.buffer));
+    let s .= model.sessions[model.current];
+    for p in s.patterns {
+        if line >= p.span.first_line && line <= p.span.last_line { s.focus_pattern = p.id; return; }
+    }
+}
+
+// Takes in the telemetry frame just written into session `index`: traits, activity and the chart histories.
+fn observe_frame(model: Model&, index: i64) {
+    let s .= model.sessions[index];
+    s.frames += 1;
+    let f = s.frame;
+    if f.running { s.trait_clock = f.cycle; }
+    for &p in s.patterns { p.traits.sounding = 0; }
+    for e in f.events {
+        for &p in s.patterns {
+            if p.eval_line <= 0 || p.eval_line != e.pattern_line { continue; }
+            trait_observe(p.traits, e, s.trait_clock);
+            if e.start <= f.cycle && f.cycle < e.end { p.traits.sounding += 1; }
+        }
+    }
+    for &p in s.patterns {
+        let target = if p.traits.sounding > 0 && f.running { 1.0 } else { 0.0 };
+        p.traits.activity = max(target, p.traits.activity * 0.8);
+    }
+    for b in MAX_BANDS { s.peaks[b] = max(f.bands[b], s.peaks[b] - 0.02); }
+    if f.running {
+        let column = s.history_next * MAX_BANDS;
+        for b in MAX_BANDS { s.history[column + b] = f.bands[b]; }
+        s.history_next = (s.history_next + 1) % HISTORY_COLUMNS;
+        s.history_count = min(s.history_count + 1, HISTORY_COLUMNS);
+    }
+    s.loudness[s.loudness_next] = (f.rms[0] + f.rms[1]) / 2.0;
+    s.loudness_next = (s.loudness_next + 1) % LOUDNESS_POINTS;
+    s.loudness_count = min(s.loudness_count + 1, LOUDNESS_POINTS);
+}
+
+// The traits of the focused pattern of the current session.
+fn focused_traits(model: const Model&) -> TraitSet {
+    let i = focused_pattern(model);
+    if i < 0 { return TraitSet { .. }; }
+    let s = model.sessions[model.current];
+    return trait_set(s.patterns[i].traits, s.trait_clock);
+}
+
+// What an override is keyed by: a named pattern's name, else its label line, so it survives edits elsewhere.
+fn override_key(span: const PatternSpan&) -> u64 { return if span.name.len > 0 { hash(span.name[..]) } else { span.key }; }
+
+// Pins or hides a panel for one pattern of the current session; `clear` removes the override.
+fn set_override(model: Model&, pattern: i64, panel: PanelKind, pinned: bool, clear: bool = false) {
+    if model.current < 0 || pattern < 0 { return; }
+    let s .= model.sessions[model.current];
+    if pattern >= s.patterns.len { return; }
+    let key = override_key(s.patterns[pattern].span);
+    for i in s.overrides.len {
+        if s.overrides[i].pattern_key == key && s.overrides[i].panel == panel {
+            if clear { remove_at(s.overrides, i); } else { s.overrides[i].pinned = pinned; }
+            return;
+        }
+    }
+    if !clear && s.overrides.len < MAX_OVERRIDES { s.overrides.push(PanelOverride { key, panel, pinned }); }
+}
+
+fn clear_overrides(model: Model&, pattern: i64) {
+    if model.current < 0 || pattern < 0 { return; }
+    let s .= model.sessions[model.current];
+    if pattern >= s.patterns.len { return; }
+    let key = override_key(s.patterns[pattern].span);
+    var i = 0;
+    while i < s.overrides.len {
+        if s.overrides[i].pattern_key == key { remove_at(s.overrides, i); } else { i += 1; }
+    }
+}
+
+// The panels the current view may show, as a mask of `panel_bit`s. At the Pattern level, pinned panels whose data the
+// engine has are added and hidden ones removed.
+fn view_panels(model: const Model&) -> u64 {
+    let caps = view_caps(model).telemetry;
+    let traits = focused_traits(model);
+    var mask = applicable_panels(model.level, caps, traits);
+    let p = focused_pattern(model);
+    if model.level == Level.Pattern && p >= 0 {
+        let s = model.sessions[model.current];
+        let key = override_key(s.patterns[p].span);
+        // What the engine could show for any pattern: traits all present.
+        let possible = applicable_panels(Level.Pattern, caps, TraitSet { events: true, pitched: true, named: true,
+                                                                          varying: [true; PARAM_COUNT] });
+        for o in s.overrides {
+            if o.pattern_key != key { continue; }
+            if o.pinned { mask |= panel_bit(o.panel) & possible; } else { mask &= ~panel_bit(o.panel); }
+        }
+    }
+    return mask;
+}
+
+// The layout the current level shows.
+fn view_layout(model: const Model&) -> Layout {
+    let index = model.layouts[match model.level { Workspace => 0, File => 1, Pattern => 2 }];
+    let layout = level_layout(model.level, index);
+    if !layout.automatic { return layout; }
+    let p = focused_pattern(model);
+    var lines = 3;
+    var varying = TraitSet { .. }.varying;
+    if p >= 0 {
+        let s = model.sessions[model.current];
+        lines = s.patterns[p].span.last_line - s.patterns[p].span.first_line + 1;
+        let traits = focused_traits(model);
+        varying = traits.varying;
+        // A pinned parameter curve shows every parameter seen, varying or not.
+        for o in s.overrides {
+            if o.pattern_key == override_key(s.patterns[p].span) && o.pinned && o.panel == PanelKind.ParameterCurve {
+                for k in PARAM_COUNT { if s.patterns[p].traits.seen[k] { varying[k] = true; } }
+            }
+        }
+    }
+    return automatic_layout(view_panels(model), varying[..], lines);
+}
+
+// The area panels get: the terminal less the breadcrumb line at the top and the key hint line at the bottom.
+fn view_area(model: const Model&) -> loon::Rect {
+    let w = model.size.width;
+    let h = model.size.height;
+    return loon::Rect { 0, 1, w, max(0, h - 2) };
+}
+
+// Solves the current view: its layout, else the level's plain layout. False when not even that fits.
+fn solve_view(model: const Model&, out: Placement&) -> bool {
+    let area = view_area(model);
+    let mask = view_panels(model);
+    let layout = view_layout(model);
+    if solve_layout(layout, area, mask, out) { return true; }
+    let plain = plain_layout(model.level);
+    return solve_layout(plain, area, mask, out);
+}
+
+// The visible sessions: every open one at the Workspace level, else the current one.
+fn session_visible(model: const Model&, index: i64) -> bool {
+    return model.level == Level.Workspace || index == model.current;
+}
+
+// True while a visible session is playing, so the screen animates.
+fn animating(model: const Model&) -> bool {
+    for i in model.sessions.len {
+        let s = model.sessions[i];
+        if session_visible(model, i) && s.status == EngineStatus.Running && s.frame.running { return true; }
+    }
+    return false;
+}

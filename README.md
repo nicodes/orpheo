@@ -1,14 +1,14 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: d5a62df2c5bb9f0736986da4cf269aeea55e5c7504c0cdbf17cf26705a8a39c7 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: e5e9823a668d90f50dcbb374363468e194b0d301f22ffa30e509a9c3bcddc652 -->
 
 # Orpheo
 
-Orpheo is a terminal control room for live-coding music. You edit pattern code in the terminal, and Orpheo drives an external live-coding engine, such as Strudel, to play it: evaluate, hush, tempo and the engine's log, side by side with your files. Orpheo makes no sound itself.
+Orpheo is a terminal control room for live-coding music. You edit pattern code in the terminal, and Orpheo drives an external live-coding engine, such as Strudel, to play it: evaluate, hush, tempo and the engine's log, side by side with your files, and live views of what plays (spectrum, scope, piano roll, step grid, levels). Orpheo makes no sound itself.
 
 It is written in [Goose](https://github.com/aardappel/goose) on [Loon](https://github.com/nicodes/loon) (terminal interface) and [Aukio](https://github.com/nicodes/aukio) (async runtime). The same code runs on Linux, macOS and Windows.
 
 ## Status
 
-Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The only engine is a built-in **null engine** that logs what it is asked to evaluate, so every key works end to end without a real engine installed. The screen layout is a placeholder and will change, and so may the key bindings.
+Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The only engine is a built-in **null engine**: it makes no sound, logs what it is asked to evaluate and draws a synthetic signal from the evaluated text, so every key and every view works end to end without a real engine installed. The layouts and key bindings may still change.
 
 ## Build and run from source
 
@@ -32,6 +32,18 @@ orpheo --version   Show the version
 
 A workspace is a folder of pattern files: the plain files directly inside it. Hidden files and subfolders are not listed. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file.
 
+## Levels and layouts
+
+Orpheo has three levels, and Enter and Esc move between them:
+
+- **Workspace**: a tile per file, with its engine's state, its patterns and a small spectrum, beside a cycle radar, the tempo, loudness, engine health and the log of every file.
+- **File**: one file, in the editor, with its patterns, tempo, beat, levels, spectrum, scope, piano roll and log.
+- **Pattern**: one pattern of the file, with the panels that fit it: a piano roll when it plays notes, a step grid when it plays named sounds, a curve per parameter that moves, its events and structure.
+
+Every file you open runs at once, each with its own engine, text and state; a file you have not opened costs nothing. A pattern is a section that starts with a label line: `$:`, or a name such as `bass:`. A label written `_$:` or `_bass:` is muted.
+
+F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space.
+
 ## Keys
 
 | Key | Action |
@@ -43,19 +55,29 @@ A workspace is a folder of pattern files: the plain files directly inside it. Hi
 | Ctrl+N | New file |
 | Ctrl+T | Set the tempo, when the engine supports it |
 | F2 | Start or stop the engine |
-| Tab, Shift+Tab | Move between the file list, the editor and the log |
-| Up, Down, Enter | Choose and open a file in the file list |
+| F3 | Next layout of this level |
+| Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it |
+| Esc | In the editor: leave the editor. Elsewhere: zoom out a level |
+| Left, Right (outside the editor), or Alt+Left, Alt+Right | Previous or next pattern |
+| M (outside the editor), or Alt+M | Mute or unmute the focused pattern: rewrites its `_` marker and evaluates again |
+| S (outside the editor), or Alt+S | Solo the focused pattern: the other patterns are muted in what is sent, never in your text |
+| Alt+1 to Alt+9 | Mute or unmute pattern 1 to 9 |
+| H, U | At the Pattern level: hide the focused panel for this pattern; show the hidden ones again |
+| Tab, Shift+Tab | Move the focus between the panels shown; the focused one is outlined |
+| Up, Down, Enter | Choose and open a file in the file tiles; choose a pattern in the pattern strips |
 | Up, Down, Page Up, Page Down, Home, End | Scroll the log |
 | Ctrl+Q, or Ctrl+C | Quit |
 
-Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Orpheo asks before quitting, or before opening another file, when the open file has unsaved changes.
+Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are. Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
+
+The screen redraws about 30 times a second while a file it shows is playing, and not at all otherwise.
 
 ## Tests
 
 ```sh
 mise run test           # every group below
 mise run test:lint      # formatting, layering, and a type-check of every program
-mise run test:unit      # the model, the engine seam, the workspace and the charts, headlessly
+mise run test:unit      # the model, patterns, layouts, the engine seam, the workspace and the charts, headlessly
 mise run test:security  # file access stays inside the workspace
 mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows)
 ```

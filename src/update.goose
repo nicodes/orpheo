@@ -6,85 +6,278 @@ import std;
 // The reducer. `update` takes one message, changes the model and appends any work it needs to `model.effects`. It
 // does no input or output of its own, so tests drive it with plain values.
 
-fn detail_focus_step(focus: Focus, forward: bool) -> Focus {
-    return match focus {
-        Files => if forward { Focus.Editor } else { Focus.Log },
-        Editor => if forward { Focus.Log } else { Focus.Files },
-        Log => if forward { Focus.Files } else { Focus.Editor },
-    };
+fn detail_level_slot(level: Level) -> i64 { return match level { Workspace => 0, File => 1, Pattern => 2 }; }
+
+// True while keys go to the editor.
+fn editing(model: const Model&) -> bool {
+    return model.focus == PanelKind.Editor && model.level != Level.Workspace && has_open_file(model)
+        && model.dialog == Dialog.None;
 }
 
-// Runs `after` once the open file has no unsaved changes left.
-fn detail_continue(model: Model&, after: After) {
-    model.after = After.Nothing;
-    match after {
-        Nothing => {},
-        Quit => { model.effects.push(Effect.Quit); },
-        Open o => {
-            if o.index >= 0 && o.index < model.files.len {
-                set(model.target, model.files[o.index].name[..]);
-                model.effects.push(Effect.Load);
-            }
-        },
-        Create => {
-            set(model.target, buffer_text(model.prompt));
-            model.effects.push(Effect.Create);
-        },
+// Keeps the focus on a panel that is shown, preferring `prefer`. When neither is shown it goes to the first panel
+// other than the editor, so a layout change never starts typing by surprise.
+fn detail_fix_focus(model: Model&, prefer: PanelKind) {
+    var placement = Placement { .. };
+    if !solve_view(model, placement) { return; }
+    if placed_index(placement, prefer) >= 0 { model.focus = prefer; return; }
+    if placed_index(placement, model.focus) >= 0 { return; }
+    model.focus = placement.leaves[0].panel;
+    for p in placement.leaves {
+        if p.panel != PanelKind.Editor { model.focus = p.panel; return; }
     }
 }
 
-// Asks about unsaved changes first when there are any, then does `after`.
-fn detail_guard(model: Model&, after: After) {
-    if model.dirty {
-        model.after = after;
-        model.dialog = Dialog.Unsaved;
-        return;
+fn detail_focus_step(model: Model&, forward: bool, skip_editor: bool = false) {
+    var placement = Placement { .. };
+    if !solve_view(model, placement) { return; }
+    let count = placement.leaves.len;
+    var at = placed_index(placement, model.focus);
+    for step in count {
+        at = if at < 0 { 0 } else if forward { (at + 1) % count } else { (at + count - 1) % count };
+        if skip_editor && placement.leaves[at].panel == PanelKind.Editor && count > 1 { continue; }
+        break;
     }
-    detail_continue(model, after);
+    model.focus = placement.leaves[at].panel;
 }
 
+// Puts the editor's caret at the start of the pattern at index `pattern`.
+fn detail_caret_to_pattern(model: Model&, pattern: i64) {
+    let s = model.sessions[model.current];
+    if pattern < 0 || pattern >= s.patterns.len { return; }
+    let at = s.patterns[pattern].span.label_at;
+    let line_begin = line_start(buffer_text(model.buffer), at);
+    buffer_set_caret(model.buffer, line_begin);
+    model.sessions[model.current].focus_pattern = s.patterns[pattern].id;
+}
+
+// The byte range of 1-based lines first..last of `text`.
+fn detail_lines(text: const u8[:], first: i64, last: i64) -> i64, i64 {
+    var line = 1;
+    var start = 0;
+    var i = 0;
+    while i < text.len && line < first {
+        if text[i] == '\n' { line += 1; start = i + 1; }
+        i += 1;
+    }
+    var end = start;
+    while end < text.len {
+        if text[end] == '\n' {
+            if line == last { break; }
+            line += 1;
+        }
+        end += 1;
+    }
+    return start, end;
+}
+
+// Sends the current session's text to its engine: the engine's unit, or the whole document. Soloed patterns are
+// applied to the copy that is sent, never to the user's text.
 fn detail_evaluate(model: Model&, unit: EvalUnit) {
     if !has_open_file(model) {
-        log(model, LogLevel.Warning, "open a file to evaluate it");
+        log_add(model, LogLevel.Warning, "open a file to evaluate it");
         return;
     }
     let text = buffer_text(model.buffer);
     let span = if unit == EvalUnit.Block { block_at(text, buffer_caret(model.buffer)) } else { whole_document(text) };
     if !span.found {
-        log(model, LogLevel.Warning, "nothing to evaluate: the caret is on a blank line");
+        log_add(model, LogLevel.Warning, "nothing to evaluate: the caret is on a blank line", model.current);
         return;
     }
-    engine_effect(model, EngineRequest.Evaluate { unit, span.first_line, span.last_line }, text[span.start..span.end]);
+    let s .= model.sessions[model.current];
+    var spans:  PatternSpan[..MAX_PATTERNS] = [];
+    var soloed: bool[..MAX_PATTERNS]        = [];
+    for p in s.patterns {
+        spans.push(p.span);
+        soloed.push(p.soloed);
+    }
+    // The engine names a pattern's events by its label line as sent.
+    for &p in s.patterns { p.eval_line = p.span.first_line; }
+    s.error_line = 0;
+    var sent: u8[>..] = [];
+    solo_copy(text, spans[..], soloed[..], sent);
+    let start, end = detail_lines(sent[..], span.first_line, span.last_line);
+    engine_effect(model, model.current, EngineRequest.Evaluate { unit, span.first_line, span.last_line }, sent[start..end]);
 }
 
-fn detail_command(model: Model&, command: Command) {
+fn detail_current_pattern(model: Model&) -> i64 {
+    if !has_open_file(model) || model.level == Level.Workspace {
+        log_add(model, LogLevel.Warning, "open a file to mute or solo its patterns");
+        return -1;
+    }
+    let p = focused_pattern(model);
+    if p < 0 { log_add(model, LogLevel.Warning, "this file has no patterns ($: lines)", model.current); }
+    return p;
+}
+
+// Mute toggles the pattern's marker in the source, as Strudel users do by hand, and evaluates again.
+fn detail_mute(model: Model&, pattern: i64) {
+    if pattern < 0 { return; }
+    let s = model.sessions[model.current];
+    if pattern >= s.patterns.len { return; }
+    let span = s.patterns[pattern].span;
+    var text: u8[>..] = [];
+    let at, delta = toggle_mute(buffer_text(model.buffer), span, text);
+    var caret = buffer_caret(model.buffer);
+    if caret > at { caret += delta; }
+    buffer_replace(model.buffer, text[..], caret);
+    refresh_dirty(model);
+    refresh_patterns(model, model.current);
+    log_add(model, LogLevel.Info, str(if span.muted { "unmute " } else { "mute " }, s.patterns[pattern].display[..]), model.current);
+    detail_evaluate(model, EvalUnit.Document);
+}
+
+// Solo is session state: it changes what is sent, not the user's text.
+fn detail_solo(model: Model&, pattern: i64) {
+    if pattern < 0 { return; }
+    let s .= model.sessions[model.current];
+    s.patterns[pattern].soloed = !s.patterns[pattern].soloed;
+    log_add(model, LogLevel.Info, str(if s.patterns[pattern].soloed { "solo " } else { "unsolo " }, s.patterns[pattern].display[..]),
+        model.current);
+    detail_evaluate(model, EvalUnit.Document);
+}
+
+fn detail_open_selected(model: Model&) {
+    if model.selected < 0 || model.selected >= model.files.len { return; }
+    let name = model.files[model.selected].name;
+    let existing = session_index(model, name[..]);
+    if existing >= 0 {
+        switch_session(model, existing);
+        model.level = Level.File;
+        model.focus = PanelKind.Editor;
+        detail_fix_focus(model, PanelKind.Editor);
+        return;
+    }
+    model.target = name;
+    model.effects.push(Effect.Load);
+}
+
+fn detail_zoom_in(model: Model&) {
+    match model.level {
+        Workspace => { detail_open_selected(model); },
+        File => {
+            let p = focused_pattern(model);
+            if p < 0 {
+                log_add(model, LogLevel.Warning, "this file has no patterns ($: lines) to zoom into", model.current);
+                return;
+            }
+            detail_caret_to_pattern(model, p);
+            model.level = Level.Pattern;
+            detail_focus_step(model, true, true);
+        },
+        Pattern => { model.focus = PanelKind.Editor; detail_fix_focus(model, PanelKind.Editor); },
+    }
+}
+
+fn detail_zoom_out(model: Model&) {
+    match model.level {
+        Workspace => {},
+        File => {
+            model.level = Level.Workspace;
+            let i = file_index(model, open_name(model));
+            if i >= 0 { model.selected = i; }
+            model.focus = PanelKind.FileTiles;
+            detail_fix_focus(model, PanelKind.FileTiles);
+        },
+        Pattern => {
+            model.level = Level.File;
+            detail_fix_focus(model, PanelKind.PatternStrips);
+        },
+    }
+}
+
+// Moves the focused pattern (or, at the Workspace level, the selected file) by `step`.
+fn detail_step_pattern(model: Model&, step: i64) {
+    if model.level == Level.Workspace {
+        model.selected = clamp(model.selected + step, 0, max(0, model.files.len - 1));
+        return;
+    }
+    if !has_open_file(model) { return; }
+    let s = model.sessions[model.current];
+    if s.patterns.len == 0 { return; }
+    let p = max(0, focused_pattern(model));
+    let next = clamp(p + step, 0, s.patterns.len - 1);
+    model.sessions[model.current].focus_pattern = s.patterns[next].id;
+    if model.level == Level.Pattern { detail_caret_to_pattern(model, next); }
+}
+
+fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
     match command {
         None => {},
-        FocusNext => { model.focus = detail_focus_step(model.focus, true); },
-        FocusPrevious => { model.focus = detail_focus_step(model.focus, false); },
-        Evaluate => { detail_evaluate(model, model.caps.unit); },
+        FocusNext => { detail_focus_step(model, true); },
+        FocusPrevious => { detail_focus_step(model, false); },
+        Evaluate => {
+            let unit = if has_open_file(model) { model.sessions[model.current].caps.unit } else { EvalUnit.Document };
+            detail_evaluate(model, unit);
+        },
         EvaluateDocument => { detail_evaluate(model, EvalUnit.Document); },
-        Hush => { engine_effect(model, EngineRequest.Hush); },
+        Hush => {
+            if has_open_file(model) { engine_effect(model, model.current, EngineRequest.Hush); }
+            else { log_add(model, LogLevel.Warning, "no file is open"); }
+        },
         Save => {
-            if has_open_file(model) { model.effects.push(Effect.Save); }
-            else { log(model, LogLevel.Warning, "no file is open"); }
+            if has_open_file(model) { model.effects.push(Effect.Save { model.current }); }
+            else { log_add(model, LogLevel.Warning, "no file is open"); }
         },
         NewFile => {
             field_set(model.prompt, "");
             model.dialog = Dialog.NewFile;
         },
-        Quit => { detail_guard(model, After.Quit); },
+        Quit => {
+            if any_dirty(model) > 0 {
+                model.after = After.Quit;
+                model.dialog = Dialog.Unsaved;
+            } else {
+                model.effects.push(Effect.Quit);
+            }
+        },
         ToggleEngine => {
-            let running = model.status == EngineStatus.Running || model.status == EngineStatus.Starting;
-            engine_effect(model, if running { EngineRequest.Stop } else { EngineRequest.Start });
+            if !has_open_file(model) { log_add(model, LogLevel.Warning, "open a file to start its engine"); return; }
+            let status = model.sessions[model.current].status;
+            let running = status == EngineStatus.Running || status == EngineStatus.Starting;
+            engine_effect(model, model.current, if running { EngineRequest.Stop } else { EngineRequest.Start });
         },
         Tempo => {
-            if !model.caps.tempo {
-                log(model, LogLevel.Warning, str("the ", model.caps.name[..], " engine cannot set a tempo"));
+            if !has_open_file(model) { log_add(model, LogLevel.Warning, "open a file to set its tempo"); return; }
+            let caps = model.sessions[model.current].caps;
+            if !caps.tempo {
+                log_add(model, LogLevel.Warning, str("the ", caps.name[..], " engine cannot set a tempo"), model.current);
                 return;
             }
             field_set(model.prompt, "");
             model.dialog = Dialog.Tempo;
+        },
+        ZoomIn => { detail_zoom_in(model); },
+        ZoomOut => { detail_zoom_out(model); },
+        LeaveEditor => { detail_focus_step(model, true, true); },
+        CycleLayout => {
+            let slot = detail_level_slot(model.level);
+            model.layouts[slot] = (model.layouts[slot] + 1) % level_layout_count(model.level);
+            let name = level_layout(model.level, model.layouts[slot]).name;
+            log_add(model, LogLevel.Info, str("layout: ", name[..]));
+            detail_fix_focus(model, model.focus);
+        },
+        NextPattern => { detail_step_pattern(model, 1); },
+        PreviousPattern => { detail_step_pattern(model, -1); },
+        Mute => { detail_mute(model, detail_current_pattern(model)); },
+        Solo => { detail_solo(model, detail_current_pattern(model)); },
+        MuteNumber => {
+            if detail_current_pattern(model) < 0 { return; }
+            let n = key.scalar - '1';
+            if n >= model.sessions[model.current].patterns.len {
+                log_add(model, LogLevel.Warning, str("there is no pattern ", n + 1), model.current);
+                return;
+            }
+            detail_mute(model, n);
+        },
+        HidePanel => {
+            if model.level != Level.Pattern || model.focus == PanelKind.Editor { return; }
+            set_override(model, focused_pattern(model), model.focus, false);
+            log_add(model, LogLevel.Info, str("hid ", panel_info(model.focus).title, " for this pattern (U shows it again)"));
+            detail_focus_step(model, true, true);
+        },
+        ShowPanels => {
+            if model.level != Level.Pattern { return; }
+            clear_overrides(model, focused_pattern(model));
         },
     }
 }
@@ -101,11 +294,17 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
                 model.after = After.Nothing;
             } else if c == 'y' || c == 's' {
                 model.dialog = Dialog.None;
-                model.effects.push(Effect.Save);
+                model.saves_pending = 0;
+                for i in model.sessions.len {
+                    if model.sessions[i].dirty {
+                        model.effects.push(Effect.Save { i });
+                        model.saves_pending += 1;
+                    }
+                }
             } else if c == 'n' || c == 'd' {
                 model.dialog = Dialog.None;
-                model.dirty = false;
-                detail_continue(model, model.after);
+                if model.after == After.Quit { model.effects.push(Effect.Quit); }
+                model.after = After.Nothing;
             }
         },
         NewFile => {
@@ -114,15 +313,16 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
                 let name = buffer_text(model.prompt);
                 let problem = name_problem(name);
                 if problem.len > 0 {
-                    log(model, LogLevel.Error, str("cannot create \"", name, "\": ", problem));
+                    log_add(model, LogLevel.Error, str("cannot create \"", name, "\": ", problem));
                     return;
                 }
                 if file_index(model, name) >= 0 {
-                    log(model, LogLevel.Error, str("cannot create \"", name, "\": a file with that name already exists"));
+                    log_add(model, LogLevel.Error, str("cannot create \"", name, "\": a file with that name already exists"));
                     return;
                 }
                 model.dialog = Dialog.None;
-                detail_guard(model, After.Create);
+                set(model.target, name);
+                model.effects.push(Effect.Create);
                 return;
             }
             field_handle(model.prompt, event, payload);
@@ -132,11 +332,11 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
             if key.code == loon_terminal::KeyCode.Enter {
                 let bpm, ok = parse_flt(trim(buffer_text(model.prompt)));
                 if !ok || !(bpm > 0.0) {
-                    log(model, LogLevel.Error, "the tempo must be a positive number of beats per minute");
+                    log_add(model, LogLevel.Error, "the tempo must be a positive number of beats per minute");
                     return;
                 }
                 model.dialog = Dialog.None;
-                engine_effect(model, EngineRequest.SetTempo { bpm });
+                engine_effect(model, model.current, EngineRequest.SetTempo { bpm });
                 return;
             }
             field_handle(model.prompt, event, payload);
@@ -144,18 +344,31 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
     }
 }
 
-fn detail_key_files(model: Model&, key: loon_terminal::Key) {
+// How many tiles a row of the file tiles holds, as drawn (panels/file_tiles.goose).
+fn tile_columns(model: const Model&) -> i64 {
+    var placement = Placement { .. };
+    if !solve_view(model, placement) { return 1; }
+    let i = placed_index(placement, PanelKind.FileTiles);
+    if i < 0 { return 1; }
+    return max(1, (placement.leaves[i].rect.width - 2) / TILE_WIDTH);
+}
+
+fn detail_key_tiles(model: Model&, key: loon_terminal::Key) {
     let count = model.files.len;
+    let columns = tile_columns(model);
     match key.code {
-        Up => { model.selected = max(0, model.selected - 1); },
-        Down => { model.selected = max(0, min(count - 1, model.selected + 1)); },
+        Up => { if model.selected >= columns { model.selected -= columns; } },
+        Down => { model.selected = min(max(0, count - 1), model.selected + columns); },
         Home => { model.selected = 0; },
         End => { model.selected = max(0, count - 1); },
-        Enter => {
-            if model.selected < 0 || model.selected >= count { return; }
-            if model.selected == model.open { model.focus = Focus.Editor; return; }
-            detail_guard(model, After.Open { model.selected });
-        },
+        _ => {},
+    }
+}
+
+fn detail_key_strips(model: Model&, key: loon_terminal::Key) {
+    match key.code {
+        Up => { detail_step_pattern(model, -1); },
+        Down => { detail_step_pattern(model, 1); },
         _ => {},
     }
 }
@@ -174,37 +387,55 @@ fn detail_key_log(model: Model&, key: loon_terminal::Key) {
     }
 }
 
+fn detail_edited(model: Model&) {
+    refresh_dirty(model);
+    refresh_patterns(model, model.current);
+    follow_caret(model);
+}
+
 fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8[:]) {
     match event {
-        Resize r => { model.size = r.size; },
+        Resize r => {
+            model.size = r.size;
+            detail_fix_focus(model, model.focus);
+        },
         Interrupt i => {
             // Ctrl+C asks, like quitting; a hang-up or a termination cannot wait for an answer.
-            if i.kind == loon_terminal::Interruption.Interrupt { detail_command(model, Command.Quit); }
-            else { model.effects.push(Effect.Quit); }
+            if i.kind == loon_terminal::Interruption.Interrupt {
+                detail_command(model, Command.Quit, loon_terminal::Key { code: loon_terminal::KeyCode.Character, .. });
+            } else { model.effects.push(Effect.Quit); }
         },
         Paste => {
             if model.dialog == Dialog.NewFile || model.dialog == Dialog.Tempo { field_handle(model.prompt, event, payload); }
-            else if model.dialog == Dialog.None && model.focus == Focus.Editor && has_open_file(model) {
+            else if editing(model) {
                 buffer_handle(model.buffer, event, payload);
-                refresh_dirty(model);
+                detail_edited(model);
             }
         },
         Key k => {
             let key = k.key;
             if key.action == loon_terminal::KeyAction.Release { return; }
             if model.dialog != Dialog.None { detail_key_dialog(model, event, key, payload); return; }
-            let command = command_for(key);
-            if command != Command.None { detail_command(model, command); return; }
-            match model.focus {
-                Files => { detail_key_files(model, key); },
-                Log => { detail_key_log(model, key); },
-                Editor => {
-                    if key.code == loon_terminal::KeyCode.Escape { model.focus = Focus.Files; return; }
-                    if has_open_file(model) {
-                        buffer_handle(model.buffer, event, payload);
-                        refresh_dirty(model);
+            let typing = editing(model);
+            let command = command_for(key, typing);
+            if command != Command.None { detail_command(model, command, key); return; }
+            if typing {
+                let before = buffer_text(model.buffer).len;
+                let hash_before = text_hash(buffer_text(model.buffer));
+                if buffer_handle(model.buffer, event, payload) {
+                    if buffer_text(model.buffer).len != before || text_hash(buffer_text(model.buffer)) != hash_before {
+                        detail_edited(model);
+                    } else {
+                        follow_caret(model);
                     }
-                },
+                }
+                return;
+            }
+            match model.focus {
+                FileTiles => { detail_key_tiles(model, key); },
+                Log => { detail_key_log(model, key); },
+                PatternStrips => { detail_key_strips(model, key); },
+                _ => {},
             }
         },
         _ => {},
@@ -213,79 +444,98 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
 
 fn detail_listed(model: Model&, ok: bool, text: const u8[:]) {
     if !ok {
-        log(model, LogLevel.Error, str("cannot read the workspace ", model.workspace[..]));
+        log_add(model, LogLevel.Error, str("cannot read the workspace ", model.workspace[..]));
         return;
     }
     var selected_name = line_of("");
     if model.selected >= 0 && model.selected < model.files.len { selected_name = model.files[model.selected].name; }
     model.files.clear();
     each_split(text, '\n') { if it.len > 0 { model.files.push(FileEntry { line_of(it) }); } };
-    model.open = file_index(model, model.open_name[..]);
     let again = file_index(model, selected_name[..]);
     model.selected = if again >= 0 { again } else { max(0, min(model.selected, model.files.len - 1)) };
 }
 
+// A file was read for `target`: it becomes a new session, in the editor, with its engine starting.
 fn detail_loaded(model: Model&, ok: bool, text: const u8[:]) {
     if !ok {
-        log(model, LogLevel.Error, str("cannot open ", model.target[..], ": ", text));
+        log_add(model, LogLevel.Error, str("cannot open ", model.target[..], ": ", text));
         return;
     }
-    let normalised = buffer_set(model.buffer, text);
-    model.saved.clear();
-    model.saved.append(buffer_text(model.buffer));
-    model.open_name = model.target;
-    model.open = file_index(model, model.open_name[..]);
-    if model.open >= 0 { model.selected = model.open; }
-    model.dirty = false;
-    model.focus = Focus.Editor;
-    log(model, LogLevel.Info, str("opened ", model.open_name[..]));
-    if normalised {
-        log(model, LogLevel.Warning, str(model.open_name[..], ": tabs and CR line endings were converted; saving writes them converted"));
+    var clean: u8[>..] = [];
+    let normalised = normalise_text(text, clean);
+    let index = model.sessions.len;
+    model.sessions.push(Session { name: model.target, caps: model.default_caps, saved_hash: text_hash(clean[..]),
+                                  saved_len: clean.len, .. });
+    detail_doc_store(model, index, clean[..]);
+    switch_session(model, index);
+    // What the editor actually holds is what counts as saved.
+    model.sessions[index].saved_hash = text_hash(buffer_text(model.buffer));
+    model.sessions[index].saved_len = buffer_text(model.buffer).len;
+    refresh_patterns(model, index);
+    let file = file_index(model, model.target[..]);
+    if file >= 0 { model.selected = file; }
+    model.level = Level.File;
+    model.focus = PanelKind.Editor;
+    detail_fix_focus(model, PanelKind.Editor);
+    log_add(model, LogLevel.Info, str("opened ", model.target[..]), index);
+    if normalised || buffer_text(model.buffer) != clean[..] {
+        log_add(model, LogLevel.Warning, str(model.target[..], ": tabs and CR line endings were converted; saving writes them converted"),
+            index);
     }
+    engine_effect(model, index, EngineRequest.Start);
 }
 
-fn detail_saved(model: Model&, ok: bool, text: const u8[:]) {
+fn detail_saved(model: Model&, session: i64, ok: bool, text: const u8[:]) {
+    if model.saves_pending > 0 { model.saves_pending -= 1; }
+    let name = model.sessions[session].name;
     if !ok {
         model.after = After.Nothing;
-        log(model, LogLevel.Error, str("cannot save ", model.open_name[..], ": ", text));
+        log_add(model, LogLevel.Error, str("cannot save ", name[..], ": ", text), session);
         return;
     }
-    model.saved.clear();
-    model.saved.append(buffer_text(model.buffer));
-    refresh_dirty(model);
-    log(model, LogLevel.Info, str("saved ", model.open_name[..]));
-    detail_continue(model, model.after);
+    let saved = session_text(model, session);
+    model.sessions[session].saved_hash = text_hash(saved);
+    model.sessions[session].saved_len = saved.len;
+    model.sessions[session].dirty = false;
+    log_add(model, LogLevel.Info, str("saved ", name[..]), session);
+    if model.saves_pending == 0 && model.after == After.Quit {
+        model.after = After.Nothing;
+        model.effects.push(Effect.Quit);
+    }
 }
 
 fn detail_created(model: Model&, ok: bool, text: const u8[:]) {
     if !ok {
-        log(model, LogLevel.Error, str("cannot create ", model.target[..], ": ", text));
+        log_add(model, LogLevel.Error, str("cannot create ", model.target[..], ": ", text));
         return;
     }
-    log(model, LogLevel.Info, str("created ", model.target[..]));
+    log_add(model, LogLevel.Info, str("created ", model.target[..]));
     model.effects.push(Effect.Rescan);
     model.effects.push(Effect.Load);
 }
 
-fn detail_engine(model: Model&, event: EngineEvent, text: const u8[:]) {
+fn detail_engine(model: Model&, session: i64, event: EngineEvent, text: const u8[:]) {
+    if session < 0 || session >= model.sessions.len { return; }
     match event {
-        Status s => { model.status = s.status; },
-        Log l => { log(model, l.level, text); },
+        Status s => { model.sessions[session].status = s.status; },
+        Log l => { log_add(model, l.level, text, session); },
         EvalError e => {
-            log(model, LogLevel.Error, str(model.open_name[..], ":", e.first_line, ": ", text));
+            model.sessions[session].error_line = e.first_line;
+            log_add(model, LogLevel.Error, str(model.sessions[session].name[..], ":", e.first_line, ": ", text), session);
         },
-        Version => { set(model.version, text); },
-        Tempo t => { model.tempo = t.bpm; },
+        Version => { set(model.sessions[session].version, text); },
+        Tempo t => { model.sessions[session].tempo = t.bpm; },
     }
 }
 
 fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
     match msg {
         Terminal t => { detail_terminal(model, t.event, text); },
-        Engine e => { detail_engine(model, e.message, text); },
+        Engine e => { detail_engine(model, e.session, e.message, text); },
+        Frame f => { if f.session >= 0 && f.session < model.sessions.len { observe_frame(model, f.session); } },
         Listed l => { detail_listed(model, l.ok, text); },
         Loaded l => { detail_loaded(model, l.ok, text); },
-        Saved s => { detail_saved(model, s.ok, text); },
+        Saved s => { detail_saved(model, s.session, s.ok, text); },
         Created c => { detail_created(model, c.ok, text); },
     }
 }

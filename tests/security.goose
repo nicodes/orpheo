@@ -57,7 +57,7 @@ fn reducer_refuses_unsafe_names() {
     var prompt = orpheo::Buffer { .. };
     var host = orpheo::Host { .. };
     var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
-    orpheo::start(model, directory[..], orpheo::engine_caps(host.engine));
+    orpheo::start(model, directory[..], orpheo::null_caps());
     orpheo::settle(model, host);
     check::press(model, host, check::ctrl('n'));
     // A name pasted with a path in it is refused before any effect is asked for.

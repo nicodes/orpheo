@@ -1,5 +1,5 @@
 """Drive the built Orpheo in a POSIX pseudo-terminal, as a user would. The journeys assert on what is on screen and
-on disk, never on positions, so the placeholder layout can change without touching them."""
+on disk, never on positions, so the layouts can change without touching them."""
 
 import codecs
 import os
@@ -14,7 +14,7 @@ import time
 import unittest
 
 from harness import (ALT_DOT, ALT_ENTER, BINARY, CTRL_DOT, CTRL_ENTER, CTRL_N, CTRL_Q, CTRL_S, CTRL_T, DOWN, ESCAPE,
-                     F2, F5, FIRST, PAGE_UP, ROOT, SECOND, TAB, UP, workspace)
+                     F2, F3, F5, FIRST, LEFT, PAGE_UP, PATTERNS, RIGHT, ROOT, SECOND, TAB, UP, workspace)
 
 if os.name != 'nt':
     import fcntl
@@ -171,13 +171,16 @@ class Journeys(unittest.TestCase):
         self.path = Path(self.folder.name)
         workspace(self.path)
 
-    def test_start_lists_pattern_files_and_starts_the_engine(self):
+    def test_start_lists_pattern_files_and_opening_one_starts_its_engine(self):
         with Terminal(cwd=self.path) as terminal:
             terminal.contains('a.strudel')
             terminal.contains('b.strudel')
-            terminal.contains('null engine ready')
-            terminal.contains('running')
+            terminal.contains('not open')
             terminal.lacks('.hidden')
+            terminal.lacks('null engine ready')
+            terminal.send('\r')
+            terminal.contains('null engine ready')
+            terminal.contains('engine null: running')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -236,17 +239,23 @@ class Journeys(unittest.TestCase):
             terminal.send(CTRL_Q)
             terminal.restored()
 
-    def test_switching_files_with_unsaved_changes(self):
+    def test_several_files_stay_open_with_their_changes(self):
         with Terminal(str(self.path), cwd=ROOT) as terminal:
             open_first(terminal)
             terminal.send('z')
-            terminal.send(TAB + TAB)  # editor -> log -> files
+            terminal.send(ESCAPE + ESCAPE)  # leave the editor, then back to the files
+            terminal.contains('3 files · 1 open')
             terminal.send(DOWN + '\r')
-            terminal.contains('Unsaved changes in a.strudel')
-            terminal.send('n')
             terminal.contains('opened b.strudel')
             terminal.contains('sound("hh*4")')
+            terminal.send(ESCAPE + ESCAPE)
+            terminal.contains('3 files · 2 open')
+            terminal.send(UP + '\r')
+            terminal.contains('zs("bd sd")')
+            terminal.contains('(modified)')
             terminal.send(CTRL_Q)
+            terminal.contains('Unsaved changes in a.strudel')
+            terminal.send('n')
             terminal.restored()
         self.assertEqual((self.path / 'a.strudel').read_bytes(), FIRST.encode())
         self.assertEqual((self.path / 'b.strudel').read_bytes(), SECOND.encode())
@@ -257,10 +266,10 @@ class Journeys(unittest.TestCase):
             terminal.send(CTRL_N)
             terminal.contains('New file name:')
             terminal.send('sub/escape.strudel\r')
-            terminal.contains('may not contain a path separator')
+            terminal.contains('path separator')
             terminal.send('\x7f' * 20 + 'c.strudel\r')
             terminal.contains('created c.strudel')
-            terminal.contains('Editor: c.strudel')
+            terminal.contains('Code: c.strudel')
             terminal.send('stack(s("bd"))')
             terminal.send(CTRL_S)
             terminal.contains('saved c.strudel')
@@ -286,12 +295,15 @@ class Journeys(unittest.TestCase):
                 terminal.send(F5)
             terminal.contains('eval #8 document')
             terminal.lacks('eval #1 document')
+            terminal.send(F3 + F3)  # the plain layout: code and log
+            terminal.contains('layout: Plain')
             terminal.send(TAB)  # editor -> log
             terminal.contains('[Log]')
             for _ in range(5):
                 terminal.send(PAGE_UP)
-            terminal.contains('eval #1 document')
+            terminal.contains('opened a.strudel')
             terminal.contains('newer below')
+            terminal.lacks('eval #8 document')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -304,9 +316,8 @@ class Journeys(unittest.TestCase):
                 if columns < 40 or rows < 10:
                     terminal.contains('Orpheo needs at least')
                 else:
-                    terminal.contains('note("c e g")')
+                    terminal.contains('s("bd sd")')
                     terminal.contains('a.strudel')
-                    terminal.contains('Log')
             terminal.contains('C-q quit')
             terminal.send('w')
             terminal.contains('(modified)')
@@ -314,6 +325,104 @@ class Journeys(unittest.TestCase):
             terminal.contains('saved a.strudel')
             terminal.send(CTRL_Q)
             terminal.restored()
+
+
+def open_patterns(terminal):
+    """Open patterns.strudel, the third file, from the tiles."""
+    terminal.contains('patterns.strudel')
+    terminal.send(DOWN + DOWN)
+    terminal.send('\r')
+    terminal.contains('opened patterns.strudel')
+    terminal.contains('bass: note("c2 e2 g2")')
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX PTY journeys run on Linux and macOS')
+class Levels(unittest.TestCase):
+    """Zooming between the levels, cycling layouts, mute and solo, at a large and the classic terminal size."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(prefix='orpheo-levels-')
+        self.addCleanup(self.folder.cleanup)
+        self.path = Path(self.folder.name)
+        workspace(self.path)
+
+    def journey(self, columns, rows):
+        with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows) as terminal:
+            terminal.contains('[Files]')
+            terminal.contains('Enter open')
+            open_patterns(terminal)
+            # The File level: the deck layout, with the patterns and a playing signal once evaluated.
+            terminal.contains('Code: patterns.strudel')
+            terminal.contains('Tempo')
+            terminal.contains('Esc leave editor')
+            terminal.send(F5)
+            terminal.contains('eval #1 document')
+            terminal.contains('beat ')
+            # Leave the editor, step to bass and zoom in to the Pattern level.
+            terminal.send(ESCAPE)
+            terminal.contains('Enter pattern')
+            terminal.send(RIGHT)
+            terminal.send('\r')
+            terminal.contains('› bass')
+            terminal.contains('pattern 2/3')
+            terminal.contains('Code: patterns.strudel › bass')
+            terminal.contains('Piano roll')
+            terminal.contains('Parameter lpf')
+            terminal.lacks('$: s("hh*4")')
+            # Right and Left move between patterns.
+            terminal.send(RIGHT)
+            terminal.contains('pattern 3/3')
+            terminal.contains('Steps')
+            terminal.send(LEFT)
+            terminal.contains('pattern 2/3')
+            # Mute: the marker appears in the source and the file is modified; again removes it.
+            terminal.send('m')
+            terminal.contains('_bass: note(')
+            terminal.contains('(modified)')
+            terminal.contains('eval #2 document')
+            terminal.send('m')
+            terminal.contains('eval #3 document')
+            terminal.lacks('_bass:')
+            terminal.lacks('(modified)')
+            # Solo changes what is sent, never the text.
+            terminal.send('s')
+            terminal.contains('· solo')
+            terminal.contains('eval #4 document')
+            terminal.lacks('_$: s("bd sd")')
+            terminal.send('s')
+            terminal.lacks('· solo')
+            # F3 cycles the Pattern layouts: automatic, then plain, then back.
+            terminal.send(F3)
+            terminal.contains('layout: Plain')
+            terminal.lacks('Piano roll')
+            terminal.send(F3)
+            terminal.contains('layout: Automatic')
+            terminal.contains('Piano roll')
+            # Escape zooms back out, level by level.
+            terminal.send(ESCAPE)
+            terminal.contains('Enter pattern')
+            terminal.lacks('pattern 2/3')
+            terminal.contains('Patterns')
+            terminal.send(F3)
+            terminal.contains('layout: Stage')
+            terminal.send(F3)
+            terminal.send(F3)
+            terminal.contains('layout: Deck')
+            terminal.send(ESCAPE)
+            terminal.contains('[Files]')
+            terminal.contains('1 open · 1 playing')
+            terminal.send(F3)
+            terminal.contains('layout: Plain')
+            terminal.send(F3)
+            terminal.contains('layout: Mission control')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_levels_layouts_mute_and_solo_at_160_by_45(self):
+        self.journey(160, 45)
+
+    def test_levels_layouts_mute_and_solo_at_80_by_24(self):
+        self.journey(80, 24)
 
 
 if __name__ == '__main__':

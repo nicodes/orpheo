@@ -14,7 +14,10 @@ import threading
 import time
 import unittest
 
-from harness import ALT_DOT, ALT_ENTER, BINARY, CTRL_Q, CTRL_S, F5, FIRST, ROOT, workspace
+from harness import ALT_DOT, ALT_ENTER, BINARY, CTRL_Q, CTRL_S, F3, F5, FIRST, RIGHT, ROOT, workspace
+
+# A lone Escape byte: the console host turns it into an Escape key once nothing follows it.
+ESCAPE = '\x1b'
 
 if os.name == 'nt':
     import ctypes
@@ -118,6 +121,10 @@ if os.name == 'nt':
             # Keys a human types arrive apart; an Escape followed at once by text would read as Alt.
             time.sleep(0.05)
 
+        def escape(self):
+            self.send(ESCAPE)
+            time.sleep(0.5)
+
         def resize(self, columns, rows):
             result = k32.ResizePseudoConsole(self.hpc, COORD(columns, rows))
             if result != 0:
@@ -163,19 +170,26 @@ class Console(unittest.TestCase):
             try:
                 terminal.contains('a.strudel')
                 terminal.contains('b.strudel')
-                terminal.contains('null engine ready')
-                # Keys reach the loop through the console wait: Enter opens the selected file.
+                terminal.contains('[Files]')
+                # Keys reach the loop through the console wait: Enter opens the selected file and starts its engine.
                 terminal.send('\r')
-                terminal.contains('opened a.strudel')
+                terminal.contains('engine null: running')
                 terminal.contains('note("c e g")')
+                # The plain layout keeps the log in view for the rest of the journey.
+                terminal.send(F3 + F3)
+                terminal.contains('layout: Plain')
+                terminal.contains('opened a.strudel')
                 terminal.send('x')
                 terminal.contains('(modified)')
                 terminal.send(F5)
                 terminal.contains('eval #1 document lines 1-4')
                 terminal.send(ALT_ENTER)
                 terminal.contains('eval #2 block lines 1-1')
+                # While it plays the screen animates on the frame timer; hush stops it.
+                terminal.contains('playing')
                 terminal.send(ALT_DOT)
                 terminal.contains('hush')
+                terminal.contains('silent')
                 terminal.send(CTRL_S)
                 terminal.contains('saved a.strudel')
                 self.assertEqual(path.joinpath('a.strudel').read_bytes(), ('x' + FIRST).encode())
@@ -183,6 +197,20 @@ class Console(unittest.TestCase):
                 terminal.resize(80, 24)
                 time.sleep(1)
                 terminal.contains('note("c e g")')
+                # Out to the files and into another one, zooming to its second pattern and back.
+                terminal.escape()
+                terminal.escape()
+                terminal.contains('[Files]')
+                terminal.send('\x1b[B\x1b[B\r')
+                terminal.contains('Code: patterns.strudel')
+                terminal.escape()
+                terminal.send(RIGHT + '\r')
+                terminal.contains('pattern 2/3')
+                terminal.escape()
+                terminal.escape()
+                terminal.contains('[Files]')
+                terminal.send('\x1b[A\x1b[A\r')
+                terminal.contains('Code: a.strudel')
                 # Quitting with unsaved changes asks; n discards them.
                 terminal.send('y')
                 terminal.contains('(modified)')

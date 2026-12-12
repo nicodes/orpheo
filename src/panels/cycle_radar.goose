@@ -1,0 +1,44 @@
+namespace orpheo;
+
+import loon;
+import math;
+import std;
+
+// The cycle as a clock face: one ring per playing file at the Workspace level (one per pattern otherwise), a dot per
+// event at its place in the cycle, and the hand at the current position.
+
+fn panel_cycle_radar(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
+    let theme = model.theme;
+    var dots: charts::PolarDot[..256] = [];
+    var hand = -1.0;
+    var rings = 1;
+    if model.level == Level.Workspace {
+        var ring = 0;
+        for i in model.sessions.len {
+            let s = model.sessions[i];
+            if s.status != EngineStatus.Running || !s.frame.running { continue; }
+            if hand < 0.0 { hand = fract(s.frame.cycle); }
+            let base = floor(s.frame.cycle);
+            for e in s.frame.events {
+                if e.start >= base + 1.0 || dots.len >= 256 { continue; }
+                dots.push(charts::PolarDot { ring, fract(e.start), pattern_color(theme, i) });
+            }
+            ring += 1;
+        }
+        rings = max(1, ring);
+        if ring == 0 { panel_note(frame, body, theme, "nothing playing"); return; }
+    } else {
+        if !panel_has_data(model, frame, body, ctx) { return; }
+        let s = model.sessions[ctx.session];
+        hand = if s.frame.running { fract(s.frame.cycle) } else { -1.0 };
+        let base = floor(s.frame.cycle);
+        rings = max(1, s.patterns.len);
+        for e in s.frame.events {
+            if e.start >= base + 1.0 || dots.len >= 256 || !panel_event(ctx, e) { continue; }
+            let owner = owner_pattern(s, e.pattern_line);
+            dots.push(charts::PolarDot { max(0, owner), fract(e.start), pattern_color(theme, owner) });
+        }
+    }
+    charts::polar(frame, body, dots[..], if hand >= 0.0 { hand } else { 0.0 / 0.0 },
+                  charts::Polar { rings: rings, hand: color(theme.accent), ground: style_text(theme), .. });
+}

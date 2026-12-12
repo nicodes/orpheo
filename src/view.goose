@@ -3,110 +3,158 @@ namespace orpheo;
 import loon;
 import std;
 
-// The screen. PLACEHOLDER: the look is still to be chosen, so this is the plainest layout that shows every part, and
-// all layout and styling live in this file alone. It reads the model and never changes it.
-//
-//     status line
-//     files | editor
-//     log
-//     key help, or the open question
+// The screen. It reads the model and never changes it. The breadcrumb and status line is at the top, the key hints
+// (or the open question) at the bottom, and between them the level's layout, solved for the terminal's size, with
+// each panel drawn by `draw_panel`. Panels live in src/panels/, one file each.
 
 let MIN_WIDTH = 40;
 let MIN_HEIGHT = 10;
 
-fn detail_plain() -> loon::Style { return loon::Style { .. }; }
-fn detail_strong() -> loon::Style { return loon::Style { bold: true, .. }; }
-fn detail_bar() -> loon::Style { return loon::Style { reverse: true, .. }; }
-fn detail_faint() -> loon::Style { return loon::Style { dim: true, .. }; }
-
-fn detail_title(frame: loon::Frame&, area: loon::Rect, title: const u8[:], focused: bool) {
-    let label = if focused { str("[", title, "]") } else { str(" ", title, " ") };
-    loon::text(frame, area, area.x, area.y, label[..], if focused { detail_strong() } else { detail_faint() });
-}
-
-fn detail_status(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
-    loon::fill(frame, area, detail_bar());
-    // Most important first: a narrow terminal or a long path cuts the end off.
-    var line: u8[>..] = [];
-    line.append(" Orpheo | ");
-    if has_open_file(model) { format(line, model.open_name[..], if model.dirty { " (modified)" } else { "" }); }
-    else { line.append("no file"); }
-    format(line, " | engine ", model.caps.name[..], ": ", status_name(model.status));
-    if model.tempo > 0.0 { format(line, " | ", model.tempo, " bpm"); }
-    format(line, " | ", model.workspace[..]);
-    if model.version.len > 0 { format(line, " | ", model.version[..]); }
-    loon::text(frame, area, area.x, area.y, line[..], detail_bar());
-}
-
-fn detail_files(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
-    let focused = model.focus == Focus.Files && model.dialog == Dialog.None;
-    detail_title(frame, area, "Files", focused);
-    let rows = (area.height - 1) as i64;
-    if model.files.len == 0 {
-        loon::text(frame, area, area.x, area.y + 1, " (none)", detail_faint());
-        return;
-    }
-    // Keep the selection in view.
-    let first = max(0, model.selected - rows + 1);
-    for row in rows {
-        let i = first + row;
-        if i >= model.files.len { break; }
-        let selected = i == model.selected;
-        let name = model.files[i].name[..];
-        let label = str(if selected { ">" } else { " " }, if i == model.open { "*" } else { " " }, name);
-        let style = if selected && focused { detail_bar() } else if i == model.open { detail_strong() } else { detail_plain() };
-        loon::text(frame, area, area.x, area.y + 1 + row as i32, label[..], style);
+// The one dispatch from a panel kind to its drawing.
+fn draw_panel(kind: PanelKind, model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
+    match kind {
+        Editor => { panel_editor(model, frame, body, ctx); },
+        Log => { panel_log(model, frame, body, ctx); },
+        FileTiles => { panel_file_tiles(model, frame, body, ctx); },
+        PatternStrips => { panel_pattern_strips(model, frame, body, ctx); },
+        Tempo => { panel_tempo(model, frame, body, ctx); },
+        BeatBar => { panel_beat_bar(model, frame, body, ctx); },
+        Spectrum => { panel_spectrum(model, frame, body, ctx); },
+        MirroredSpectrum => { panel_mirrored_spectrum(model, frame, body, ctx); },
+        Spectrogram => { panel_spectrogram(model, frame, body, ctx); },
+        Scope => { panel_scope(model, frame, body, ctx); },
+        Waveform => { panel_waveform(model, frame, body, ctx); },
+        StereoField => { panel_stereo_field(model, frame, body, ctx); },
+        LevelMeters => { panel_level_meters(model, frame, body, ctx); },
+        LoudnessHistory => { panel_loudness_history(model, frame, body, ctx); },
+        PianoRoll => { panel_piano_roll(model, frame, body, ctx); },
+        StepGrid => { panel_step_grid(model, frame, body, ctx); },
+        StructureStrip => { panel_structure_strip(model, frame, body, ctx); },
+        ParameterCurve => { panel_parameter_curve(model, frame, body, ctx); },
+        EventsTable => { panel_events_table(model, frame, body, ctx); },
+        CycleRadar => { panel_cycle_radar(model, frame, body, ctx); },
+        EngineHealth => { panel_engine_health(model, frame, body, ctx); },
     }
 }
 
-fn detail_editor(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
-    let focused = model.focus == Focus.Editor && model.dialog == Dialog.None;
-    let title = if has_open_file(model) { str("Editor: ", model.open_name[..]) } else { str("Editor") };
-    detail_title(frame, area, title[..], focused);
-    let body = loon::Rect { area.x, area.y + 1, area.width, area.height - 1 };
-    if !has_open_file(model) {
-        loon::text(frame, body, body.x, body.y, "No file open. Select one and press Enter, or press Ctrl+N.", detail_faint());
-        return;
-    }
-    buffer_draw(frame, body, model.buffer, focused);
-}
-
-fn detail_log(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
-    let focused = model.focus == Focus.Log && model.dialog == Dialog.None;
-    let rows = (area.height - 1) as i64;
-    // Scrolled all the way back, the oldest page still fills the pane.
-    let scroll = max(0, min(model.log_scroll, model.log.len - rows));
-    let title = if scroll > 0 { str("Log (", scroll, " newer below)") } else { str("Log") };
-    detail_title(frame, area, title[..], focused);
-    let last = model.log.len - 1 - scroll;
-    let first = max(0, last - rows + 1);
-    for i in first..last + 1 {
-        let entry = model.log[i];
-        let prefix = match entry.level { Info => "  ", Warning => "! ", Error => "E " };
-        let style = match entry.level { Info => detail_plain(), Warning => detail_strong(), Error => detail_strong() };
-        let line = str(prefix, entry.text[..]);
-        loon::text(frame, area, area.x, area.y + 1 + (i - first) as i32, line[..], style);
+fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
+    let info = panel_info(placed.panel);
+    match placed.panel {
+        Editor => {
+            out.append(info.title);
+            if has_open_file(model) {
+                format(out, ": ", open_name(model));
+                let p = focused_pattern(model);
+                if model.level == Level.Pattern && p >= 0 {
+                    format(out, " › ", model.sessions[model.current].patterns[p].display[..]);
+                }
+            }
+        },
+        ParameterCurve => { format(out, info.title, " ", if placed.option.len > 0 { placed.option[..] } else { "" }); },
+        Log => {
+            out.append(info.title);
+            if placed.option[..] == "all" || model.level == Level.Workspace { out.append(" · every file"); }
+        },
+        _ => { out.append(info.title); },
     }
 }
 
-fn detail_bottom(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+    let theme = model.theme;
+    loon::fill(frame, area, style_text(theme));
+    var x = area.x;
+    fn part(text: const u8[:], style: loon::Style) {
+        loon::text(frame, area, x, area.y, text, style);
+        x += loon::text_width(text) as i32;
+    }
+    part(" ORPHEO ", style_bar(theme));
+    part(" ", style_text(theme));
+    // The workspace by its folder's name; the full path is what Orpheo was started with.
+    var folder = model.workspace[..];
+    while folder.len > 1 && (folder[folder.len - 1] == '/' || folder[folder.len - 1] == '\\') { folder = folder[..folder.len - 1]; }
+    var cut = 0;
+    for i in folder.len { if (folder[i] == '/' || folder[i] == '\\') && i + 1 < folder.len { cut = i + 1; } }
+    folder = folder[cut..];
+    part(folder, style_dim(theme));
+    if model.level != Level.Workspace && has_open_file(model) {
+        let s = model.sessions[model.current];
+        part(" › ", style_dim(theme));
+        part(s.name[..], if model.level == Level.File { style_accent(theme) } else { style_text(theme) });
+        if s.dirty { part(" (modified)", style_dim(theme)); }
+        let p = focused_pattern(model);
+        if model.level == Level.Pattern && p >= 0 {
+            part(" › ", style_dim(theme));
+            part(s.patterns[p].display[..], style_accent(theme));
+            var info: u8[>..] = [];
+            format(info, "  pattern ", p + 1, "/", s.patterns.len);
+            if s.patterns[p].span.muted { info.append(" · muted"); }
+            if s.patterns[p].soloed { info.append(" · solo"); }
+            format(info, " · lines ", s.patterns[p].span.first_line, "-", s.patterns[p].span.last_line);
+            part(info[..], style_dim(theme));
+        }
+    } else {
+        var count: u8[>..] = [];
+        var playing = 0;
+        for s in model.sessions { if s.status == EngineStatus.Running && s.frame.running { playing += 1; } }
+        format(count, "  ", model.files.len, " files · ", model.sessions.len, " open · ", playing, " playing");
+        part(count[..], style_dim(theme));
+    }
+    // The engine of what is shown, at the right.
+    let i = panel_session(model);
+    if i >= 0 {
+        let s = model.sessions[i];
+        var right: u8[>..] = [];
+        format(right, "engine ", s.caps.name[..], ": ", status_name(s.status));
+        if s.status == EngineStatus.Running { right.append(if s.frame.running { ", playing" } else { ", silent" }); }
+        if s.tempo > 0.0 { format(right, " · ", fixed_text(s.tempo, 1)[..], " bpm"); }
+        right.push(' ');
+        let width = loon::text_width(right[..]) as i32;
+        if x + width + 2 <= area.x + area.width {
+            loon::text(frame, area, area.x + area.width - width, area.y, right[..], style_dim(theme));
+        }
+    }
+}
+
+fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+    let theme = model.theme;
+    loon::fill(frame, area, style_text(theme));
     match model.dialog {
         None => {
-            var x = area.x;
+            let typing = editing(model);
+            let bit = level_bit(model.level);
+            var x = area.x + 1;
             for help in KEY_HELP {
-                let greyed = help.command == Command.Tempo && !model.caps.tempo;
-                let part = str(help.keys, " ", help.label, "  ");
-                loon::text(frame, area, x, area.y, part[..], if greyed { detail_faint() } else { detail_plain() });
-                x += part.len as i32;
+                if (help.levels & bit) == 0 { continue; }
+                if help.context == KeyContext.Editing && !typing { continue; }
+                if help.context == KeyContext.Browsing && typing { continue; }
+                let greyed = help.command == Command.Tempo && has_open_file(model) && !model.sessions[model.current].caps.tempo;
+                loon::text(frame, area, x, area.y, help.keys, if greyed { style_dim(theme) } else { style_accent(theme) });
+                x += loon::text_width(help.keys) as i32 + 1;
+                // The layout key names the layout shown.
+                var label: u8[>..] = [];
+                label.append(help.label);
+                if help.command == Command.CycleLayout { format(label, ": ", view_layout(model).name[..]); }
+                loon::text(frame, area, x, area.y, label[..], style_dim(theme));
+                x += loon::text_width(label[..]) as i32 + 2;
             }
         },
         Unsaved => {
-            let question = str("Unsaved changes in ", model.open_name[..], ". Save first? y: save  n: discard  Esc: cancel");
-            loon::text(frame, area, area.x, area.y, question[..], detail_strong());
+            var question: u8[>..] = [];
+            let count = any_dirty(model);
+            format(question, "Unsaved changes in ");
+            var first = true;
+            for s in model.sessions {
+                if !s.dirty { continue; }
+                if !first { question.append(", "); }
+                question.append(s.name[..]);
+                first = false;
+            }
+            format(question, ". Save ", if count > 1 { "them" } else { "it" }, " first? y: save  n: discard  Esc: cancel");
+            loon::text(frame, area, area.x, area.y, question[..], style_accent(theme));
         },
         NewFile, Tempo => {
             let label = if model.dialog == Dialog.NewFile { "New file name: " } else { "Tempo (bpm): " };
-            loon::text(frame, area, area.x, area.y, label, detail_strong());
+            loon::text(frame, area, area.x, area.y, label, style_accent(theme));
             let width = loon::text_width(label) as i32;
             field_draw(frame, loon::Rect { area.x + width, area.y, max(1, area.width - width), 1 }, model.prompt);
         },
@@ -115,18 +163,40 @@ fn detail_bottom(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
 
 fn paint(model: const Model&, frame: loon::Frame&) {
     let area = frame.area;
+    let theme = model.theme;
     loon::hide_cursor(frame);
+    loon::fill(frame, area, style_text(theme));
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
-        loon::text(frame, area, area.x, area.y, str("Orpheo needs at least ", MIN_WIDTH, "x", MIN_HEIGHT)[..]);
+        loon::text(frame, area, area.x, area.y, str("Orpheo needs at least ", MIN_WIDTH, "x", MIN_HEIGHT)[..], style_text(theme));
         return;
     }
-    let log_height = clamp(area.height / 4, 4, 12);
-    let middle_height = area.height - 2 - log_height;
-    let files_width = clamp(area.width / 4, 14, 30);
-    detail_status(model, frame, loon::Rect { area.x, area.y, area.width, 1 });
-    detail_files(model, frame, loon::Rect { area.x, area.y + 1, files_width, middle_height });
-    for row in middle_height { loon::text(frame, area, area.x + files_width, area.y + 1 + row, "|", detail_faint()); }
-    detail_editor(model, frame, loon::Rect { area.x + files_width + 2, area.y + 1, area.width - files_width - 2, middle_height });
-    detail_log(model, frame, loon::Rect { area.x, area.y + 1 + middle_height, area.width, log_height });
-    detail_bottom(model, frame, loon::Rect { area.x, area.y + area.height - 1, area.width, 1 });
+    detail_breadcrumb(model, frame, loon::Rect { area.x, area.y, area.width, 1 });
+    detail_hints(model, frame, loon::Rect { area.x, area.y + area.height - 1, area.width, 1 });
+    var placement = Placement { .. };
+    if !solve_view(model, placement) {
+        loon::text(frame, area, area.x + 1, area.y + 2, "The terminal is too small for this level's panels.", style_dim(theme));
+        return;
+    }
+    let session = panel_session(model);
+    let p = focused_pattern(model);
+    for placed in placement.leaves {
+        let focused = placed.panel == model.focus && model.dialog == Dialog.None;
+        var ctx = PanelContext { panel: placed.panel, option: placed.option, focused: focused, session: session, .. };
+        if model.level == Level.Pattern && p >= 0 {
+            ctx.pattern = p;
+            ctx.pattern_line = model.sessions[model.current].patterns[p].eval_line as i32;
+            // A pattern never evaluated has no events yet; name it by a line no event has.
+            if ctx.pattern_line == 0 { ctx.pattern_line = -1; }
+        }
+        var title: u8[>..] = [];
+        if focused { title.push('['); }
+        detail_title(model, placed, title);
+        if focused { title.push(']'); }
+        let border = if focused { style_accent(theme) } else { style_border(theme) };
+        let title_style = if focused { style_accent(theme) } else { style_dim(theme) };
+        let body = loon::draw_block(frame, placed.rect,
+            loon::Block { style: style_text(theme), border: loon::Border { style: border, kind: loon::BorderKind.Rounded, .. }, .. },
+            [loon::Title { text: title[..], style: title_style, .. }]);
+        draw_panel(placed.panel, model, frame, body, ctx);
+    }
 }
