@@ -26,12 +26,14 @@ fn detail_title(frame: loon::Frame&, area: loon::Rect, title: const u8[:], focus
 
 fn detail_status(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
     loon::fill(frame, area, detail_bar());
+    // Most important first: a narrow terminal or a long path cuts the end off.
     var line: u8[>..] = [];
-    format(line, " Orpheo | ", model.workspace[..], " | ");
+    line.append(" Orpheo | ");
     if has_open_file(model) { format(line, model.open_name[..], if model.dirty { " (modified)" } else { "" }); }
     else { line.append("no file"); }
     format(line, " | engine ", model.caps.name[..], ": ", status_name(model.status));
     if model.tempo > 0.0 { format(line, " | ", model.tempo, " bpm"); }
+    format(line, " | ", model.workspace[..]);
     if model.version.len > 0 { format(line, " | ", model.version[..]); }
     loon::text(frame, area, area.x, area.y, line[..], detail_bar());
 }

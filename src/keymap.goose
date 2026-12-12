@@ -19,7 +19,8 @@ struct Binding {
 
 // Ctrl+Enter and Ctrl+. are Strudel's own keys. A terminal without the kitty keyboard protocol sends Ctrl+Enter as a
 // plain Enter and Ctrl+. as a plain dot, so Alt+Enter and Alt+. do the same everywhere, and F5 evaluates the whole
-// document. The Windows console reports Ctrl+Enter as Ctrl+J, so Ctrl+J evaluates too.
+// document. LIBRARY GAP (Loon): Loon reports Ctrl+Enter from the Windows console as Ctrl+J, and decodes a legacy
+// terminal's Ctrl+J (a line feed) as a plain Enter, so Ctrl+J is bound to evaluate as well.
 let BINDINGS = [
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, control: true },
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, alt: true },
