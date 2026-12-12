@@ -78,7 +78,7 @@ struct Envelope {
 
 // Samples in -1..1 as an envelope, with a playhead column at `playhead` in 0..1 of the width (NaN or a value
 // outside 0..1 draws none). The outermost cell of each half uses the edge colour, the rest the fill colour.
-fn envelope(frame: loon::Frame&, area: loon::Rect, samples: const f64[:], playhead: f64,
+fn envelope<T>(frame: loon::Frame&, area: loon::Rect, samples: const T[:], playhead: f64,
             options: Envelope = Envelope { .. }) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);

@@ -95,13 +95,12 @@ fn observe_frame(model: Model&, index: i64) {
         let target = if p.traits.sounding > 0 && f.running { 1.0 } else { 0.0 };
         p.traits.activity = max(target, p.traits.activity * 0.8);
     }
-    for b in MAX_BANDS { s.peaks[b] = max(f.bands[b], s.peaks[b] - 0.02); }
-    if f.running {
-        let column = s.history_next * MAX_BANDS;
-        for b in MAX_BANDS { s.history[column + b] = f.bands[b]; }
-        s.history_next = (s.history_next + 1) % HISTORY_COLUMNS;
-        s.history_count = min(s.history_count + 1, HISTORY_COLUMNS);
-    }
+    // The bars follow the spectrum by the time between frames, so they fall and hold the same at any frame rate.
+    let dt = if s.last_frame_ns > 0 && f.time_ns > s.last_frame_ns { (f.time_ns - s.last_frame_ns) / 1000000000.0 } else { 0.033 };
+    s.last_frame_ns = f.time_ns;
+    let n = clamp(f.band_count as i64, 0, MAX_BANDS);
+    charts::bar_levels_step(s.bars[..n], f.bands[..n], dt);
+    if f.running { charts::heat_ring_push(s.history_ring, s.history[..], f.bands[..n]); }
     s.loudness[s.loudness_next] = (f.rms[0] + f.rms[1]) / 2.0;
     s.loudness_next = (s.loudness_next + 1) % LOUDNESS_POINTS;
     s.loudness_count = min(s.loudness_count + 1, LOUDNESS_POINTS);

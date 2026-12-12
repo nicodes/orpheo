@@ -53,6 +53,22 @@ fn null_engine_lifecycle() {
     assert(out.len == 1 && out[0].event == orpheo::EngineEvent.Log { orpheo::LogLevel.Error });
     clear();
 
+    // setcps and setcpm in the evaluated text set the tempo (four beats to a cycle); a commented call does not, and
+    // the last call wins.
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 },
+                        "setcps(1)\n// setcps(9)\nsetcpm( 30 ) s(\"bd\")", out, texts);
+    var tempo = 0.0;
+    for m in out { match m.event { Tempo t => { tempo = t.bpm; }, _ => {} } }
+    assert(tempo == 120.0);
+    clear();
+    // The same tempo again is not announced again; text with no call leaves it.
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 2 }, "setcps(0.5)\ns(\"bd\")",
+                        out, texts);
+    for m in out { match m.event { Tempo => { assert(false); }, _ => {} } }
+    clear();
+    let _bpm, found = orpheo::null_tempo("s(\"bd\")");
+    assert(!found);
+
     orpheo::engine_send(host, orpheo::EngineRequest.Stop, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Stopped });
 }

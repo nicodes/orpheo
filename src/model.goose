@@ -107,12 +107,13 @@ struct Session {
     error_line: i64  = 0,
     error_text: Line = [],
     // Telemetry: the latest frame, and histories kept from frame to frame for the charts.
-    frame:          TelemetryFrame                   = TelemetryFrame { .. },
-    frames:         i64                              = 0,
-    peaks:          f32[MAX_BANDS]                   = [0.0; MAX_BANDS],
+    frame:  TelemetryFrame = TelemetryFrame { .. },
+    frames: i64            = 0,
+    // The spectrum smoothed, with peak hold, and its recent history as a heat-map ring kept in `history`.
+    bars:           charts::BarLevel[MAX_BANDS]      = [charts::BarLevel { .. }; MAX_BANDS],
     history:        f32[MAX_BANDS * HISTORY_COLUMNS] = [0.0; MAX_BANDS * HISTORY_COLUMNS],
-    history_next:   i64                              = 0,
-    history_count:  i64                              = 0,
+    history_ring:   charts::HeatRing                 = charts::HeatRing { MAX_BANDS, HISTORY_COLUMNS, 0, 0 },
+    last_frame_ns:  i64                              = 0,
     loudness:       f32[LOUDNESS_POINTS]             = [0.0; LOUDNESS_POINTS],
     loudness_next:  i64                              = 0,
     loudness_count: i64                              = 0,

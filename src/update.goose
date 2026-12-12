@@ -405,7 +405,9 @@ fn tile_columns(model: const Model&) -> i64 {
     if !solve_view(model, placement) { return 1; }
     let i = placed_index(placement, PanelKind.FileTiles);
     if i < 0 { return 1; }
-    return max(1, (placement.leaves[i].rect.width - 2) / TILE_WIDTH);
+    let r = placement.leaves[i].rect;
+    let columns, _rows, _width, _height = tile_grid(loon::Rect { r.x + 1, r.y + 1, r.width - 2, r.height - 2 }, model.files.len);
+    return columns;
 }
 
 fn detail_key_tiles(model: Model&, key: loon_terminal::Key) {

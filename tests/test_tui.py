@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 
-from harness import (ALT_DOT, ALT_ENTER, BINARY, CTRL_DOT, CTRL_ENTER, CTRL_N, CTRL_Q, CTRL_S, CTRL_T, DOWN, ESCAPE,
+from harness import (ALT_DOT, ALT_ENTER, BINARY, CTRL_DOT, CTRL_ENTER, CTRL_N, CTRL_Q, CTRL_S, CTRL_T, DOWN, END, ESCAPE,
                      F2, F3, F5, FIRST, LEFT, PAGE_UP, PATTERNS, RIGHT, ROOT, SECOND, TAB, UP, workspace)
 
 if os.name != 'nt':
@@ -245,12 +245,12 @@ class Journeys(unittest.TestCase):
             terminal.send('z')
             terminal.send(ESCAPE + ESCAPE)  # leave the editor, then back to the files
             terminal.contains('3 files · 1 open')
-            terminal.send(DOWN + '\r')
+            terminal.send(RIGHT + '\r')  # the next tile
             terminal.contains('opened b.strudel')
             terminal.contains('sound("hh*4")')
             terminal.send(ESCAPE + ESCAPE)
             terminal.contains('3 files · 2 open')
-            terminal.send(UP + '\r')
+            terminal.send(LEFT + '\r')
             terminal.contains('zs("bd sd")')
             terminal.contains('(modified)')
             terminal.send(CTRL_Q)
@@ -328,9 +328,9 @@ class Journeys(unittest.TestCase):
 
 
 def open_patterns(terminal):
-    """Open patterns.strudel, the third file, from the tiles."""
+    """Open patterns.strudel, the third and last file, from the tiles."""
     terminal.contains('patterns.strudel')
-    terminal.send(DOWN + DOWN)
+    terminal.send(END)
     terminal.send('\r')
     terminal.contains('opened patterns.strudel')
     terminal.contains('bass: note("c2 e2 g2")')

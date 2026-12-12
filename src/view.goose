@@ -108,7 +108,8 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
         var right: u8[>..] = [];
         format(right, "engine ", s.caps.name[..], ": ", status_name(s.status));
         if s.status == EngineStatus.Running { right.append(if s.frame.running { ", playing" } else { ", silent" }); }
-        if s.tempo > 0.0 { format(right, " · ", fixed_text(s.tempo, 1)[..], " bpm"); }
+        let cps = session_cps(s);
+        if cps > 0.0 { format(right, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
         right.push(' ');
         let width = loon::text_width(right[..]) as i32;
         if x + width + 2 <= area.x + area.width {

@@ -63,14 +63,14 @@ fn digits_layout(area: loon::Rect, text: const u8[:], unit: const u8[:]) -> i64,
     if height >= 5 && pixels * 2 <= width { size = 2; }
     else if height >= 3 && pixels <= width { size = 1; }
     var used = if size == 0 { min(loon::text_width(text), width) } else { pixels * size };
-    if unit.len > 0 && used + 1 < width { used = min(width, used + 1 + loon::text_width(unit)); }
+    if unit.len > 0 && used + 1 + loon::text_width(unit) <= width { used += 1 + loon::text_width(unit); }
     return size, used;
 }
 
 // True when `text` fits `area` as large figures (not as plain text) and the unit fits beside them.
 fn digits_fit(area: loon::Rect, text: const u8[:], unit: const u8[:]) -> bool {
     let size, used = digits_layout(area, text, unit);
-    return size > 0 && (unit.len == 0 || used >= detail_digits_width(text) * size + 1 + loon::text_width(unit));
+    return size > 0 && (unit.len == 0 || used > detail_digits_width(text) * size);
 }
 
 // Draw `text` (digits, '.', ':', '-', '+' and spaces) at the area's top left (top right with `options.right`), then
@@ -121,9 +121,10 @@ fn digits(frame: loon::Frame&, area: loon::Rect, text: const u8[:], unit: const 
         used = pixels * size;
         bottom = if size == 2 { 4 } else { 2 };
     }
-    if unit.len > 0 && used + 1 < box.width {
+    // The unit goes beside the figures only when it fits whole.
+    if unit.len > 0 && used + 1 + loon::text_width(unit) <= box.width {
         loon::text(frame, box, (left + used + 1) as i32, (box.y + bottom) as i32, unit, options.unit);
-        used = min(box.width as i64, used + 1 + loon::text_width(unit));
+        used += 1 + loon::text_width(unit);
     }
     return used;
 }

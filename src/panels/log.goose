@@ -14,7 +14,8 @@ fn detail_log_style(theme: const Theme&, level: LogLevel) -> loon::Style {
     };
 }
 
-// The byte where the first `width` columns of `text` end, on a character boundary (at least one character).
+// The byte where the first row of `text` wrapped to `width` columns ends: after a space where one is near the end of
+// the row, else on a character boundary (at least one character).
 fn detail_wrap_at(text: const u8[:], width: i64) -> i64 {
     var used = 0;
     var at = 0;
@@ -22,7 +23,12 @@ fn detail_wrap_at(text: const u8[:], width: i64) -> i64 {
         var next = at + 1;
         while next < text.len && (text[next] & 0xc0) == 0x80 { next += 1; }
         let w = loon::text_width(text[at..next]);
-        if used + w > width && at > 0 { return at; }
+        if used + w > width && at > 0 {
+            // Break after the last space on the row, unless that leaves the row less than half full.
+            var space = at - 1;
+            while space > 0 && text[space] != ' ' { space -= 1; }
+            return if space > 0 && loon::text_width(text[..space + 1]) * 2 >= width { space + 1 } else { at };
+        }
         used += w;
         at = next;
     }

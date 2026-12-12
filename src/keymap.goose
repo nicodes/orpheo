@@ -9,6 +9,18 @@ import loon;
 // Every action is reachable on a terminal with no enhanced keyboard protocol, on every system: Ctrl+Enter and Ctrl+.
 // have Alt and function-key fallbacks, and mute and solo are plain M and S outside the editor (Alt+M and Alt+S inside
 // it where the terminal reports Alt).
+//
+// The code editor (Loon's CodeEditor, buffer.goose) gets every key this table does not take while editing: arrows,
+// Home/End, Page Up/Down, Shift to select, Ctrl+Left/Right by word, Ctrl+A select all, Ctrl+Z/Ctrl+Y undo and redo,
+// Ctrl+C/X/V copy, cut and paste, Ctrl+/ (Ctrl+_ on legacy terminals) to toggle the dialect's comment, Tab and
+// Shift+Tab to indent and dedent, and bracketed paste. Where the two meet:
+// - Tab and Shift+Tab move the focus only outside the editor; inside it they indent, and Esc leaves the editor.
+// - Esc first clears a selection, and leaves the editor only when there is none.
+// - Alt+Left/Right stay pattern stepping (Loon reads them as word motion; Ctrl+Left/Right still move by word).
+// - Ctrl+C copies the selection when there is one and otherwise asks to quit, as before.
+// - Ctrl+F finds in the file (new); Ctrl+S, Ctrl+N, Ctrl+T, Ctrl+Q, Ctrl+J and Ctrl+Enter keep Orpheo's meaning,
+//   which Loon's editor leaves unbound.
+// Commands bound here to `None` in `Editing` are the editor's own keys, listed so the hint line can name them.
 
 enum Command {
     None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,

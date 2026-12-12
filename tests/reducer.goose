@@ -527,6 +527,22 @@ fn log_and_view() {
             }
         }
     }
+    // Playing at the File level: every pattern strip lane shows its blocks as glyphs (not only as a background
+    // colour), and the tempo from setcps(0.5) reads the same in the breadcrumb and the tempo panel.
+    model.level = orpheo::Level.File;
+    model.layouts[1] = 0;
+    let deck = check::screen(model, 160, 45);
+    var lanes = 0;
+    each_split(deck[..], '\n') {
+        let at = find(it, "Patterns");
+        let right = if at >= 0 { "" } else { it };
+        for name in ["$1 ", "bass ", "$3 "] {
+            let lane = find(right, name);
+            if lane >= 0 && find(right[lane..], "█") >= 0 { lanes += 1; }
+        }
+    };
+    assert(lanes >= 3);
+    assert(check::has(deck[..], "120 bpm") && check::has(deck[..], "0.500 cps") && !check::has(deck[..], "120.0"));
     let tiny = check::screen(model, 30, 8);
     assert(check::has(tiny[..], "needs at least"));
 }
