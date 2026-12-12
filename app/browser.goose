@@ -23,20 +23,17 @@ var detail_child: aukio::Child = aukio::Child {};
 var detail_live = false;
 var detail_program: u8[>..] = [];
 var detail_profile: u8[>..] = [];
-var detail_beat_at: i64     = 0;
 // The per-user folder the profiles live in (see `orpheo::cache_places`), once found.
 var detail_cache: u8[>..] = [];
 // When the browser was started, for the timings in the log.
 var detail_started_ns: i64 = 0;
 
-// The profile's heartbeat, a file beside it (`<profile>.beat`): Orpheo writes the time into it while the browser runs,
-// so a later start can tell a profile left behind (Orpheo was killed) from one in use.
-let detail_BEAT_NS: i64 = 15 * 1000000000;
-// WORKAROUND (library gap: neither Goose's os module nor Aukio can tell whether another process is alive, or lock a
-// file): a profile whose heartbeat is older than this is taken to be left behind and removed.
-let detail_STALE_NS: i64 = 10 * 60 * 1000000000;
-// How deep removal goes into a profile; a browser profile is far shallower.
+// WORKAROUND (library gap: Goose's os module cannot ask whether a path is a link or remove without following one,
+// and neither Goose nor Aukio can tell whether another process is alive or hold a lock): profiles a killed Orpheo
+// left behind are not swept. Only the profile this run made is removed.
+// How deep and how far removal goes into a profile; a browser profile is far smaller.
 let detail_REMOVE_DEPTH = 24;
+let detail_REMOVE_ENTRIES = 100000;
 
 fn detail_separator(c: u8) -> bool { return c == '/' || c == '\\'; }
 
@@ -102,6 +99,14 @@ fn choose(path: const u8[:]) {
     detail_program.append(path);
 }
 
+// True for an absolute path: `/...`, `\\...` or a drive (`C:\...`, `C:/...`). The XDG specification has relative
+// values ignored; so are relative HOME and LOCALAPPDATA.
+fn detail_absolute(path: const u8[:]) -> bool {
+    if path.len > 0 && detail_separator(path[0]) { return true; }
+    return path.len >= 3 && ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':'
+        && detail_separator(path[2]);
+}
+
 // The per-user folder for profiles: the first of `orpheo::cache_places` that applies, made if missing. False, with
 // `why`, when there is none; the shared temporary folder is never used, since other users can write there.
 fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
@@ -110,7 +115,7 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
     var path: u8[>..] = [];
     for place in orpheo::cache_places() {
         root.clear();
-        if !env(place.root, root) || root.len == 0 { continue; }
+        if !env(place.root, root) || !detail_absolute(root[..]) { continue; }
         while root.len > 1 && detail_separator(root[root.len - 1]) { root.resize(root.len - 1); }
         if place.own_root { make_dir(root[..]); }
         if place.needs.len > 0 {
@@ -132,30 +137,29 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
         format(why, "the folder for the browser's private profile, ", path[..], ", could not be made");
         return false;
     }
-    why.append("no folder of your own was found for the browser's private profile (set XDG_CACHE_HOME or HOME)");
+    why.append("no folder of your own was found for the browser's private profile (set XDG_CACHE_HOME or HOME to an absolute path)");
     return false;
 }
 
-// True when Orpheo can write in `folder`: it writes a file there and removes it.
-fn detail_writable(folder: const u8[:]) -> bool {
+// Proves that Orpheo can write in `folder`: it creates an empty file under a random name there and removes it.
+fn detail_can_write(folder: const u8[:]) -> bool {
     var random: u8[8] = [0; 8];
     random_bytes(random[..]);
     var probe: u8[>..] = [];
     format(probe, folder, "/.orpheo-probe-");
     detail_hex(probe, random[..]);
-    if !write_file(probe[..], "") { return false; }
-    delete_file(probe[..]);
-    return true;
+    if file_exists(probe[..]) || is_dir(probe[..]) || !write_file(probe[..], "") { return false; }
+    return delete_file(probe[..]);
 }
 
-// Removes a profile (`root`, inside the per-user folder `cache`) with everything in it. WORKAROUND (library gap:
-// Goose's os module has no recursive removal, and no way to ask whether a path is a link or who owns it).
+// Removes the profile this run made (`root`, inside the per-user folder `cache`) with everything in it. WORKAROUND
+// (library gap: Goose's os module has no recursive removal, and no way to ask whether a path is a link).
 //
-// A link is removed, never followed: `delete_file` unlinks a link in a folder Orpheo can write on Linux and macOS,
-// and `delete_dir` removes a directory link or junction on Windows. So a path both refuse is listed only when it is
-// the profile itself or was found by listing a folder being removed, and only when Orpheo can write in it: in a
-// folder Orpheo cannot write, nothing could be removed anyway, and a link there could not be unlinked and would be
-// followed. Removal goes no deeper than `detail_REMOVE_DEPTH`.
+// Every path removed lies inside this run's own profile, which the browser made private, in a folder Orpheo proved it
+// can write at launch. A link there is unlinked by `delete_file` on Linux and macOS (and removed by `delete_dir` on
+// Windows) before anything would list it; a path that could not be unlinked or removed is listed only when it is the
+// profile or was found by listing a folder of it, and never deeper than `detail_REMOVE_DEPTH` or past
+// `detail_REMOVE_ENTRIES` paths.
 fn detail_remove(cache: const u8[:], root: const u8[:]) {
     if cache.len == 0 || root.len <= cache.len + 1 || root[..cache.len] != cache || !detail_separator(root[cache.len]) {
         return;
@@ -171,7 +175,7 @@ fn detail_remove(cache: const u8[:], root: const u8[:]) {
     ends.push(paths.len);
     depths.push(0);
     var visited = 0;
-    while ends.len > 0 && visited < 100000 {
+    while ends.len > 0 && visited < detail_REMOVE_ENTRIES {
         visited += 1;
         let from = if ends.len > 1 { ends[ends.len - 2] } else { 0 };
         var path: u8[>..] = [];
@@ -181,7 +185,7 @@ fn detail_remove(cache: const u8[:], root: const u8[:]) {
         ends.resize(ends.len - 1);
         depths.resize(depths.len - 1);
         if delete_file(path[..]) || delete_dir(path[..]) { continue; }
-        if depth >= detail_REMOVE_DEPTH || !detail_writable(path[..]) { continue; }
+        if depth >= detail_REMOVE_DEPTH { continue; }
         var names: u8[>..] = [];
         if !list_dir(path[..], names) { continue; }
         folders.append(path[..]);
@@ -200,39 +204,6 @@ fn detail_remove(cache: const u8[:], root: const u8[:]) {
         let from = if i > 0 { folder_ends[i - 1] } else { 0 };
         delete_dir(folders[from..folder_ends[i]]);
     }
-}
-
-fn detail_beat(now_wall: i64) {
-    var file: u8[>..] = [];
-    format(file, detail_profile[..], orpheo::PROFILE_BEAT);
-    write_file(file[..], str(now_wall)[..]);
-}
-
-// WORKAROUND (see detail_STALE_NS): removes profiles that earlier runs left behind when they were killed. Only names
-// Orpheo gives, in the per-user folder, are looked at.
-fn detail_sweep(cache: const u8[:]) {
-    var names: u8[>..] = [];
-    if !list_dir(cache, names) { return; }
-    let now_wall = time_ns();
-    var beat:    u8[>..] = [];
-    var profile: u8[>..] = [];
-    each_split(names[..], '\n') {
-        if orpheo::profile_name(it, true) {
-            beat.clear();
-            format(beat, cache, "/", it);
-            profile.clear();
-            format(profile, cache, "/", it[..it.len - orpheo::PROFILE_BEAT.len]);
-            var text: u8[>..] = [];
-            var when: i64     = 0;
-            if read_file(beat[..], text) {
-                for c in text[..min(text.len, 18)] { if c >= '0' && c <= '9' { when = when * 10 + (c - '0') as i64; } }
-            }
-            if when > 0 && now_wall - when > detail_STALE_NS {
-                detail_remove(cache, profile[..]);
-                if !is_dir(profile[..]) && !file_exists(profile[..]) { delete_file(beat[..]); }
-            }
-        }
-    };
 }
 
 fn detail_hex(out: u8[>..]&, bytes: const u8[:]) {
@@ -262,19 +233,12 @@ fn turn(host: orpheo::Host&, now_ns: i64) -> bool {
         aukio::kill_child(detail_child);
         orpheo::strudel_ending(orpheo::strudel_browser);
     }
-    if detail_live && now_ns - detail_beat_at > detail_BEAT_NS {
-        detail_beat_at = now_ns;
-        detail_beat(time_ns());
-    }
     flush();
     return news;
 }
 
 // Has the writer task send whatever the engine has for the browser.
 fn flush() { if detail_live && orpheo::strudel_client.out.len > 0 { aukio::notify_one(orpheo_browser_wake); } }
-
-// The time `turn` next has work without input (the heartbeat), or 0.
-fn deadline() -> i64 { return if detail_live { detail_beat_at + detail_BEAT_NS } else { 0 }; }
 
 fn detail_launch(host: orpheo::Host&, now_ns: i64) {
     if detail_program.len == 0 {
@@ -286,30 +250,30 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
         detail_fail(host, why[..]);
         return;
     }
-    detail_sweep(detail_cache[..]);
+    // Orpheo removes only what it made, in a folder it can write: proved here, before the browser starts.
+    if !detail_can_write(detail_cache[..]) {
+        detail_fail(host, str("Orpheo cannot write in ", detail_cache[..], ", the folder for the browser's private profile")[..]);
+        return;
+    }
     // The browser makes the profile itself, private to the user (Goose's os module cannot set a folder's mode, and
-    // `make_dir` succeeds on a folder that is already there); Orpheo picks a fresh random name and the heartbeat beside.
-    var random: u8[8]   = [0; 8];
-    var beat:   u8[>..] = [];
+    // `make_dir` succeeds on a folder that is already there); Orpheo picks a fresh random name.
+    var random: u8[8] = [0; 8];
     var fresh = false;
     for attempt in 4 {
         random_bytes(random[..]);
         detail_profile.clear();
         format(detail_profile, detail_cache[..], "/", orpheo::PROFILE_PREFIX);
         detail_hex(detail_profile, random[..]);
-        beat.clear();
-        format(beat, detail_profile[..], orpheo::PROFILE_BEAT);
-        if !is_dir(detail_profile[..]) && !file_exists(detail_profile[..]) && !file_exists(beat[..]) && !is_dir(beat[..]) {
+        if !is_dir(detail_profile[..]) && !file_exists(detail_profile[..]) {
             fresh = true;
             break;
         }
     }
-    if !fresh || !write_file(beat[..], str(time_ns())[..]) {
+    if !fresh {
         detail_profile.clear();
         detail_fail(host, str("the browser's private profile could not be made in ", detail_cache[..])[..]);
         return;
     }
-    detail_beat_at = now_ns;
     var cmd = aukio::command(detail_program[..]);
     let to_browser = aukio::extra_pipe(cmd, 3, aukio::Flow.ToChild);
     let from_browser = aukio::extra_pipe(cmd, 4, aukio::Flow.FromChild);
@@ -345,13 +309,10 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
     aukio::notify_one(orpheo_browser_wake);
 }
 
-// Removes the profile and its heartbeat.
+// Removes the profile this run made.
 fn detail_remove_profile() {
     if detail_profile.len == 0 { return; }
     detail_remove(detail_cache[..], detail_profile[..]);
-    var beat: u8[>..] = [];
-    format(beat, detail_profile[..], orpheo::PROFILE_BEAT);
-    delete_file(beat[..]);
     detail_profile.clear();
 }
 
@@ -428,7 +389,7 @@ fn close<TT>(tasks: TT&, host: orpheo::Host&, grace_ms: i64) {
         return;
     }
     // Still not reaped: the waiting task keeps the process handle, which must not be released under it (Aukio stops
-    // the program on a stale handle). Orpheo is quitting; its heartbeat stops, so a later start removes the profile.
+    // the program on a stale handle). Orpheo is quitting; the profile stays on disk.
     orpheo_browser_generation += 1;
     aukio::notify_all(orpheo_browser_wake);
     detail_live = false;

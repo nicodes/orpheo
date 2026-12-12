@@ -157,12 +157,11 @@ class Strudel(Journeys):
             terminal.contains('engine strudel: running', 60)
             print(f'\nstart to ready: {time.monotonic() - started:.2f} s', file=sys.stderr)
             self.assertTrue(self.browser_pids(), 'no browser process uses the private profile')
-            # The profile is the browser's own making, private to the user, with its heartbeat beside it.
+            # The profile is the browser's own making, private to the user.
             names = self.profiles()
-            self.assertEqual(len(names), 2, names)
+            self.assertEqual(len(names), 1, names)
             profile = self.temp / names[0]
             self.assertRegex(names[0], r'^browser-[0-9a-f]{16}$')
-            self.assertEqual(names[1], names[0] + '.beat')
             self.assertEqual(stat.S_IMODE(profile.stat().st_mode) & 0o077, 0, oct(profile.stat().st_mode))
 
             # Evaluate: the sound plays, the clock runs and the analyser hears it.
@@ -312,40 +311,62 @@ class Profiles(Journeys):
         program.chmod(0o755)
         return program
 
-    def test_sweep_never_follows_a_planted_link(self):
-        # Another user's folder (here a scratch one) that a planted profile links to; one planted profile cannot be
-        # written (so the link in it cannot be unlinked, as in a folder someone else owns), one can.
-        victim = self.path / 'victim'
+    def planted(self, cache):
+        """A stale-looking profile in `cache`/orpheo that is a link to another folder (here a scratch one), as someone
+        who could write there might plant it; returns the victim folder and a listing of it."""
+        victim = self.path / ('victim-' + cache.name)
         (victim / 'sub').mkdir(parents=True)
         (victim / 'precious.txt').write_text('keep me')
         (victim / 'sub' / 'deep.txt').write_text('keep me too')
-        before = sorted(str(p.relative_to(victim)) for p in victim.rglob('*'))
-        self.temp.mkdir()
-        locked = self.temp / 'browser-0123456789abcdef'
-        open_one = self.temp / 'browser-fedcba9876543210'
-        other = self.temp / 'orpheo-browser-0123456789abcdef'
-        for folder in (locked, open_one, other):
-            folder.mkdir()
-            os.symlink(victim, folder / 'h')
-            (folder.parent / (folder.name + '.beat')).write_text('1')
-        locked.chmod(0o555)
-        self.addCleanup(locked.chmod, 0o755)
-        # A browser that exits at once: the sweep runs when the engine starts.
+        (cache / 'orpheo').mkdir(parents=True, exist_ok=True)
+        os.symlink(victim, cache / 'orpheo' / 'browser-0123456789abcdef')
+        (cache / 'orpheo' / 'browser-0123456789abcdef.beat').write_text('1')
+        return victim, sorted(str(p.relative_to(victim)) for p in victim.rglob('*'))
+
+    def start_and_quit(self, failed_line):
+        # A browser that exits at once: Orpheo goes through finding the folder and starting the browser.
         self.environment['ORPHEO_BROWSER'] = str(self.stand_in('browser', 'exit 1\n'))
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
             terminal.contains('engine strudel: failed', 30)
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains(failed_line, 5)
             terminal.send(CTRL_Q)
             terminal.restored()
+
+    def assert_untouched(self, cache, victim, before):
         self.assertEqual(sorted(str(p.relative_to(victim)) for p in victim.rglob('*')), before)
         self.assertEqual((victim / 'precious.txt').read_text(), 'keep me')
-        # The writable one is gone, link and all; the locked one and a name Orpheo does not give are left alone.
-        self.assertFalse(open_one.exists())
-        self.assertFalse((self.temp / 'browser-fedcba9876543210.beat').exists())
-        self.assertTrue((other / 'h').is_symlink())
-        if os.geteuid() != 0:
-            self.assertTrue((locked / 'h').is_symlink())
+        self.assertTrue((cache / 'orpheo' / 'browser-0123456789abcdef').is_symlink())
+        self.assertEqual((cache / 'orpheo' / 'browser-0123456789abcdef.beat').read_text(), '1')
+
+    def test_planted_profiles_are_never_touched(self):
+        # Orpheo removes only the profile it made in this run; it sweeps nothing.
+        victim, before = self.planted(self.cache)
+        self.start_and_quit('the browser exited with status 1')
+        self.assert_untouched(self.cache, victim, before)
+        self.assertEqual(self.profiles(), ['browser-0123456789abcdef', 'browser-0123456789abcdef.beat'])
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can write in any folder')
+    def test_a_cache_orpheo_cannot_write_is_refused(self):
+        victim, before = self.planted(self.cache)
+        (self.cache / 'orpheo').chmod(0o555)
+        self.addCleanup((self.cache / 'orpheo').chmod, 0o755)
+        self.start_and_quit('Orpheo cannot write in')
+        self.assert_untouched(self.cache, victim, before)
+
+    def test_a_relative_cache_folder_is_ignored(self):
+        # A relative XDG_CACHE_HOME is ignored, as the XDG specification requires: the profile goes under HOME.
+        relative = self.path / 'relative'
+        victim, before = self.planted(relative)
+        home = self.path / 'home'
+        home.mkdir()
+        self.environment.update({'XDG_CACHE_HOME': 'relative', 'HOME': str(home)})
+        self.start_and_quit('the browser exited with status 1')
+        self.assert_untouched(relative, victim, before)
+        self.assertEqual(sorted(p.name for p in (home / '.cache' / 'orpheo').iterdir()), [])
 
     def test_a_browser_that_never_answers_is_ended(self):
         # As a launcher script that does not pass the pipe on would: it runs, and never says anything.

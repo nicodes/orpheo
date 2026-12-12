@@ -98,7 +98,7 @@ description = "Check that file access stays inside the workspace and never overw
 run = "goose run --offline --debug tests/security.goose"
 
 [tasks."test:integration"]
-description = "Play Strudel for real in a Chromium-family browser through the built executable: start, evaluate, levels (also with reverb), clock, tempo, errors, hush, a crashed page and restart, a label inside a block, quitting and being killed; these need a browser and the network and skip with the reason without them. Also, with a stand-in browser: a browser that never answers is ended, and the profile sweep never follows a planted link"
+description = "Play Strudel for real in a Chromium-family browser through the built executable: start, evaluate, levels (also with reverb), clock, tempo, errors, hush, a crashed page and restart, a label inside a block, quitting and being killed; these need a browser and the network and skip with the reason without them. Also, with a stand-in browser: a browser that never answers is ended, and profiles planted in the cache folder (writable, read-only, or named by a relative XDG_CACHE_HOME) are never touched"
 run = "python tests/test_strudel.py"
 
 [tasks."test:e2e"]

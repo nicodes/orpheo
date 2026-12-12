@@ -62,22 +62,10 @@ let detail_CACHE_PLACES = [
     CachePlace { "HOME", false, "", "/.cache", "/.cache/orpheo" },
 ];
 
-// A profile's name in that folder: this prefix and 16 hex digits; its heartbeat is beside it, with this suffix.
+// A profile's name in that folder: this prefix and 16 random hex digits.
 let PROFILE_PREFIX = "browser-";
-let PROFILE_BEAT = ".beat";
 
 fn cache_places() -> const CachePlace[:] { return detail_CACHE_PLACES[..]; }
-
-// True for a name Orpheo gives a profile (`browser-` and 16 hex digits), with its heartbeat's suffix when `beat`.
-fn profile_name(name: const u8[:], beat: bool) -> bool {
-    let length = PROFILE_PREFIX.len + 16 + (if beat { PROFILE_BEAT.len } else { 0 });
-    if name.len != length || !starts_with(name, PROFILE_PREFIX) { return false; }
-    if beat && name[length - PROFILE_BEAT.len..] != PROFILE_BEAT { return false; }
-    for c in name[PROFILE_PREFIX.len..PROFILE_PREFIX.len + 16] {
-        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; }
-    }
-    return true;
-}
 
 fn browser_names() -> const u8[:][:] { return detail_BROWSER_NAMES[..]; }
 

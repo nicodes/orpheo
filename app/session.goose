@@ -105,7 +105,7 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
             // A lone Escape waits for a possible sequence; its deadline is part of the decoder.
             let wake = detail_sooner(detail_sooner(decoder.escape_deadline, frame_at),
                                      detail_sooner(max(0, orpheo::decoration_deadline(model)),
-                                                   detail_sooner(orpheo::engines_deadline(), orpheo_browser::deadline())));
+                                                   orpheo::engines_deadline()));
             let deadline = if wake == 0 { aukio::NO_DEADLINE } else { aukio::now() + max(0, wake - clock_ns()) };
             aukio::wait_until(orpheo_tasks, deadline);
             continue;
