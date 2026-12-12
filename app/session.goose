@@ -1,5 +1,6 @@
 namespace orpheo_session;
 
+import .browser;
 import .tasks;
 import aukio;
 import loon;
@@ -9,7 +10,8 @@ import os;
 import std;
 
 // The terminal loop. Aukio owns the waiting and the process's signals; Loon decodes input and draws, in its
-// external-owner mode (`external_signals`); the headless model in src/ decides everything else.
+// external-owner mode (`external_signals`); the headless model in src/ decides everything else. The browser that
+// runs Strudel is started, fed and stopped from here (app/browser.goose).
 
 // The animation's frame period: about 30 frames a second, only while a visible file plays. Otherwise the loop sleeps
 // until input, a resize or a signal wakes it.
@@ -64,22 +66,26 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
     var frame_at: i64 = 0;
     while true {
         if model.quit { return true; }
-        // Engine events that came in since the last turn, then the animation's frame when it is due.
+        // The browser's news, engine events that came in since the last turn, frames that arrived, then the animation's
+        // frame when it is due.
+        let now = clock_ns();
+        if orpheo_browser::turn(host, now) { redraw = true; }
+        if orpheo::pump(model, host, now) { redraw = true; }
         if host.inbox.len > 0 {
             orpheo::deliver_engine(model, host);
             redraw = true;
         }
-        let now = clock_ns();
-        if orpheo::animating(model) {
+        if orpheo::animating(model) || orpheo::polling(model, host) {
             if frame_at == 0 || now >= frame_at {
-                orpheo::tick(model, host, now);
-                redraw = true;
+                if orpheo::tick(model, host, now) { redraw = true; }
                 // Keep to the period, but do not try to catch up frames that were missed.
                 frame_at = if frame_at == 0 || now - frame_at > FRAME_NS { now + FRAME_NS } else { frame_at + FRAME_NS };
             }
         } else {
             frame_at = 0;
         }
+        // Requests for the browser go out now.
+        orpheo_browser::flush();
         if model.quit { return true; }
         // The end of an evaluation's flash needs a frame of its own when nothing else is animating.
         let flash = orpheo::decoration_deadline(model);
@@ -97,7 +103,9 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         if event == loon_terminal::Event.Idle { event = loon_terminal::read_event(session, decoder, payload, 0); }
         if event == loon_terminal::Event.Idle {
             // A lone Escape waits for a possible sequence; its deadline is part of the decoder.
-            let wake = detail_sooner(detail_sooner(decoder.escape_deadline, frame_at), max(0, orpheo::decoration_deadline(model)));
+            let wake = detail_sooner(detail_sooner(decoder.escape_deadline, frame_at),
+                                     detail_sooner(max(0, orpheo::decoration_deadline(model)),
+                                                   orpheo::engines_deadline()));
             let deadline = if wake == 0 { aukio::NO_DEADLINE } else { aukio::now() + max(0, wake - clock_ns()) };
             aukio::wait_until(orpheo_tasks, deadline);
             continue;
@@ -113,15 +121,16 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         }
         orpheo::settle(model, host);
         // A request may have started or stopped the sound: take a frame now rather than at the next tick.
-        if orpheo::animating(model) && frame_at == 0 { frame_at = clock_ns(); }
+        if (orpheo::animating(model) || orpheo::polling(model, host)) && frame_at == 0 { frame_at = clock_ns(); }
         orpheo::tick(model, host, clock_ns());
         redraw = true;
     }
     return false;
 }
 
-// Opens the workspace in this terminal until the user quits. False when the terminal could not be used.
-fn open(directory: const u8[:]) -> bool {
+// Opens the workspace in this terminal until the user quits, with new files on the engine `kind`; `note` is a line
+// for the log at start (empty for none). False when the terminal could not be used.
+fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:]) -> bool {
     // Aukio takes the signals before anything else starts.
     detail_begin();
     // The code editors, one per open file (orpheo::MAX_EDITORS of them; Goose cannot keep root structs in an array).
@@ -134,7 +143,7 @@ fn open(directory: const u8[:]) -> bool {
     var e6 = orpheo::CodeBuffer { .. };
     var e7 = orpheo::CodeBuffer { .. };
     var prompt = orpheo::Field { .. };
-    var host = orpheo::Host { .. };
+    var host = orpheo::Host { engine_kind: kind, .. };
     let ok = loon_terminal::run(detail_options()) { session =>
         var model = orpheo::Model { prompt: prompt, theme: orpheo::theme_for(session.options.profile), size: session.options.size,
                                     .. };
@@ -146,8 +155,8 @@ fn open(directory: const u8[:]) -> bool {
         model.editors.push(&e5);
         model.editors.push(&e6);
         model.editors.push(&e7);
-        let engine = orpheo::EngineHost { .. };
-        orpheo::start(model, directory, orpheo::engine_caps(engine));
+        orpheo::start(model, directory, orpheo::kind_caps(kind));
+        if note.len > 0 { orpheo::log_add(model, orpheo::LogLevel.Warning, note); }
         orpheo::settle(model, host);
         var decoder = loon_terminal::EventDecoder { .. };
         let capabilities = loon_terminal::probe_capabilities(session, decoder);
@@ -157,7 +166,10 @@ fn open(directory: const u8[:]) -> bool {
             aukio::unwatch(source);
             aukio::poll(orpheo_tasks);
         }
-        detail_drive(session, model, host, decoder, display, capabilities)
+        let done = detail_drive(session, model, host, decoder, display, capabilities);
+        // The browser closes before the terminal is given back, so nothing of it is left running.
+        orpheo_browser::close(orpheo_tasks, host, 2000);
+        done
     };
     // The signals stay with Aukio until the terminal is restored.
     aukio::shutdown(orpheo_tasks, 100);

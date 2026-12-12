@@ -112,10 +112,21 @@ fn tick(model: Model&, host: Host&, now_ns: i64) -> bool {
     return detail_take(model, host, now_ns, true);
 }
 
+// True while a visible session runs on an engine that must be asked for its frames (an engine in another process):
+// the loop then ticks at the frame rate even before the first frame says the sound is playing.
+fn polling(model: const Model&, host: const Host&) -> bool {
+    for i in model.sessions.len {
+        if !session_visible(model, i) || i >= host.engines.len { continue; }
+        if model.sessions[i].status == EngineStatus.Running && engine_asks(host.engines[i]) { return true; }
+    }
+    return false;
+}
+
 // The application's loop calls this on every turn, with the time: the engines in other processes read what arrived
 // and act on their deadlines, their events are delivered, and frames that arrived are taken in. True when anything
 // changed that the screen shows.
 fn pump(model: Model&, host: Host&, now_ns: i64) -> bool {
+    model.now = now_ns;
     engines_pump(now_ns, host.inbox, host.inbox_text);
     let events = host.inbox.len > 0;
     deliver_engine(model, host);
