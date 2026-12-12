@@ -29,10 +29,15 @@ def goose_home():
 
 
 def package_dir(source, ref):
-    # Goose keeps a fetched package in $GOOSE_HOME/pkg/<host>/<owner>/<repo>/<ref>; "owner/repo" means GitHub.
+    # Goose keeps a fetched package in $GOOSE_HOME/pkg/<host>/<owner>/<repo>/<ref>; "owner/repo" means GitHub. A ref of
+    # 7 to 40 hexadecimal digits is a commit, kept under its first 12 digits, and a branch's slashes become underscores
+    # (GitCacheKey in Goose's src/packages.h). Release tags are used as they are; the consumer gate pins full commits.
     parts = source.split('/')
     if len(parts) == 2:
         parts = ['github.com', *parts]
+    if re.fullmatch(r'[0-9A-Fa-f]{7,40}', ref):
+        ref = ref[:12]
+    ref = ref.replace('/', '_').replace('\\', '_')
     return goose_home().joinpath('pkg', *parts, ref)
 
 
