@@ -28,9 +28,29 @@ fn type_text(model: orpheo::Model&, host: orpheo::Host&, text: const u8[:]) {
 }
 
 fn log_has(model: const orpheo::Model&, text: const u8[:]) -> bool {
-    for entry in model.log { if find(entry.text[..], text) >= 0 { return true; } }
+    for entry in model.log { if find(orpheo::log_line(model, entry), text) >= 0 { return true; } }
     return false;
 }
+
+fn alt(c: i64) -> loon_terminal::Event { return key(loon_terminal::KeyCode.Character, c, false, true); }
+fn tab() -> loon_terminal::Event { return key(loon_terminal::KeyCode.Tab); }
+fn right() -> loon_terminal::Event { return key(loon_terminal::KeyCode.Right); }
+fn left() -> loon_terminal::Event { return key(loon_terminal::KeyCode.Left); }
+fn down() -> loon_terminal::Event { return key(loon_terminal::KeyCode.Down); }
+fn up() -> loon_terminal::Event { return key(loon_terminal::KeyCode.Up); }
+
+// The screen's text after painting the model at a size.
+fn screen(model: orpheo::Model&, width: i32, height: i32) -> u8[>..] {
+    orpheo::update(model, orpheo::Msg.Terminal { loon_terminal::Event.Resize { loon::TerminalSize { width, height } } });
+    var frame = loon::Frame { .. };
+    assert(loon::begin(frame, width, height));
+    orpheo::paint(model, frame);
+    var text: u8[>..] = [];
+    loon::snapshot(frame, text);
+    return text;
+}
+
+fn has(text: const u8[:], part: const u8[:]) -> bool { return find(text, part) >= 0; }
 
 // A fresh, empty folder under .artifacts (the tests run from the repository root).
 fn scratch(name: const u8[:]) -> u8[>..] {

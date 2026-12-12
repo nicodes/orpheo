@@ -44,6 +44,17 @@ fn buffer_set(buffer: Buffer&, text: const u8[:]) -> bool {
     return changed || buffer.value[..] != clean[..];
 }
 
+// Replaces the whole text and puts the caret at byte `caret` (clamped). Several sessions share the one editor, so
+// switching between them, and rewriting a mute marker, puts the text back with its caret. Returns true when the text
+// had to be normalised.
+fn buffer_replace(buffer: Buffer&, text: const u8[:], caret: i64) -> bool {
+    let changed = buffer_set(buffer, text);
+    buffer.caret = clamp(caret, 0, buffer.value.len);
+    return changed;
+}
+
+fn buffer_set_caret(buffer: Buffer&, caret: i64) { buffer.caret = clamp(caret, 0, buffer.value.len); }
+
 fn buffer_text(buffer: const Buffer&) -> const u8[:] { return buffer.value[..]; }
 
 fn buffer_caret(buffer: const Buffer&) -> i64 { return clamp(buffer.caret, 0, buffer.value.len); }

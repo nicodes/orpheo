@@ -5,22 +5,26 @@ import std;
 
 // The whole state of the interface, headless: no terminal, no clock, no operating-system handle. `update` changes it
 // and asks for work through `effects`; `settle` (host.goose) does that work and feeds the results back.
-
-enum Focus { Files, Editor, Log }
+//
+// A workspace holds files. Each opened file is a session with its own text, its own engine instance and its own
+// state (status, patterns, telemetry, errors); several can play at once, and a file never opened costs nothing. Only
+// the session being edited keeps its text in the editor; the others keep theirs in `docs`, a byte arena, since a
+// growable text cannot be an element of the sessions array.
 
 // A question or prompt that takes the keyboard until it is answered.
 enum Dialog { None, Unsaved, NewFile, Tempo }
 
-// What to do once the unsaved changes of the open file are saved or discarded.
-enum After { Nothing, Quit, Open { index: i64 }, Create }
+// What to do once the unsaved changes are saved or discarded.
+enum After { Nothing, Quit }
 
 // Work the reducer asks for. `Engine` text (what to evaluate) is `effect_text[at..at + len]`.
 enum Effect {
     Rescan,
+    // Opens the file named `target` as a new session.
     Load,
-    Save,
+    Save { session: i64 },
     Create,
-    Engine { request: EngineRequest, at: i64, len: i64 },
+    Engine { session: i64, request: EngineRequest, at: i64, len: i64 },
     Quit,
 }
 
@@ -28,53 +32,144 @@ enum Effect {
 // newline-separated file list, an error reason or an engine's message text.
 enum Msg {
     Terminal { event: loon_terminal::Event },
-    Engine { message: EngineEvent },
+    Engine { session: i64, message: EngineEvent },
+    // A new telemetry frame was written into `sessions[session].frame`.
+    Frame { session: i64 },
     Listed { ok: bool },
     Loaded { ok: bool },
-    Saved { ok: bool },
+    Saved { session: i64, ok: bool },
     Created { ok: bool },
 }
 
 struct FileEntry { name: Line = [] }
-struct LogEntry { level: LogLevel = LogLevel.Info, text: Line = [] }
+
+// One log line, of one session (-1 for Orpheo's own), with its text at `log_text[at..at + len]`.
+struct LogEntry {
+    session: i64      = -1,
+    level:   LogLevel = LogLevel.Info,
+    at:      i64      = 0,
+    len:     i64      = 0,
+}
 
 let MAX_LOG = 1000;
+let MAX_LOG_LINE = 4096;
+
+// A pattern of a session's document, with an identity that survives edits (`id`), a display name and its state.
+struct Pattern {
+    id:      i32         = 0,
+    span:    PatternSpan = PatternSpan { .. },
+    display: u8[..28]    = [],
+    soloed:  bool        = false,
+    // The label line when the document was last evaluated: what the engine's telemetry names the pattern by.
+    eval_line: i64    = 0,
+    traits:    Traits = Traits { .. },
+}
+
+let MAX_OVERRIDES = 32;
+
+// A panel forced into or out of the automatic layout of one pattern. Keyed by the pattern's name, or for `$:` by its
+// label line (`override_key`), so a workspace state file can hold it across runs: file name, pattern key, panel
+// identifier, pinned or hidden.
+struct PanelOverride {
+    pattern_key: u64       = 0,
+    panel:       PanelKind = PanelKind.Editor,
+    pinned:      bool      = false,
+}
+
+let HISTORY_COLUMNS = 96;
+let LOUDNESS_POINTS = 120;
+
+struct Session {
+    name:    Line         = [],
+    caps:    EngineCaps   = EngineCaps { .. },
+    status:  EngineStatus = EngineStatus.Stopped,
+    version: Line         = [],
+    tempo:   f64          = 0.0,
+    dirty:   bool         = false,
+    // The text as last loaded or saved, by length and hash: enough to tell whether it changed.
+    saved_hash: u64 = 0,
+    saved_len:  i64 = 0,
+    // The text in `docs` while another session is in the editor, and the caret to put back.
+    doc_at:   i64                     = 0,
+    doc_len:  i64                     = 0,
+    caret:    i64                     = 0,
+    patterns: Pattern[..MAX_PATTERNS] = [],
+    // How many patterns the document has, which may exceed what is kept.
+    pattern_total: i64 = 0,
+    next_id:       i32 = 1,
+    // The focused pattern, by id; 0 for none.
+    focus_pattern: i32                            = 0,
+    overrides:     PanelOverride[..MAX_OVERRIDES] = [],
+    error_line:    i64                            = 0,
+    // Telemetry: the latest frame, and histories kept from frame to frame for the charts.
+    frame:          TelemetryFrame                   = TelemetryFrame { .. },
+    frames:         i64                              = 0,
+    peaks:          f32[MAX_BANDS]                   = [0.0; MAX_BANDS],
+    history:        f32[MAX_BANDS * HISTORY_COLUMNS] = [0.0; MAX_BANDS * HISTORY_COLUMNS],
+    history_next:   i64                              = 0,
+    history_count:  i64                              = 0,
+    loudness:       f32[LOUDNESS_POINTS]             = [0.0; LOUDNESS_POINTS],
+    loudness_next:  i64                              = 0,
+    loudness_count: i64                              = 0,
+    // The cycle the traits are judged at: the clock while playing, frozen while not.
+    trait_clock: f64 = 0.0,
+}
 
 root struct Model {
     buffer:    Buffer&,
     prompt:    Buffer&,
     workspace: u8[>..]         = [],
     files:     FileEntry[>..<] = [],
-    selected:  i64             = 0,
-    // The open file: its index in `files` and its name, or -1 and "".
-    open:      i64  = -1,
-    open_name: Line = [],
+    // The file tile selected at the Workspace level.
+    selected: i64           = 0,
+    sessions: Session[>..<] = [],
+    // The session in the editor, or -1.
+    current: i64      = -1,
+    docs:    u8[>..<] = [],
     // The file a Load or Create effect works on.
-    target: Line = [],
-    // The open file's text as it was last loaded or saved.
-    saved:  u8[>..<]       = [],
-    dirty:  bool           = false,
-    focus:  Focus          = Focus.Files,
-    dialog: Dialog         = Dialog.None,
-    after:  After          = After.Nothing,
-    log:    LogEntry[>..<] = [],
+    target: Line  = [],
+    level:  Level = Level.Workspace,
+    // The focused panel; keys that only mean something in one panel go to it.
+    focus: PanelKind = PanelKind.FileTiles,
+    // The active layout of each level, by index into `level_layout`.
+    layouts:       i64[3]         = [0, 0, 0],
+    dialog:        Dialog         = Dialog.None,
+    after:         After          = After.Nothing,
+    saves_pending: i64            = 0,
+    log:           LogEntry[>..<] = [],
+    log_text:      u8[>..<]       = [],
     // How many lines the log is scrolled back from its newest line.
-    log_scroll:  i64                = 0,
-    caps:        EngineCaps         = EngineCaps { .. },
-    status:      EngineStatus       = EngineStatus.Stopped,
-    version:     Line               = [],
-    tempo:       f64                = 0.0,
-    effects:     Effect[>..<]       = [],
-    effect_text: u8[>..<]           = [],
-    size:        loon::TerminalSize = loon::TerminalSize { 80, 24 },
-    quit:        bool               = false,
+    log_scroll: i64 = 0,
+    // The engine new sessions get.
+    default_caps: EngineCaps         = EngineCaps { .. },
+    theme:        Theme              = Theme { .. },
+    effects:      Effect[>..<]       = [],
+    effect_text:  u8[>..<]           = [],
+    size:         loon::TerminalSize = loon::TerminalSize { 80, 24 },
+    quit:         bool               = false,
 }
 
-fn log(model: Model&, level: LogLevel, text: const u8[:]) {
-    // Several lines become several entries.
+fn log_line(model: const Model&, entry: LogEntry) -> const u8[:] { return model.log_text[entry.at..entry.at + entry.len]; }
+
+// Logs text for a session (-1 for Orpheo itself). Several lines become several entries.
+fn log_add(model: Model&, level: LogLevel, text: const u8[:], session: i64 = -1) {
     each_split(text, '\n') {
-        if model.log.len >= MAX_LOG { remove_at(model.log, 0); }
-        model.log.push(LogEntry { level: level, text: line_of(it) });
+        if model.log.len >= MAX_LOG {
+            remove_at(model.log, 0);
+            // The oldest text is dead; move the rest down once it is the larger part.
+            let dead = model.log[0].at;
+            if dead > 65536 && dead * 2 > model.log_text.len {
+                let live = model.log_text.len - dead;
+                model.log_text[..live].move_from(model.log_text[dead..]);
+                model.log_text.resize(live);
+                for &e in model.log { e.at -= dead; }
+            }
+        }
+        var end = min(it.len, MAX_LOG_LINE);
+        if end < it.len { while end > 0 && (it[end] & 0xc0) == 0x80 { end -= 1; } }
+        let at = model.log_text.len;
+        model.log_text.append(it[..end]);
+        model.log.push(LogEntry { session, level, at, end });
         if model.log_scroll > 0 { model.log_scroll = min(model.log_scroll + 1, model.log.len - 1); }
     };
 }
@@ -84,23 +179,107 @@ fn file_index(model: const Model&, name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn has_open_file(model: const Model&) -> bool { return model.open >= 0; }
+fn session_index(model: const Model&, name: const u8[:]) -> i64 {
+    for i in model.sessions.len { if model.sessions[i].name == name { return i; } }
+    return -1;
+}
+
+fn has_open_file(model: const Model&) -> bool { return model.current >= 0; }
+
+fn open_name(model: const Model&) -> const u8[:] {
+    return if model.current >= 0 { model.sessions[model.current].name[..] } else { "" };
+}
+
+// A session's text: the editor's for the current one, its parked copy otherwise.
+fn session_text(model: const Model&, session: i64) -> const u8[:] {
+    if session == model.current { return buffer_text(model.buffer); }
+    let s = model.sessions[session];
+    return model.docs[s.doc_at..s.doc_at + s.doc_len];
+}
+
+fn text_hash(text: const u8[:]) -> u64 { return hash(text); }
 
 fn refresh_dirty(model: Model&) {
-    model.dirty = has_open_file(model) && buffer_text(model.buffer) != model.saved[..];
+    if model.current < 0 { return; }
+    let text = buffer_text(model.buffer);
+    let s = model.sessions[model.current];
+    model.sessions[model.current].dirty = text.len != s.saved_len || text_hash(text) != s.saved_hash;
 }
 
-fn engine_effect(model: Model&, request: EngineRequest, text: const u8[:] = "") {
+fn any_dirty(model: const Model&) -> i64 {
+    var count = 0;
+    for s in model.sessions { if s.dirty { count += 1; } }
+    return count;
+}
+
+// Parks session `session`'s text in `docs`, replacing what it had there.
+fn detail_doc_store(model: Model&, session: i64, text: const u8[:]) {
+    let old_at = model.sessions[session].doc_at;
+    let old_len = model.sessions[session].doc_len;
+    if old_len > 0 {
+        let tail = model.docs.len - old_at - old_len;
+        model.docs[old_at..old_at + tail].move_from(model.docs[old_at + old_len..]);
+        model.docs.resize(model.docs.len - old_len);
+        for &s in model.sessions { if s.doc_at > old_at { s.doc_at -= old_len; } }
+    }
+    model.sessions[session].doc_at = model.docs.len;
+    model.sessions[session].doc_len = text.len;
+    model.docs.append(text);
+}
+
+// Moves the editor to session `session`: the current text is parked and the other is put in the editor.
+fn switch_session(model: Model&, session: i64) {
+    if session == model.current { return; }
+    if model.current >= 0 {
+        var text: u8[>..] = [];
+        text.append(buffer_text(model.buffer));
+        model.sessions[model.current].caret = buffer_caret(model.buffer);
+        detail_doc_store(model, model.current, text[..]);
+    }
+    model.current = session;
+    if session >= 0 {
+        var text: u8[>..] = [];
+        let s = model.sessions[session];
+        text.append(model.docs[s.doc_at..s.doc_at + s.doc_len]);
+        buffer_replace(model.buffer, text[..], s.caret);
+    } else {
+        buffer_replace(model.buffer, "", 0);
+    }
+}
+
+fn engine_effect(model: Model&, session: i64, request: EngineRequest, text: const u8[:] = "") {
     let at = model.effect_text.len;
     model.effect_text.append(text);
-    model.effects.push(Effect.Engine { request, at, text.len });
+    model.effects.push(Effect.Engine { session, request, at, text.len });
 }
 
-// Starts a session on `workspace`: list its files and start the engine.
+// The index of the pattern with id `id` in a session, or -1.
+fn pattern_index(session: const Session&, id: i32) -> i64 {
+    for i in session.patterns.len { if session.patterns[i].id == id { return i; } }
+    return -1;
+}
+
+// The focused pattern of the current session, or -1.
+fn focused_pattern(model: const Model&) -> i64 {
+    if model.current < 0 { return -1; }
+    let s = model.sessions[model.current];
+    return pattern_index(s, s.focus_pattern);
+}
+
+// The engine capabilities that decide which panels apply: the current session's, or the default engine's.
+fn view_caps(model: const Model&) -> EngineCaps {
+    if model.level == Level.Workspace {
+        let i = session_index(model, if model.selected < model.files.len { model.files[model.selected].name[..] } else { "" });
+        if i >= 0 { return model.sessions[i].caps; }
+        return model.default_caps;
+    }
+    return if model.current >= 0 { model.sessions[model.current].caps } else { model.default_caps };
+}
+
+// Starts on `workspace`: list its files. Engines start per file, when it is opened.
 fn start(model: Model&, workspace: const u8[:], caps: EngineCaps) {
     model.workspace.clear();
     model.workspace.append(workspace);
-    model.caps = caps;
+    model.default_caps = caps;
     model.effects.push(Effect.Rescan);
-    engine_effect(model, EngineRequest.Start);
 }

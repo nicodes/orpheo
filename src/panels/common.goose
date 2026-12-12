@@ -1,0 +1,96 @@
+namespace orpheo;
+
+import loon;
+import math;
+import std;
+
+// What every panel is given besides the model: which leaf it is, whether it has the focus, and whose data it shows.
+struct PanelContext {
+    panel:   PanelKind = PanelKind.Editor,
+    option:  u8[..16]  = [],
+    focused: bool      = false,
+    // The session the panel shows (-1 for none), and at the Pattern level the focused pattern and the label line its
+    // events are named by (0 for every pattern).
+    session:      i64 = -1,
+    pattern:      i64 = -1,
+    pattern_line: i32 = 0,
+}
+
+fn put(frame: loon::Frame&, body: loon::Rect, row: i64, text: const u8[:], style: loon::Style, column: i64 = 0) {
+    if row < 0 || row >= body.height { return; }
+    loon::text(frame, body, body.x + column as i32, body.y + row as i32, text, style);
+}
+
+fn fixed_text(value: f64, decimals: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    format_flt(out, value, decimals);
+    return out;
+}
+
+// A message in the middle of a panel, for when it has nothing to draw.
+fn panel_note(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, text: const u8[:]) {
+    let width = loon::text_width(text);
+    put(frame, body, body.height / 2, text, style_dim(theme), max(0, (body.width - width) / 2));
+}
+
+// The session a panel shows: the selected file's at the Workspace level, the current one otherwise.
+fn panel_session(model: const Model&) -> i64 {
+    if model.level == Level.Workspace {
+        if model.selected < 0 || model.selected >= model.files.len { return -1; }
+        return session_index(model, model.files[model.selected].name[..]);
+    }
+    return model.current;
+}
+
+// True when the panel's session has a telemetry frame worth drawing.
+fn panel_live(model: const Model&, ctx: PanelContext) -> bool {
+    if ctx.session < 0 { return false; }
+    let s = model.sessions[ctx.session];
+    return s.status == EngineStatus.Running && s.frames > 0;
+}
+
+// Draws the reason a panel has no data, and returns true when it has some.
+fn panel_has_data(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) -> bool {
+    if ctx.session < 0 { panel_note(frame, body, model.theme, "no file open"); return false; }
+    let s = model.sessions[ctx.session];
+    if s.status != EngineStatus.Running { panel_note(frame, body, model.theme, "engine stopped"); return false; }
+    if s.frames == 0 { panel_note(frame, body, model.theme, "no signal yet"); return false; }
+    return true;
+}
+
+// True when an event belongs to what the panel shows.
+fn panel_event(ctx: PanelContext, event: const TelemetryEvent&) -> bool {
+    return ctx.pattern_line == 0 || event.pattern_line == ctx.pattern_line;
+}
+
+// The pattern (index) that owns events named by `pattern_line`, or -1.
+fn owner_pattern(session: const Session&, pattern_line: i32) -> i64 {
+    if pattern_line <= 0 { return -1; }
+    for i in session.patterns.len { if session.patterns[i].eval_line == pattern_line { return i; } }
+    return -1;
+}
+
+// A colour per pattern, from the bright end of the signal scale.
+fn pattern_color(theme: const Theme&, index: i64) -> loon::Color {
+    let stops = [0.95, 0.6, 0.8, 0.45, 1.0, 0.7];
+    return signal_color(theme, stops[((index % 6) + 6) % 6]);
+}
+
+fn to_f64(source: const f32[:], count: i64, out: f64[:]) -> i64 {
+    let n = clamp(count, 0, min(source.len, out.len));
+    for i in n { out[i] = source[i]; }
+    return n;
+}
+
+// The name of what an event plays: its note, else its sound.
+fn event_label(out: u8[>..]&, event: const TelemetryEvent&) {
+    if event.has_note { note_name(out, event.note); } else { out.append(event.sound[..]); }
+}
+
+fn param_value(event: const TelemetryEvent&, param: Param) -> f64, bool {
+    for p in event.params { if p.param == param { return p.value, true; } }
+    return 0.0, false;
+}
+
+// Appends spaces to `out` for a column `width` wide that already holds `used` bytes.
+fn pad_with(out: u8[>..]&, used: i64, width: i64) { for i in max(0, width - used) { out.push(' '); } }

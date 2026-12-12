@@ -18,6 +18,7 @@ CTRL_DOT = '\x1b[46;5u'
 ALT_ENTER = '\x1b\r'
 ALT_DOT = '\x1b.'
 F2 = '\x1bOQ'
+F3 = '\x1bOR'
 F5 = '\x1b[15~'
 CTRL_S = '\x13'
 CTRL_N = '\x0e'
@@ -26,17 +27,22 @@ CTRL_T = '\x14'
 TAB = '\t'
 UP = '\x1b[A'
 DOWN = '\x1b[B'
+RIGHT = '\x1b[C'
+LEFT = '\x1b[D'
 PAGE_UP = '\x1b[5~'
 ESCAPE = '\x1b[27u'
 
 FIRST = 's("bd sd")\n\nnote("c e g")\n.slow(2)\n'
 SECOND = 'sound("hh*4")\n'
+PATTERNS = ('setcps(0.5)\n\n$: s("bd sd")\n\nbass: note("c2 e2 g2").s("saw")\n  .lpf(sine.range(300, 2000).slow(4))\n\n'
+            '$: s("hh*4")\n')
 
 
 def workspace(folder):
-    """Two pattern files and a hidden one Orpheo must not list."""
+    """Three pattern files and a hidden one Orpheo must not list."""
     Path(folder, 'a.strudel').write_bytes(FIRST.encode())
     Path(folder, 'b.strudel').write_bytes(SECOND.encode())
+    Path(folder, 'patterns.strudel').write_bytes(PATTERNS.encode())
     Path(folder, '.hidden').write_text('secret\n', encoding='utf-8')
     Path(folder, 'sub').mkdir()
 

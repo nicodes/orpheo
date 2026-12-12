@@ -11,8 +11,9 @@ import std;
 // The terminal loop. Aukio owns the waiting and the process's signals; Loon decodes input and draws, in its
 // external-owner mode (`external_signals`); the headless model in src/ decides everything else.
 
-// The size is also checked this often, in case a resize came between two waits of the resize task.
-const RESIZE_CHECK_NS: i64 = 500000000;
+// The animation's frame period: about 30 frames a second, only while a visible file plays. Otherwise the loop sleeps
+// until input, a resize or a signal wakes it.
+const FRAME_NS: i64 = 33333333;
 
 // The one place that tells the operating systems apart. LIBRARY GAP (Aukio): the terminal's input is a descriptor on
 // Linux and macOS (`aukio::watch_fd(0)`) and the console on Windows (`aukio::watch_console()`), and `aukio::signal`
@@ -57,8 +58,25 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
     var next = loon::Frame { .. };
     var payload: u8[>..] = [];
     var redraw = true;
-    var check_at = clock_ns() + RESIZE_CHECK_NS;
+    var frame_at: i64 = 0;
     while true {
+        if model.quit { return true; }
+        // Engine events that came in since the last turn, then the animation's frame when it is due.
+        if host.inbox.len > 0 {
+            orpheo::deliver_engine(model, host);
+            redraw = true;
+        }
+        let now = clock_ns();
+        if orpheo::animating(model) {
+            if frame_at == 0 || now >= frame_at {
+                orpheo::tick(model, host, now);
+                redraw = true;
+                // Keep to the period, but do not try to catch up frames that were missed.
+                frame_at = if frame_at == 0 || now - frame_at > FRAME_NS { now + FRAME_NS } else { frame_at + FRAME_NS };
+            }
+        } else {
+            frame_at = 0;
+        }
         if model.quit { return true; }
         if redraw {
             let painted = loon_terminal::draw(session, display, next) { frame => orpheo::paint(model, frame); };
@@ -66,22 +84,24 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
             redraw = false;
         }
         var event = loon_terminal::Event.Idle;
-        let now = clock_ns();
-        if (orpheo_resized || now >= check_at) && !decoder.pasting && decoder.consumed == decoder.bytes.len {
+        if orpheo_resized && !decoder.pasting && decoder.consumed == decoder.bytes.len {
             orpheo_resized = false;
-            check_at = now + RESIZE_CHECK_NS;
             if loon_terminal::refresh_size(session) { event = loon_terminal::Event.Resize { session.options.size }; }
         }
         if event == loon_terminal::Event.Idle { event = loon_terminal::read_event(session, decoder, payload, 0); }
         if event == loon_terminal::Event.Idle {
             // A lone Escape waits for a possible sequence; its deadline is part of the decoder.
-            let wake = detail_sooner(decoder.escape_deadline, check_at);
-            aukio::wait_until(orpheo_tasks, aukio::now() + max(0, wake - clock_ns()));
+            let wake = detail_sooner(decoder.escape_deadline, frame_at);
+            let deadline = if wake == 0 { aukio::NO_DEADLINE } else { aukio::now() + max(0, wake - clock_ns()) };
+            aukio::wait_until(orpheo_tasks, deadline);
             continue;
         }
         if event == loon_terminal::Event.Closed || event == loon_terminal::Event.Error { return false; }
         orpheo::update(model, orpheo::Msg.Terminal { event }, payload[..]);
         orpheo::settle(model, host);
+        // A request may have started or stopped the sound: take a frame now rather than at the next tick.
+        if orpheo::animating(model) && frame_at == 0 { frame_at = clock_ns(); }
+        orpheo::tick(model, host, clock_ns());
         redraw = true;
     }
     return false;
@@ -96,7 +116,8 @@ fn open(directory: const u8[:]) -> bool {
     var host = orpheo::Host { .. };
     let ok = loon_terminal::run(detail_options()) { session =>
         var model = orpheo::Model { buffer: buffer, prompt: prompt, size: session.options.size, .. };
-        orpheo::start(model, directory, orpheo::engine_caps(host.engine));
+        let engine = orpheo::EngineHost { .. };
+        orpheo::start(model, directory, orpheo::engine_caps(engine));
         orpheo::settle(model, host);
         var decoder = loon_terminal::EventDecoder { .. };
         var display = loon::Frame { .. };

@@ -2,25 +2,37 @@ namespace orpheo;
 
 import loon;
 
-// Every global key binding, in one table. Keys that only mean something in one place (arrows in the file list, y
-// and n in a question) are handled where they apply, in update.goose.
+// Every key binding, in one table. A binding applies everywhere, only while typing in the editor (`Editing`), or
+// only outside it (`Browsing`), where plain letters and arrows are free. Keys that only mean something in one panel
+// (arrows in the file tiles or the log, y and n in a question) are handled where they apply, in update.goose.
+//
+// Every action is reachable on a terminal with no enhanced keyboard protocol, on every system: Ctrl+Enter and Ctrl+.
+// have Alt and function-key fallbacks, and mute and solo are plain M and S outside the editor (Alt+M and Alt+S inside
+// it where the terminal reports Alt).
 
-enum Command { None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo }
+enum Command {
+    None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,
+    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels,
+}
+
+enum KeyContext { Any, Editing, Browsing }
 
 struct Binding {
     command: Command,
     code:    loon_terminal::KeyCode,
-    scalar:  i64  = 0,
-    number:  i32  = 0,
-    control: bool = false,
-    alt:     bool = false,
-    shift:   bool = false,
+    scalar:  i64        = 0,
+    number:  i32        = 0,
+    control: bool       = false,
+    alt:     bool       = false,
+    shift:   bool       = false,
+    context: KeyContext = KeyContext.Any,
 }
 
 // Ctrl+Enter and Ctrl+. are Strudel's own keys. A terminal without the kitty keyboard protocol sends Ctrl+Enter as a
 // plain Enter and Ctrl+. as a plain dot, so Alt+Enter and Alt+. do the same everywhere, and F5 evaluates the whole
 // document. LIBRARY GAP (Loon): Loon reports Ctrl+Enter from the Windows console as Ctrl+J, and decodes a legacy
-// terminal's Ctrl+J (a line feed) as a plain Enter, so Ctrl+J is bound to evaluate as well.
+// terminal's Ctrl+J (a line feed) as a plain Enter, so Ctrl+J is bound to evaluate as well. Alt+1 to Alt+9 mute the
+// pattern of that number (`MuteNumber`; the digit is read from the key).
 let BINDINGS = [
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, control: true },
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, alt: true },
@@ -34,33 +46,71 @@ let BINDINGS = [
     Binding { command: Command.Quit, code: loon_terminal::KeyCode.Character, scalar: 'q', control: true },
     Binding { command: Command.Tempo, code: loon_terminal::KeyCode.Character, scalar: 't', control: true },
     Binding { command: Command.ToggleEngine, code: loon_terminal::KeyCode.Function, number: 2 },
+    Binding { command: Command.CycleLayout, code: loon_terminal::KeyCode.Function, number: 3 },
     Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab },
     Binding { command: Command.FocusPrevious, code: loon_terminal::KeyCode.Tab, shift: true },
+    Binding { command: Command.ZoomIn, code: loon_terminal::KeyCode.Enter, context: KeyContext.Browsing },
+    Binding { command: Command.ZoomOut, code: loon_terminal::KeyCode.Escape, context: KeyContext.Browsing },
+    Binding { command: Command.LeaveEditor, code: loon_terminal::KeyCode.Escape, context: KeyContext.Editing },
+    Binding { command: Command.PreviousPattern, code: loon_terminal::KeyCode.Left, context: KeyContext.Browsing },
+    Binding { command: Command.NextPattern, code: loon_terminal::KeyCode.Right, context: KeyContext.Browsing },
+    Binding { command: Command.PreviousPattern, code: loon_terminal::KeyCode.Left, alt: true },
+    Binding { command: Command.NextPattern, code: loon_terminal::KeyCode.Right, alt: true },
+    Binding { command: Command.Mute, code: loon_terminal::KeyCode.Character, scalar: 'm', context: KeyContext.Browsing },
+    Binding { command: Command.Mute, code: loon_terminal::KeyCode.Character, scalar: 'm', alt: true },
+    Binding { command: Command.Solo, code: loon_terminal::KeyCode.Character, scalar: 's', context: KeyContext.Browsing },
+    Binding { command: Command.Solo, code: loon_terminal::KeyCode.Character, scalar: 's', alt: true },
+    Binding { command: Command.HidePanel, code: loon_terminal::KeyCode.Character, scalar: 'h', context: KeyContext.Browsing },
+    Binding { command: Command.ShowPanels, code: loon_terminal::KeyCode.Character, scalar: 'u', context: KeyContext.Browsing },
 ];
 
-// The key help line, most important first, since a narrow terminal cuts it short. It sits beside the table so a
-// rebinding updates both.
-struct KeyHelp { command: Command, keys: const u8[:], label: const u8[:] }
+// The key hint line, most important first, since a narrow terminal cuts it short. It sits beside the table so a
+// rebinding updates both. `levels` is a mask of the levels a hint shows at (registry.goose); `context` whether it
+// shows while editing, browsing or both.
+struct KeyHelp {
+    command: Command,
+    keys:    const u8[:],
+    label:   const u8[:],
+    levels:  i64        = 7,
+    context: KeyContext = KeyContext.Any,
+}
 
 let KEY_HELP = [
+    KeyHelp { Command.ZoomIn, "Enter", "open", AT_WORKSPACE, KeyContext.Browsing },
+    KeyHelp { Command.ZoomIn, "Enter", "pattern", AT_FILE, KeyContext.Browsing },
+    KeyHelp { Command.ZoomIn, "Enter", "edit", AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.LeaveEditor, "Esc", "leave editor", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.ZoomOut, "Esc", "back", AT_FILE | AT_PATTERN, KeyContext.Browsing },
     KeyHelp { Command.Quit, "C-q", "quit" },
-    KeyHelp { Command.Evaluate, "C-Enter", "eval" },
-    KeyHelp { Command.Hush, "C-.", "hush" },
-    KeyHelp { Command.Save, "C-s", "save" },
-    KeyHelp { Command.NewFile, "C-n", "new" },
+    KeyHelp { Command.CycleLayout, "F3", "layout" },
+    KeyHelp { Command.Evaluate, "C-Enter", "eval", AT_FILE | AT_PATTERN },
+    KeyHelp { Command.Hush, "C-.", "hush", AT_FILE | AT_PATTERN },
+    KeyHelp { Command.PreviousPattern, "←/→", "pattern", AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.Mute, "M", "mute", AT_FILE | AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.Solo, "S", "solo", AT_FILE | AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.Mute, "A-m", "mute", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.Solo, "A-s", "solo", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.Save, "C-s", "save", AT_FILE | AT_PATTERN },
     KeyHelp { Command.FocusNext, "Tab", "focus" },
-    KeyHelp { Command.EvaluateDocument, "F5", "eval all" },
-    KeyHelp { Command.ToggleEngine, "F2", "engine" },
-    KeyHelp { Command.Tempo, "C-t", "tempo" },
+    KeyHelp { Command.NewFile, "C-n", "new" },
+    KeyHelp { Command.EvaluateDocument, "F5", "eval all", AT_FILE | AT_PATTERN },
+    KeyHelp { Command.ToggleEngine, "F2", "engine", AT_FILE | AT_PATTERN },
+    KeyHelp { Command.Tempo, "C-t", "tempo", AT_FILE | AT_PATTERN },
+    KeyHelp { Command.HidePanel, "H", "hide panel", AT_PATTERN, KeyContext.Browsing },
 ];
 
 fn detail_fold(scalar: i64) -> i64 { return if scalar >= 'A' && scalar <= 'Z' { scalar + 32 } else { scalar }; }
 
-// The command a key press runs, or None.
-fn command_for(key: loon_terminal::Key) -> Command {
+// The command a key press runs, or None. `editing` is true while the keys go to the editor.
+fn command_for(key: loon_terminal::Key, editing: bool = false) -> Command {
     if key.action == loon_terminal::KeyAction.Release { return Command.None; }
     let m = key.modifiers;
+    if key.code == loon_terminal::KeyCode.Character && m.alt && !m.control && key.scalar >= '1' && key.scalar <= '9' {
+        return Command.MuteNumber;
+    }
     for b in BINDINGS {
+        if b.context == KeyContext.Editing && !editing { continue; }
+        if b.context == KeyContext.Browsing && editing { continue; }
         if b.code != key.code || b.control != m.control || b.alt != m.alt || m.super_key { continue; }
         if key.code == loon_terminal::KeyCode.Character {
             // A character's case already says whether Shift was down.

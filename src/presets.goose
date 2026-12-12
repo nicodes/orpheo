@@ -1,0 +1,172 @@
+namespace orpheo;
+
+// The built-in layouts, written in the same form as a user's own (layout.goose). Each mirrors one of the approved
+// mockups; a terminal is coarser than the mockups' pixels, so sizes are in cells and weights. The first layout of a
+// level is the one it opens with; "plain" is what a level falls back to when the terminal is too small for the
+// others.
+
+// Workspace, "mission control" (mockup G): the file tiles, and beside them the focused file's cycle radar and tempo,
+// loudness history, engine health and the log of every file.
+fn preset_mission() -> Layout {
+    var l = new_layout("mission", "Mission control", Level.Workspace);
+    add_split(l, 0, SplitAxis.Row);
+    add_leaf(l, 1, PanelKind.FileTiles, weight(3));
+    add_split(l, 1, SplitAxis.Column, weight(2));
+    add_split(l, 2, SplitAxis.Row, cells(9));
+    add_leaf(l, 3, PanelKind.CycleRadar, weight(3));
+    add_leaf(l, 3, PanelKind.Tempo, weight(2));
+    add_leaf(l, 2, PanelKind.LoudnessHistory, cells(6));
+    add_leaf(l, 2, PanelKind.EngineHealth, cells(6));
+    add_leaf(l, 2, PanelKind.Log, weight(1), "all");
+    return l;
+}
+
+fn preset_workspace_plain() -> Layout {
+    var l = new_layout("plain", "Plain", Level.Workspace);
+    add_split(l, 0, SplitAxis.Column);
+    add_leaf(l, 1, PanelKind.FileTiles, weight(3));
+    add_leaf(l, 1, PanelKind.Log, weight(1), "all");
+    return l;
+}
+
+// File, "deck" (mockup E): tempo, beat and levels across the top; the code over a piano roll; the pattern strips,
+// the spectrum and the log beside them. (The scope is in "stage" and at the Pattern level.)
+fn preset_deck() -> Layout {
+    var l = new_layout("deck", "Deck", Level.File);
+    add_split(l, 0, SplitAxis.Column);
+    add_split(l, 1, SplitAxis.Row, cells(5));
+    add_leaf(l, 2, PanelKind.Tempo, weight(3));
+    add_leaf(l, 2, PanelKind.BeatBar, weight(2));
+    add_leaf(l, 2, PanelKind.LevelMeters, weight(3));
+    add_split(l, 1, SplitAxis.Row, weight(1));
+    add_split(l, 2, SplitAxis.Column, weight(3));
+    add_leaf(l, 3, PanelKind.Editor, weight(2));
+    add_leaf(l, 3, PanelKind.PianoRoll, weight(1));
+    add_split(l, 2, SplitAxis.Column, weight(2));
+    add_leaf(l, 3, PanelKind.PatternStrips, weight(2));
+    add_leaf(l, 3, PanelKind.Spectrum, weight(2));
+    add_leaf(l, 3, PanelKind.Log, weight(3));
+    return l;
+}
+
+// File, "stage" (mockup F), for performing: big tempo and the beat; the code with a spectrogram beside it; the
+// waveform, spectrum and stereo field below.
+fn preset_stage() -> Layout {
+    var l = new_layout("stage", "Stage", Level.File);
+    add_split(l, 0, SplitAxis.Column);
+    add_split(l, 1, SplitAxis.Row, cells(7));
+    add_leaf(l, 2, PanelKind.Tempo, weight(2));
+    add_leaf(l, 2, PanelKind.BeatBar, weight(3));
+    add_split(l, 1, SplitAxis.Row, weight(3));
+    add_leaf(l, 2, PanelKind.Editor, weight(3));
+    add_leaf(l, 2, PanelKind.Spectrogram, weight(2));
+    add_split(l, 1, SplitAxis.Row, weight(1));
+    add_leaf(l, 2, PanelKind.Waveform, weight(3));
+    add_leaf(l, 2, PanelKind.Spectrum, weight(2));
+    add_leaf(l, 2, PanelKind.StereoField, weight(1));
+    return l;
+}
+
+fn preset_file_plain() -> Layout {
+    var l = new_layout("plain", "Plain", Level.File);
+    add_split(l, 0, SplitAxis.Column);
+    add_leaf(l, 1, PanelKind.Editor, weight(2));
+    add_leaf(l, 1, PanelKind.Log, weight(1));
+    return l;
+}
+
+// Pattern, "automatic" (mockup H): built from the panels that apply to the focused pattern; see `automatic_layout`.
+fn preset_automatic() -> Layout {
+    var l = new_layout("automatic", "Automatic", Level.Pattern);
+    l.automatic = true;
+    return l;
+}
+
+fn preset_pattern_plain() -> Layout {
+    var l = new_layout("plain", "Plain", Level.Pattern);
+    add_split(l, 0, SplitAxis.Column);
+    add_leaf(l, 1, PanelKind.Editor, weight(3));
+    add_leaf(l, 1, PanelKind.Log, weight(1));
+    return l;
+}
+
+// The layouts of a level, in the order the layout key cycles them.
+fn level_layout_count(level: Level) -> i64 { return match level { Workspace => 2, File => 3, Pattern => 2 }; }
+
+fn level_layout(level: Level, index: i64) -> Layout {
+    let i = clamp(index, 0, level_layout_count(level) - 1);
+    return match level {
+        Workspace => if i == 0 { preset_mission() } else { preset_workspace_plain() },
+        File => if i == 0 { preset_deck() } else if i == 1 { preset_stage() } else { preset_file_plain() },
+        Pattern => if i == 0 { preset_automatic() } else { preset_pattern_plain() },
+    };
+}
+
+fn plain_layout(level: Level) -> Layout {
+    return match level {
+        Workspace => preset_workspace_plain(), File => preset_file_plain(), Pattern => preset_pattern_plain(),
+    };
+}
+
+// The automatic Pattern layout: the applicable panels (`shown`, a mask of `panel_bit`s, with pins added and hidden
+// panels taken out by the caller) in priority order. Tempo and beat go across the top; the code, then the main
+// panels (structure, piano roll, step grid) on the left; one parameter curve per varying parameter, then the other
+// side panels, on the right. `code_lines` is the pattern's length, so its code panel is no taller than it needs.
+fn automatic_layout(shown: u64, varying: const bool[:], code_lines: i64) -> Layout {
+    var l = new_layout("automatic", "Automatic", Level.Pattern);
+    l.automatic = true;
+    fn has(kind: PanelKind) -> bool { return (shown & panel_bit(kind)) != 0; }
+    // Panels of a column, highest priority first.
+    fn ordered(column: AutoColumn, out: PanelKind[..MAX_NODES]&) {
+        out.clear();
+        for p in PANELS {
+            if p.column != column || !has(p.kind) || p.kind == PanelKind.Editor { continue; }
+            var at = out.len;
+            for k in out.len { if panel_info(out[k]).priority < p.priority { at = k; break; } }
+            insert_at(out, at, p.kind);
+        }
+    }
+    add_split(l, 0, SplitAxis.Column);
+    if has(PanelKind.Tempo) || has(PanelKind.BeatBar) {
+        add_split(l, 1, SplitAxis.Row, cells(5));
+        if has(PanelKind.Tempo) { add_leaf(l, 2, PanelKind.Tempo, weight(1)); }
+        if has(PanelKind.BeatBar) { add_leaf(l, 2, PanelKind.BeatBar, weight(3)); }
+    }
+    var main: PanelKind[..MAX_NODES] = [];
+    var side: PanelKind[..MAX_NODES] = [];
+    ordered(AutoColumn.Main, main);
+    ordered(AutoColumn.Side, side);
+    // Pinned panels with no column of their own go to the side.
+    for p in PANELS {
+        if p.column == AutoColumn.None && has(p.kind) && side.len < MAX_NODES { side.push(p.kind); }
+    }
+    add_split(l, 1, SplitAxis.Row, weight(1));
+    add_split(l, 2, SplitAxis.Column, weight(3));
+    var weighted = false;
+    for kind in main { if kind == PanelKind.PianoRoll || kind == PanelKind.StepGrid { weighted = true; } }
+    if has(PanelKind.Editor) {
+        add_leaf(l, 3, PanelKind.Editor, if weighted { cells(clamp(code_lines + 2, 3, 14) as i32) } else { weight(2) });
+    }
+    for kind in main {
+        add_leaf(l, 3, kind, if kind == PanelKind.StructureStrip { cells(4) } else { weight(2) });
+    }
+    if side.len > 0 {
+        add_split(l, 2, SplitAxis.Column, weight(2));
+        for kind in side {
+            if kind == PanelKind.ParameterCurve {
+                for p in PARAM_COUNT {
+                    if p < varying.len && varying[p] { add_leaf(l, 3, kind, cells(6), param_name(param_at(p))); }
+                }
+            } else {
+                add_leaf(l, 3, kind, if kind == PanelKind.LevelMeters { cells(4) } else { weight(1) });
+            }
+        }
+    }
+    // An empty side column (only curves, none varying) is removed so the tree stays well formed.
+    var i = 0;
+    while i < l.nodes.len {
+        if !is_leaf(l.nodes[i]) && child_count(l, i) == 0 && i > 0 { layout_remove(l, i); i = 0; continue; }
+        i += 1;
+    }
+    return l;
+}

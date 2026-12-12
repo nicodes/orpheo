@@ -63,6 +63,7 @@ run = [
   "python tools/check_readme.py",
   "goose check --offline app/main.goose",
   "goose check --offline tests/engine.goose",
+  "goose check --offline tests/core.goose",
   "goose check --offline tests/reducer.goose",
   "goose check --offline tests/workspace.goose",
   "goose check --offline tests/security.goose",
@@ -71,9 +72,10 @@ run = [
 ]
 
 [tasks."test:unit"]
-description = "Run the engine seam, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
+description = "Run the engine seam, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
 run = [
   "goose run --offline --debug tests/engine.goose",
+  "goose run --offline --debug tests/core.goose",
   "goose run --offline --debug tests/reducer.goose",
   "goose run --offline --debug tests/workspace.goose",
   "goose run --offline --debug tests/charts.goose",
