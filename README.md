@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: d563892ae0e5f142416c8ef09e62f7a8ca36750d0137a4a2821c6e3a0d6bd4c6 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 60894649f71efc646c067b5716d97fb942454615b86c248603044c3a17954c77 -->
 
 # Orpheo
 
@@ -47,12 +47,15 @@ Copying writes to the system clipboard through the terminal (OSC 52) where the t
 
 [Strudel](https://strudel.cc) runs in a Chromium-family browser: Chrome, Chromium, Edge, Brave or `chrome-headless-shell`. Orpheo looks for one on the `PATH` and in the usual install places, lightest first, or uses the one you name with `--browser PATH` or the `ORPHEO_BROWSER` environment variable. If none is found, Orpheo starts on the null engine and its log says how to name one. On Ubuntu 23.10 and later, use a Chrome or Chromium installed from the system's packages: there a browser unpacked by hand cannot start its sandbox, and Orpheo never turns the sandbox off.
 
-The browser runs headless, with a fresh private profile that Orpheo removes when it quits; one browser serves every open file, each in a page of its own, so each file has its own clock and a crash in one leaves the others playing. Orpheo talks to it over a private pipe, never a network port. Each time the engine starts, the browser fetches Strudel (`@strudel/web` 1.4.0, checked against its integrity hash) from cdn.jsdelivr.net, then the lists of Strudel's sample collections from Strudel's CDN, and each sample the first time a pattern plays it, so Strudel needs the network. Nothing about your files is sent anywhere: their code goes only to the local browser.
+The browser runs headless, with a fresh private profile that Orpheo removes when it quits. Profiles live in a folder of your own: `$XDG_CACHE_HOME/orpheo`, `%LOCALAPPDATA%\orpheo` on Windows, `~/Library/Caches/orpheo` on macOS, otherwise `~/.cache/orpheo`; one left behind by a killed Orpheo is removed at a later start. One browser serves every open file, each in a page of its own, so each file has its own clock and a crash in one leaves the others playing. Orpheo talks to it over a private pipe, never a network port. Each time the engine starts, the browser fetches Strudel (`@strudel/web` 1.4.0, checked against its integrity hash) from cdn.jsdelivr.net, then the lists of Strudel's sample collections from Strudel's CDN, and each sample the first time a pattern plays it, so Strudel needs the network. Nothing about your files is sent anywhere: their code goes only to the local browser.
 
 - Ctrl+Enter sends the whole file, as Strudel's own editor does; mute and solo work on its `$:` and named patterns.
 - A syntax error marks its line in the editor; other errors and Strudel's own messages go to the log, and the last good pattern keeps playing.
 - Ctrl+T sets the tempo (four beats to a cycle). The views show Strudel's clock, levels, spectrum, waveform, the notes and sounds that play, the code that is sounding, and the page's memory and round trip.
 - If the browser or a page crashes, hangs or cannot load Strudel, that file's engine shows **failed** with a line saying why; F2 starts it again.
+- A browser that does not answer on its pipe within 30 seconds is ended. A launcher script or a snap wrapper may not pass the pipe on: name the browser's own program with `--browser`.
+- A file that is not valid UTF-8 is not sent; the error marks the line of the first bad byte.
+- When Orpheo cannot tell for sure which line a pattern came from (a label inside a block or a function, `.p()` called in code), it shows that pattern's events and levels without a pattern, and says so once in the log.
 - On Windows the Strudel engine is built the same way but not yet tested end to end.
 - Not supported yet: Strudel's visuals (pianoroll, Hydra) and its soundfonts (`gm_` sounds), which `@strudel/web` does not include; playing offline.
 
@@ -103,6 +106,8 @@ F3 cycles the layouts of a level: **Mission control** and **Plain** for the work
 Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are. Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
 
 The screen redraws about 30 times a second while a file it shows is playing, and not at all otherwise.
+
+Orpheo uses the colours the terminal reports: true colour, 256 colours, 16 colours or none. With 16 colours, panel borders and unlit beats and steps are dark grey so they stay off the black ground, and each pattern keeps its own colour. Without colour, the current beat is shaded brighter than the others, and the step sounding now, the words sounding now, the selection and the flash of an evaluation are shown in reverse video.
 
 ## Tests
 
