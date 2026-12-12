@@ -85,6 +85,9 @@ jobs:
         shell: bash
         run: |
           npx --yes playwright@1.57.0 install --with-deps chromium-headless-shell
+          # Ubuntu 24.04 forbids the unprivileged user namespaces Chromium's sandbox uses to browsers it has no AppArmor
+          # profile for; allow them on this throwaway runner rather than turn the sandbox off.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           browser=$(find "$HOME/.cache/ms-playwright" -type f \( -name chrome-headless-shell -o -name headless_shell \) | head -n 1)
           test -n "$browser" && "$browser" --version
           echo "ORPHEO_BROWSER=$browser" >> "$GITHUB_ENV"

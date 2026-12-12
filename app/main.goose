@@ -59,7 +59,7 @@ fn main() {
     var note: u8[>..] = [];
     if kind == orpheo::EngineKind.Strudel {
         var why: u8[>..] = [];
-        let found = orpheo_browser::find(browser[..], why);
+        let found = orpheo_browser::find_browser(browser[..], why);
         if found.found {
             orpheo_browser::choose(found.path[..]);
         } else if engine.len > 0 || browser.len > 0 {

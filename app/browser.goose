@@ -57,7 +57,7 @@ fn detail_named(name: const u8[:], search: Search&) -> bool {
 
 // Finds the browser to use: the one `named` (the --browser flag), else the one in ORPHEO_BROWSER, else the first of
 // the usual programs and places that exists. `why` says what was wrong when nothing is found.
-fn find(named: const u8[:], why: u8[>..]&) -> Search {
+fn find_browser(named: const u8[:], why: u8[>..]&) -> Search {
     var search = Search { .. };
     why.clear();
     if named.len > 0 {
@@ -306,7 +306,14 @@ fn detail_ended(host: orpheo::Host&) -> bool {
     if !orpheo::strudel_closing(orpheo::strudel_browser) {
         var line: u8[>..] = [];
         detail_last_error(line);
-        if line.len > 0 { format(why, " (", line[..], ")"); }
+        if find(orpheo_browser_errors[..], "No usable sandbox") >= 0 {
+            // Ubuntu 23.10 and later forbid the user namespaces Chromium's sandbox needs, except to browsers the system
+            // installed with a profile for them. Orpheo never turns the sandbox off.
+            format(why, ": this system does not allow the browser's sandbox; use a Chrome or Chromium installed by ",
+                   "the system's packages, or name one with --browser");
+        } else if line.len > 0 {
+            format(why, " (", line[..], ")");
+        }
     }
     orpheo::strudel_exited(orpheo::strudel_browser, why[..], host.inbox, host.inbox_text);
     detail_release();
