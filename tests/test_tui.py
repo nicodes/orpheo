@@ -27,9 +27,9 @@ if os.name != 'nt':
 
 class Terminal:
     """Orpheo in a pseudo-terminal, behind tests/pty_session.py, which reports its exit status and whether it put
-    the terminal's modes back."""
+    the terminal's modes back. These journeys run on the null engine, whatever browser the machine has."""
 
-    def __init__(self, *args, cwd, columns=80, rows=24):
+    def __init__(self, *args, cwd, columns=80, rows=24, engine='null'):
         self.master, self.slave = pty.openpty()
         self.screen = pyte.Screen(columns, rows)
         self.stream = pyte.Stream(self.screen)
@@ -49,7 +49,8 @@ class Terminal:
             env[name] = ''
         try:
             self.process = subprocess.Popen(
-                [sys.executable, ROOT / 'tests/pty_session.py', str(reply), str(release), BINARY, *args],
+                [sys.executable, ROOT / 'tests/pty_session.py', str(reply), str(release), BINARY, '--engine', engine,
+                 *args],
                 stdin=self.slave, stdout=self.slave, stderr=self.slave, cwd=cwd,
                 preexec_fn=attach_terminal, pass_fds=(reply, release), env=env)
         except BaseException:

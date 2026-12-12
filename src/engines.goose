@@ -33,6 +33,9 @@ fn engine_send(host: EngineHost&, session: i64, request: EngineRequest, text: co
     }
 }
 
+// True for an engine whose frames must be asked for (`engine_poll`) and arrive later.
+fn engine_asks(host: const EngineHost&) -> bool { return host.kind == EngineKind.Strudel; }
+
 // Asks the engine for its next telemetry frame. An engine that answers at once (the null engine) needs no asking.
 fn engine_poll(host: EngineHost&, session: i64) {
     match host.kind { Null => {}, Strudel => { strudel_poll(strudel_browser, session); } }

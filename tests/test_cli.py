@@ -29,6 +29,24 @@ class CommandLine(unittest.TestCase):
         done = run_cli('a', 'b')
         self.assertEqual(done.returncode, 2)
 
+    def test_engine_and_browser_options(self):
+        done = run_cli('--help')
+        self.assertIn('--engine strudel|null', done.stdout)
+        self.assertIn('--browser PATH', done.stdout)
+        self.assertIn('ORPHEO_BROWSER', done.stdout)
+        done = run_cli('--engine', 'tidal', '.')
+        self.assertEqual(done.returncode, 2)
+        self.assertIn('unknown engine tidal', done.stderr)
+        done = run_cli('--engine')
+        self.assertEqual(done.returncode, 2)
+        self.assertIn('--engine needs a value', done.stderr)
+        with tempfile.TemporaryDirectory(prefix='orpheo-cli-') as folder:
+            # Strudel asked for with a browser that is not there: a clear error before the terminal is touched.
+            done = run_cli('--browser', f'{folder}/no-such-browser', folder)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn('the Strudel engine needs a browser: the browser', done.stderr)
+            self.assertIn('was not found', done.stderr)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

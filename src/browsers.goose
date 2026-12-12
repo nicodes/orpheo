@@ -1,0 +1,104 @@
+namespace orpheo;
+
+import std;
+
+// Which browser runs Strudel, and how it is started: data only. The application looks the candidates up in order (the
+// first that exists wins) and starts it with these flags; nothing here, nor in the application, asks which operating
+// system it runs on. A place that does not exist on this system is simply not found.
+
+// The environment variable that names a browser, as the `--browser` flag does.
+let BROWSER_ENV = "ORPHEO_BROWSER";
+
+// Programs looked for on the PATH, lightest first: chrome-headless-shell is made for this and sends nothing at start.
+let detail_BROWSER_NAMES = [
+    "chrome-headless-shell", "google-chrome-stable", "google-chrome", "chromium", "chromium-browser",
+    "microsoft-edge-stable", "microsoft-edge", "brave-browser", "brave", "chrome", "msedge",
+];
+
+// Where browsers are installed when they are not on the PATH: a path, under the directory an environment variable
+// names when `root` is not empty.
+struct BrowserPlace {
+    root: const u8[:] = "",
+    path: const u8[:] = "",
+}
+
+let detail_BROWSER_PLACES = [
+    BrowserPlace { "", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+    BrowserPlace { "HOME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+    BrowserPlace { "", "/Applications/Chromium.app/Contents/MacOS/Chromium" },
+    BrowserPlace { "", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" },
+    BrowserPlace { "", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" },
+    BrowserPlace { "", "/opt/google/chrome/chrome" },
+    BrowserPlace { "", "/usr/lib/chromium/chromium" },
+    BrowserPlace { "", "/snap/bin/chromium" },
+    BrowserPlace { "", "/opt/microsoft/msedge/msedge" },
+    BrowserPlace { "", "/opt/brave.com/brave/brave" },
+    BrowserPlace { "ProgramFiles", "\\Google\\Chrome\\Application\\chrome.exe" },
+    BrowserPlace { "ProgramFiles(x86)", "\\Google\\Chrome\\Application\\chrome.exe" },
+    BrowserPlace { "LOCALAPPDATA", "\\Google\\Chrome\\Application\\chrome.exe" },
+    BrowserPlace { "ProgramFiles(x86)", "\\Microsoft\\Edge\\Application\\msedge.exe" },
+    BrowserPlace { "ProgramFiles", "\\Microsoft\\Edge\\Application\\msedge.exe" },
+    BrowserPlace { "ProgramFiles", "\\BraveSoftware\\Brave-Browser\\Application\\brave.exe" },
+    BrowserPlace { "LOCALAPPDATA", "\\BraveSoftware\\Brave-Browser\\Application\\brave.exe" },
+    BrowserPlace { "LOCALAPPDATA", "\\Chromium\\Application\\chrome.exe" },
+];
+
+fn browser_names() -> const u8[:][:] { return detail_BROWSER_NAMES[..]; }
+
+fn browser_places() -> const BrowserPlace[:] { return detail_BROWSER_PLACES[..]; }
+
+// The flags every browser starts with, before the private profile and the pipe numbers (`browser_arguments`).
+let detail_BROWSER_FLAGS = [
+    // The DevTools Protocol on descriptors 3 (commands in) and 4 (replies out). Windows has no descriptors to inherit,
+    // so the handles are also named (`--remote-debugging-io-pipes`, which the others ignore).
+    "--remote-debugging-pipe",
+    // No window. chrome-headless-shell is headless anyway and takes the flag without complaint.
+    "--headless=new",
+    // Strudel's audio starts without a click.
+    "--autoplay-policy=no-user-gesture-required",
+    // Strudel's scheduler runs on timers, which a hidden page would otherwise have slowed down.
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+    // No first-run dialogs, and none of the browser's own traffic: updates, sync, field trials' fetches, safe-browsing
+    // and crash reports, the time service. What remains goes nowhere (`--host-resolver-rules`). A pattern's own
+    // samples still load.
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--no-service-autorun",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-default-apps",
+    "--disable-domain-reliability",
+    "--disable-client-side-phishing-detection",
+    "--disable-breakpad",
+    "--metrics-recording-only",
+    "--no-pings",
+    "--disable-search-engine-choice-screen",
+    "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions,NetworkTimeServiceQuerying",
+    "--host-resolver-rules=MAP www.google.com ~NOTFOUND, MAP clients2.google.com ~NOTFOUND, MAP accounts.google.com ~NOTFOUND",
+    // No keychain or keyring prompt for a profile that holds no passwords.
+    "--password-store=basic",
+    "--use-mock-keychain",
+];
+
+// Every argument after the program, in order, one per line: the flags, the private profile, the pipes and the first
+// page. `to_browser` and `from_browser` are the numbers the browser knows its two pipes by.
+fn browser_arguments(out: u8[>..]&, profile: const u8[:], to_browser: i64, from_browser: i64) {
+    out.clear();
+    for flag in detail_BROWSER_FLAGS {
+        out.append(flag);
+        out.push('\n');
+    }
+    format(out, "--remote-debugging-io-pipes=", to_browser, ",", from_browser, "\n");
+    format(out, "--user-data-dir=", profile, "\n");
+    out.append("about:blank\n");
+}
+
+// The engine a name on the command line asks for.
+fn engine_kind_named(name: const u8[:]) -> EngineKind, bool {
+    if name == "null" { return EngineKind.Null, true; }
+    if name == "strudel" { return EngineKind.Strudel, true; }
+    return EngineKind.Null, false;
+}

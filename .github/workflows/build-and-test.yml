@@ -46,3 +46,37 @@ jobs:
       - uses: ./.github/actions/toolchain
       - run: mise run build
       - run: mise run test
+
+  integration:
+    if: "${{ (github.event.pull_request.draft != true) }}"
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}Strudel integration (${{ matrix.target }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: Linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: Linux-arm64
+          - runner: macos-15-intel
+            target: Darwin-x86_64
+          - runner: macos-15
+            target: Darwin-arm64
+          - runner: windows-2025
+            target: Windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - run: mise run build
+      - name: Browsers on the runner
+        shell: bash
+        run: |
+          for name in chrome-headless-shell google-chrome-stable google-chrome chromium chromium-browser microsoft-edge brave-browser; do
+            command -v "$name" || true
+          done
+          ls -d "/Applications/Google Chrome.app" "/Applications/Microsoft Edge.app" 2>/dev/null || true
+      - run: mise run test:integration
