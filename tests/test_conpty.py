@@ -183,10 +183,10 @@ class Console(unittest.TestCase):
                 terminal.contains('(modified)')
                 terminal.send(F5)
                 terminal.contains('eval #1 document lines 1-4')
+                # A telemetry frame says it plays; the screen animates on the frame timer from here.
+                terminal.contains('running, playing')
                 terminal.send(ALT_ENTER)
                 terminal.contains('eval #2 block lines 1-1')
-                # While it plays the screen animates on the frame timer; hush stops it.
-                terminal.contains('playing')
                 terminal.send(ALT_DOT)
                 terminal.contains('hush')
                 terminal.contains('silent')
