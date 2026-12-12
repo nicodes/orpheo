@@ -99,6 +99,8 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
         format(count, "  ", model.files.len, " files · ", model.sessions.len, " open · ", playing, " playing");
         part(count[..], style_dim(theme));
     }
+    // The layout shown, which F3 cycles.
+    part(str("  layout: ", view_layout(model).name[..])[..], style_dim(theme));
     // The engine of what is shown, at the right.
     let i = panel_session(model);
     if i >= 0 {
@@ -128,12 +130,13 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
                 if help.context == KeyContext.Editing && !typing { continue; }
                 if help.context == KeyContext.Browsing && typing { continue; }
                 let greyed = help.command == Command.Tempo && has_open_file(model) && !model.sessions[model.current].caps.tempo;
-                loon::text(frame, area, x, area.y, help.keys, if greyed { style_dim(theme) } else { style_accent(theme) });
-                x += loon::text_width(help.keys) as i32 + 1;
-                // The layout key names the layout shown.
                 var label: u8[>..] = [];
                 label.append(help.label);
-                if help.command == Command.CycleLayout { format(label, ": ", view_layout(model).name[..]); }
+                // A hint is shown whole or not at all; a later, shorter one may still fit.
+                let width = (loon::text_width(help.keys) + 1 + loon::text_width(label[..])) as i32;
+                if x + width > area.x + area.width - 1 { continue; }
+                loon::text(frame, area, x, area.y, help.keys, if greyed { style_dim(theme) } else { style_accent(theme) });
+                x += loon::text_width(help.keys) as i32 + 1;
                 loon::text(frame, area, x, area.y, label[..], style_dim(theme));
                 x += loon::text_width(label[..]) as i32 + 2;
             }
@@ -152,8 +155,12 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             format(question, ". Save ", if count > 1 { "them" } else { "it" }, " first? y: save  n: discard  Esc: cancel");
             loon::text(frame, area, area.x, area.y, question[..], style_accent(theme));
         },
-        NewFile, Tempo => {
-            let label = if model.dialog == Dialog.NewFile { "New file name: " } else { "Tempo (bpm): " };
+        NewFile, Tempo, Find => {
+            let label = match model.dialog {
+                NewFile => "New file name: ",
+                Tempo => "Tempo (bpm): ",
+                _ => "Find (Enter next, Up previous, Esc done): ",
+            };
             loon::text(frame, area, area.x, area.y, label, style_accent(theme));
             let width = loon::text_width(label) as i32;
             field_draw(frame, loon::Rect { area.x + width, area.y, max(1, area.width - width), 1 }, model.prompt);

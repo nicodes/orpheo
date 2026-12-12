@@ -57,18 +57,21 @@ fn reading_and_saving() {
     assert(ok && file_exists(str(directory, "/new.strudel")) && check::read(directory, "new.strudel").len == 0);
 }
 
-fn normalisation() {
-    var buffer = orpheo::Buffer { .. };
-    assert(!orpheo::buffer_set(buffer, "a\nb\n"));
-    assert(orpheo::buffer_text(buffer) == "a\nb\n" && orpheo::buffer_caret(buffer) == 0);
-    // CRLF, a lone CR and a tab are converted, and the caller is told.
-    assert(orpheo::buffer_set(buffer, "a\r\nb\rc\td"));
-    assert(orpheo::buffer_text(buffer) == "a\nb\nc    d");
-    // Other control characters are dropped by the editor; that is reported as a change as well.
-    assert(orpheo::buffer_set(buffer, "a\x01b"));
-    assert(orpheo::buffer_text(buffer) == "ab");
-    // UTF-8 text is kept whole.
-    assert(!orpheo::buffer_set(buffer, "note(\"é ♪\")"));
+fn text_kept_exactly() {
+    // The editor keeps a file's bytes: CRLF, a lone CR, tabs and control characters come back unchanged.
+    var code = orpheo::CodeBuffer { .. };
+    for text in ["a\nb\n", "a\r\nb\rc\td\r\n", "a\x01b", "note(\"é ♪\")\n\tx"] {
+        assert(loon::code_load(code, text));
+        var out: u8[>..] = [];
+        loon::code_text(code, out);
+        assert(out[..] == text);
+    }
+    // Offsets and editor positions agree, CRLF included.
+    let crlf = "ab\r\ncd\r\n";
+    assert(orpheo::offset_of(crlf, loon::CodePosition { 1, 1 }) == 5);
+    assert(orpheo::offset_of(crlf, loon::CodePosition { 0, 9 }) == 3);
+    let p = orpheo::position_of(crlf, 5);
+    assert(p.line == 1 && p.column == 1);
 
     var line: orpheo::Line = [];
     var long: u8[>..]      = [];
@@ -83,6 +86,6 @@ fn normalisation() {
 fn main() {
     listing();
     reading_and_saving();
-    normalisation();
+    text_kept_exactly();
     print("workspace: ok");
 }

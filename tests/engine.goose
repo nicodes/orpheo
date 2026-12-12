@@ -116,8 +116,14 @@ fn key_table() {
     assert(command(check::ctrl('q')) == orpheo::Command.Quit);
     assert(command(check::function(2)) == orpheo::Command.ToggleEngine);
     assert(command(check::function(3)) == orpheo::Command.CycleLayout);
-    assert(command(check::tab()) == orpheo::Command.FocusNext);
-    assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true)) == orpheo::Command.FocusPrevious);
+    assert(command(check::ctrl('f')) == orpheo::Command.Find);
+    // Tab and Shift+Tab indent and dedent in the editor, and move the focus outside it.
+    assert(command(check::tab()) == orpheo::Command.None);
+    assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true)) == orpheo::Command.None);
+    assert(command(check::tab(), false) == orpheo::Command.FocusNext);
+    assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true), false) == orpheo::Command.FocusPrevious);
+    // The editor's own keys are never taken by the table: undo, redo, copy, cut, paste, select all, comment.
+    for c in ['z', 'y', 'c', 'x', 'v', 'a', '/', '_'] { assert(command(check::ctrl(c)) == orpheo::Command.None); }
     // While typing, plain keys belong to the editor, and Escape leaves it.
     assert(command(check::enter()) == orpheo::Command.None);
     assert(command(check::char('.')) == orpheo::Command.None);
@@ -139,9 +145,9 @@ fn key_table() {
     assert(command(check::char('S'), false) == orpheo::Command.Solo);
     assert(command(check::char('h'), false) == orpheo::Command.HidePanel);
     assert(command(check::char('u'), false) == orpheo::Command.ShowPanels);
-    // Every hint names a command some binding runs.
+    // Every hint names a command some binding runs, or is one of the editor's own keys (None).
     for help in orpheo::KEY_HELP {
-        var bound = false;
+        var bound = help.command == orpheo::Command.None;
         for b in orpheo::BINDINGS { if b.command == help.command { bound = true; } }
         assert(bound);
     }

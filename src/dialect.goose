@@ -229,3 +229,127 @@ fn solo_copy(text: const u8[:], patterns: const PatternSpan[:], soloed: const bo
     }
     out.append(text[from..]);
 }
+
+// The prefix of a line comment, for the editor's comment toggle; "" when the dialect has none Orpheo knows.
+fn comment_prefix(dialect: Dialect) -> const u8[:] { return if dialect == Dialect.Strudel { "//" } else { "" }; }
+
+// Syntax colouring. A small JavaScript-like token scan, written from the public description of the language: strings
+// (mini-notation inside them stays string), numbers, comments, a few keywords, the method name after a dot, and pattern
+// labels. It is not a parser and does not try to be one; Strudel's own grammar is not used.
+enum TokenKind { String, Number, Comment, Keyword, Label, Method }
+
+struct Token {
+    start: i64,
+    end:   i64,
+    kind:  TokenKind,
+}
+
+let KEYWORDS = ["const", "let", "var", "function", "return", "if", "else", "for", "while", "new", "true", "false",
+                "null", "undefined", "await", "async", "of", "in", "this", "typeof", "do", "break", "continue"];
+
+fn detail_keyword(word: const u8[:]) -> bool {
+    for k in KEYWORDS { if word == k { return true; } }
+    return false;
+}
+
+// Appends the tokens of one line (a line's bytes, without its line break) and advances `state` over it exactly as
+// `scan_patterns` does, so a caller can start at any line by first running `lex_skip` over the lines before it.
+fn lex_line(dialect: Dialect, state: ScanState&, line: const u8[:], out: Token[>..]&) {
+    if dialect != Dialect.Strudel {
+        detail_scan_line(state, line);
+        return;
+    }
+    var skip_to = 0;
+    if state.depth == 0 && state.quote == 0 && !state.comment {
+        let at, muted, name, found = detail_label(line);
+        if found && (name.len == 0 || !detail_continues(state.last)) {
+            let end = at + (if muted { 1 } else { 0 }) + (if name.len == 0 { 1 } else { name.len }) + 1;
+            out.push(Token { at, end, TokenKind.Label });
+            skip_to = end;
+            state.last = ':';
+        }
+    }
+    var i = skip_to;
+    while i < line.len {
+        let c = line[i];
+        if state.comment {
+            let close = find(line[i..], "*/");
+            let end = if close < 0 { line.len } else { i + close + 2 };
+            out.push(Token { i, end, TokenKind.Comment });
+            if close >= 0 { state.comment = false; }
+            i = end;
+            continue;
+        }
+        if state.quote != 0 {
+            var end = i;
+            var closed = false;
+            while end < line.len {
+                if line[end] == '\\' { end += 2; continue; }
+                if line[end] == state.quote { end += 1; closed = true; break; }
+                end += 1;
+            }
+            end = min(end, line.len);
+            out.push(Token { i, end, TokenKind.String });
+            if closed { state.last = state.quote; state.quote = 0; }
+            i = end;
+            continue;
+        }
+        if c == '/' && i + 1 < line.len && line[i + 1] == '/' {
+            out.push(Token { i, line.len, TokenKind.Comment });
+            break;
+        }
+        if c == '/' && i + 1 < line.len && line[i + 1] == '*' {
+            let close = find(line[i + 2..], "*/");
+            let end = if close < 0 { line.len } else { i + 2 + close + 2 };
+            out.push(Token { i, end, TokenKind.Comment });
+            state.comment = close < 0;
+            i = end;
+            continue;
+        }
+        if detail_space(c) { i += 1; continue; }
+        if c == '"' || c == '\'' || c == '`' {
+            state.quote = c;
+            // The opening quote belongs to the string token that follows.
+            var end = i + 1;
+            var closed = false;
+            while end < line.len {
+                if line[end] == '\\' { end += 2; continue; }
+                if line[end] == c { end += 1; closed = true; break; }
+                end += 1;
+            }
+            end = min(end, line.len);
+            out.push(Token { i, end, TokenKind.String });
+            if closed { state.quote = 0; }
+            state.last = c;
+            i = end;
+            continue;
+        }
+        let after_word = i > 0 && detail_ident(line[i - 1]);
+        if !after_word && (ascii::is_digit(c) || (c == '.' && i + 1 < line.len && ascii::is_digit(line[i + 1]))) {
+            var end = i + 1;
+            while end < line.len && (ascii::is_alnum(line[end]) || line[end] == '.' || line[end] == '_') { end += 1; }
+            out.push(Token { i, end, TokenKind.Number });
+            state.last = line[end - 1];
+            i = end;
+            continue;
+        }
+        if detail_ident_start(c) {
+            var end = i + 1;
+            while end < line.len && detail_ident(line[end]) { end += 1; }
+            let word = line[i..end];
+            if i > 0 && line[i - 1] == '.' { out.push(Token { i, end, TokenKind.Method }); }
+            else if detail_keyword(word) { out.push(Token { i, end, TokenKind.Keyword }); }
+            state.last = line[end - 1];
+            i = end;
+            continue;
+        }
+        if c == '(' || c == '[' || c == '{' { state.depth += 1; }
+        else if c == ')' || c == ']' || c == '}' { state.depth = max(0, state.depth - 1); }
+        state.last = c;
+        i += 1;
+    }
+    if state.quote == '"' || state.quote == '\'' { state.quote = 0; }
+}
+
+// Advances `state` over one line without making tokens.
+fn lex_skip(state: ScanState&, line: const u8[:]) { detail_scan_line(state, line); }

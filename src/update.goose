@@ -14,6 +14,9 @@ fn editing(model: const Model&) -> bool {
         && model.dialog == Dialog.None;
 }
 
+// The editor's options for the current session as the reducer uses them.
+fn detail_code_options(model: const Model&) -> loon::CodeEditorOptions { return code_options(model, model.current, true); }
+
 // Keeps the focus on a panel that is shown, preferring `prefer`. When neither is shown it goes to the first panel
 // other than the editor, so a layout change never starts typing by surprise.
 fn detail_fix_focus(model: Model&, prefer: PanelKind) {
@@ -44,9 +47,7 @@ fn detail_focus_step(model: Model&, forward: bool, skip_editor: bool = false) {
 fn detail_caret_to_pattern(model: Model&, pattern: i64) {
     let s = model.sessions[model.current];
     if pattern < 0 || pattern >= s.patterns.len { return; }
-    let at = s.patterns[pattern].span.label_at;
-    let line_begin = line_start(buffer_text(model.buffer), at);
-    buffer_set_caret(model.buffer, line_begin);
+    loon::code_set_caret(current_code(model), loon::CodePosition { s.patterns[pattern].span.first_line - 1, 0 });
     model.sessions[model.current].focus_pattern = s.patterns[pattern].id;
 }
 
@@ -77,26 +78,34 @@ fn detail_evaluate(model: Model&, unit: EvalUnit) {
         log_add(model, LogLevel.Warning, "open a file to evaluate it");
         return;
     }
-    let text = buffer_text(model.buffer);
-    let span = if unit == EvalUnit.Block { block_at(text, buffer_caret(model.buffer)) } else { whole_document(text) };
+    var whole: u8[>..] = [];
+    session_text(model, model.current, whole);
+    let text = whole[..];
+    let caret = offset_of(text, current_code(model).caret);
+    let span = if unit == EvalUnit.Block { block_at(text, caret) } else { whole_document(text) };
     if !span.found {
         log_add(model, LogLevel.Warning, "nothing to evaluate: the caret is on a blank line", model.current);
         return;
     }
-    let s .= model.sessions[model.current];
     var spans:  PatternSpan[..MAX_PATTERNS] = [];
     var soloed: bool[..MAX_PATTERNS]        = [];
-    for p in s.patterns {
-        spans.push(p.span);
-        soloed.push(p.soloed);
+    {
+        let s .= model.sessions[model.current];
+        for p in s.patterns {
+            spans.push(p.span);
+            soloed.push(p.soloed);
+        }
+        // The engine names a pattern's events by its label line as sent.
+        for &p in s.patterns { p.eval_line = p.span.first_line; }
+        s.error_line = 0;
+        s.error_text.clear();
     }
-    // The engine names a pattern's events by its label line as sent.
-    for &p in s.patterns { p.eval_line = p.span.first_line; }
-    s.error_line = 0;
+    detail_mark_error(model, model.current);
     var sent: u8[>..] = [];
     solo_copy(text, spans[..], soloed[..], sent);
     let start, end = detail_lines(sent[..], span.first_line, span.last_line);
     engine_effect(model, model.current, EngineRequest.Evaluate { unit, span.first_line, span.last_line }, sent[start..end]);
+    flash_lines(model, span.first_line, span.last_line);
 }
 
 fn detail_current_pattern(model: Model&) -> i64 {
@@ -115,11 +124,23 @@ fn detail_mute(model: Model&, pattern: i64) {
     let s = model.sessions[model.current];
     if pattern >= s.patterns.len { return; }
     let span = s.patterns[pattern].span;
+    // The marker is one character typed or deleted in the editor, so undo takes it back; the caret and selection stay
+    // where they were in the text.
     var text: u8[>..] = [];
-    let at, delta = toggle_mute(buffer_text(model.buffer), span, text);
-    var caret = buffer_caret(model.buffer);
-    if caret > at { caret += delta; }
-    buffer_replace(model.buffer, text[..], caret);
+    session_text(model, model.current, text);
+    let at = position_of(text[..], span.label_at);
+    let editor .= current_code(model);
+    let options = detail_code_options(model);
+    let delta = if span.muted { -1 } else { 1 };
+    fn moved(p: loon::CodePosition) -> loon::CodePosition {
+        return if p.line == at.line && p.column > at.column { loon::CodePosition { p.line, p.column + delta } } else { p };
+    }
+    let anchor = moved(editor.anchor);
+    let caret = moved(editor.caret);
+    loon::code_set_caret(editor, at);
+    if span.muted { loon::code_delete(editor, loon::CodeMotion.Right, options); }
+    else { loon::code_insert(editor, "_", options); }
+    loon::code_select(editor, anchor, caret);
     refresh_dirty(model);
     refresh_patterns(model, model.current);
     log_add(model, LogLevel.Info, str(if span.muted { "unmute " } else { "mute " }, s.patterns[pattern].display[..]), model.current);
@@ -248,7 +269,22 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
         },
         ZoomIn => { detail_zoom_in(model); },
         ZoomOut => { detail_zoom_out(model); },
-        LeaveEditor => { detail_focus_step(model, true, true); },
+        LeaveEditor => {
+            // Esc clears a selection first, as editors do, and leaves the editor when there is none.
+            let editor .= current_code(model);
+            if loon::code_has_selection(editor) { loon::code_set_caret(editor, editor.caret); }
+            else { detail_focus_step(model, true, true); }
+        },
+        Find => {
+            if !has_open_file(model) || model.level == Level.Workspace {
+                log_add(model, LogLevel.Warning, "open a file to search it");
+                return;
+            }
+            field_set(model.prompt, "");
+            model.dialog = Dialog.Find;
+            model.focus = PanelKind.Editor;
+            detail_fix_focus(model, PanelKind.Editor);
+        },
         CycleLayout => {
             let slot = detail_level_slot(model.level);
             model.layouts[slot] = (model.layouts[slot] + 1) % level_layout_count(model.level);
@@ -310,7 +346,7 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
         NewFile => {
             if escape { model.dialog = Dialog.None; return; }
             if key.code == loon_terminal::KeyCode.Enter {
-                let name = buffer_text(model.prompt);
+                let name = field_text(model.prompt);
                 let problem = name_problem(name);
                 if problem.len > 0 {
                     log_add(model, LogLevel.Error, str("cannot create \"", name, "\": ", problem));
@@ -330,7 +366,7 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
         Tempo => {
             if escape { model.dialog = Dialog.None; return; }
             if key.code == loon_terminal::KeyCode.Enter {
-                let bpm, ok = parse_flt(trim(buffer_text(model.prompt)));
+                let bpm, ok = parse_flt(trim(field_text(model.prompt)));
                 if !ok || !(bpm > 0.0) {
                     log_add(model, LogLevel.Error, "the tempo must be a positive number of beats per minute");
                     return;
@@ -340,6 +376,25 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
                 return;
             }
             field_handle(model.prompt, event, payload);
+        },
+        Find => {
+            // Enter finds the next match, Shift+Enter or Up the one before; Esc closes with the match selected.
+            if escape || key.code == loon_terminal::KeyCode.Tab { model.dialog = Dialog.None; return; }
+            let query = field_text(model.prompt);
+            let editor .= current_code(model);
+            if key.code == loon_terminal::KeyCode.Enter || key.code == loon_terminal::KeyCode.Down
+                || key.code == loon_terminal::KeyCode.Up {
+                let forward = !(key.modifiers.shift || key.code == loon_terminal::KeyCode.Up);
+                if query.len > 0 && !loon::code_find(editor, query, forward, false, false) {
+                    log_add(model, LogLevel.Info, str("no match for \"", query, "\""), model.current);
+                }
+                follow_caret(model);
+                return;
+            }
+            if field_handle(model.prompt, event, payload) {
+                loon::code_find(editor, field_text(model.prompt), true, true, false);
+                follow_caret(model);
+            }
         },
     }
 }
@@ -390,7 +445,82 @@ fn detail_key_log(model: Model&, key: loon_terminal::Key) {
 fn detail_edited(model: Model&) {
     refresh_dirty(model);
     refresh_patterns(model, model.current);
+    // The error mark moves with the text it was put on.
+    let line = error_line_now(model, model.current);
+    if line > 0 { model.sessions[model.current].error_line = line; }
+    detail_keep_in_pattern(model);
     follow_caret(model);
+}
+
+// The lines the editor shows at the Pattern level, 1-based: the focused pattern's, and the line after it so a line can
+// be added at its end. The code panel draws only these; the caret is kept inside them.
+fn pattern_view_lines(model: const Model&) -> i64, i64 {
+    let p = focused_pattern(model);
+    if p < 0 { return 0, 0; }
+    let s = model.sessions[model.current];
+    let span = s.patterns[p].span;
+    var limit = loon::code_line_count(current_view(model));
+    if p + 1 < s.patterns.len { limit = s.patterns[p + 1].span.first_line - 1; }
+    return span.first_line, max(span.first_line, min(limit, span.last_line + 1));
+}
+
+// WORKAROUND (Loon): `CodeEditor` cannot restrict editing to a range of lines, so at the Pattern level the caret is put
+// back inside the pattern's lines after every key and click (Ctrl+A still selects the whole document).
+fn detail_keep_in_pattern(model: Model&) {
+    if model.level != Level.Pattern || !has_open_file(model) { return; }
+    let first, last = pattern_view_lines(model);
+    if first <= 0 { return; }
+    let editor .= current_code(model);
+    let caret = editor.caret;
+    if caret.line < first - 1 { loon::code_set_caret(editor, loon::CodePosition { first - 1, 0 }, loon::code_has_selection(editor)); }
+    else if caret.line > last - 1 {
+        loon::code_set_caret(editor, loon::CodePosition { last - 1, loon::code_line(editor, last - 1).len }, loon::code_has_selection(editor));
+    }
+}
+
+// Passes an event to the current editor and keeps the model in step with what it did.
+fn detail_code_event(model: Model&, event: loon_terminal::Event, payload: const u8[:]) {
+    let options = detail_code_options(model);
+    match loon::code_handle(current_code(model), event, payload, options, model.now) {
+        Ignored => {},
+        Handled => { detail_keep_in_pattern(model); follow_caret(model); },
+        Edited => { detail_edited(model); },
+        Copied => {
+            model.copied = true;
+            // A cut also changes the text.
+            detail_edited(model);
+        },
+    }
+}
+
+// The panel under a screen cell, or -1.
+fn detail_panel_at(model: const Model&, x: i32, y: i32, placement: Placement&) -> i64 {
+    if !solve_view(model, placement) { return -1; }
+    for i in placement.leaves.len {
+        if loon::contains(placement.leaves[i].rect, x, y) { return i; }
+    }
+    return -1;
+}
+
+// A click focuses the panel under it; the editor also gets clicks, drags and the wheel; the log scrolls with the wheel.
+fn detail_mouse(model: Model&, event: loon_terminal::Event, mouse: loon_terminal::Mouse, payload: const u8[:]) {
+    if model.dialog != Dialog.None && model.dialog != Dialog.Find { return; }
+    var placement = Placement { .. };
+    let at = detail_panel_at(model, mouse.x, mouse.y, placement);
+    let dragging = has_open_file(model) && model.level != Level.Workspace && current_view(model).dragging;
+    if at < 0 && !dragging { return; }
+    let panel = if at >= 0 { placement.leaves[at].panel } else { PanelKind.Editor };
+    if mouse.action == loon_terminal::MouseAction.Press && mouse.button == loon_terminal::MouseButton.Left {
+        model.focus = panel;
+    }
+    if (panel == PanelKind.Editor || dragging) && has_open_file(model) && model.level != Level.Workspace {
+        detail_code_event(model, event, payload);
+        return;
+    }
+    if panel == PanelKind.Log && mouse.action == loon_terminal::MouseAction.Scroll {
+        if mouse.button == loon_terminal::MouseButton.WheelUp { model.log_scroll = min(max(0, model.log.len - 1), model.log_scroll + 3); }
+        if mouse.button == loon_terminal::MouseButton.WheelDown { model.log_scroll = max(0, model.log_scroll - 3); }
+    }
 }
 
 fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8[:]) {
@@ -400,18 +530,23 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
             detail_fix_focus(model, model.focus);
         },
         Interrupt i => {
-            // Ctrl+C asks, like quitting; a hang-up or a termination cannot wait for an answer.
+            // Ctrl+C copies a selection in the editor (it arrives as an interruption); otherwise it asks, like
+            // quitting. A hang-up or a termination cannot wait for an answer.
             if i.kind == loon_terminal::Interruption.Interrupt {
+                if editing(model) && loon::code_has_selection(current_view(model)) {
+                    loon::code_copy(current_code(model));
+                    model.copied = true;
+                    return;
+                }
                 detail_command(model, Command.Quit, loon_terminal::Key { code: loon_terminal::KeyCode.Character, .. });
             } else { model.effects.push(Effect.Quit); }
         },
         Paste => {
-            if model.dialog == Dialog.NewFile || model.dialog == Dialog.Tempo { field_handle(model.prompt, event, payload); }
-            else if editing(model) {
-                buffer_handle(model.buffer, event, payload);
-                detail_edited(model);
-            }
+            if model.dialog == Dialog.NewFile || model.dialog == Dialog.Tempo || model.dialog == Dialog.Find {
+                field_handle(model.prompt, event, payload);
+            } else if editing(model) { detail_code_event(model, event, payload); }
         },
+        Mouse m => { detail_mouse(model, event, m.mouse, payload); },
         Key k => {
             let key = k.key;
             if key.action == loon_terminal::KeyAction.Release { return; }
@@ -420,15 +555,7 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
             let command = command_for(key, typing);
             if command != Command.None { detail_command(model, command, key); return; }
             if typing {
-                let before = buffer_text(model.buffer).len;
-                let hash_before = text_hash(buffer_text(model.buffer));
-                if buffer_handle(model.buffer, event, payload) {
-                    if buffer_text(model.buffer).len != before || text_hash(buffer_text(model.buffer)) != hash_before {
-                        detail_edited(model);
-                    } else {
-                        follow_caret(model);
-                    }
-                }
+                detail_code_event(model, event, payload);
                 return;
             }
             match model.focus {
@@ -461,16 +588,12 @@ fn detail_loaded(model: Model&, ok: bool, text: const u8[:]) {
         log_add(model, LogLevel.Error, str("cannot open ", model.target[..], ": ", text));
         return;
     }
-    var clean: u8[>..] = [];
-    let normalised = normalise_text(text, clean);
+    // The editor keeps the bytes as they are: tabs, CRLF and mixed line endings all save back unchanged.
     let index = model.sessions.len;
-    model.sessions.push(Session { name: model.target, caps: model.default_caps, saved_hash: text_hash(clean[..]),
-                                  saved_len: clean.len, .. });
-    detail_doc_store(model, index, clean[..]);
+    model.sessions.push(Session { name: model.target, caps: model.default_caps, saved_hash: text_hash(text),
+                                  saved_len: text.len, .. });
+    detail_doc_store(model, index, text);
     switch_session(model, index);
-    // What the editor actually holds is what counts as saved.
-    model.sessions[index].saved_hash = text_hash(buffer_text(model.buffer));
-    model.sessions[index].saved_len = buffer_text(model.buffer).len;
     refresh_patterns(model, index);
     let file = file_index(model, model.target[..]);
     if file >= 0 { model.selected = file; }
@@ -478,10 +601,6 @@ fn detail_loaded(model: Model&, ok: bool, text: const u8[:]) {
     model.focus = PanelKind.Editor;
     detail_fix_focus(model, PanelKind.Editor);
     log_add(model, LogLevel.Info, str("opened ", model.target[..]), index);
-    if normalised || buffer_text(model.buffer) != clean[..] {
-        log_add(model, LogLevel.Warning, str(model.target[..], ": tabs and CR line endings were converted; saving writes them converted"),
-            index);
-    }
     engine_effect(model, index, EngineRequest.Start);
 }
 
@@ -493,9 +612,11 @@ fn detail_saved(model: Model&, session: i64, ok: bool, text: const u8[:]) {
         log_add(model, LogLevel.Error, str("cannot save ", name[..], ": ", text), session);
         return;
     }
-    let saved = session_text(model, session);
-    model.sessions[session].saved_hash = text_hash(saved);
+    var saved: u8[>..] = [];
+    session_text(model, session, saved);
+    model.sessions[session].saved_hash = text_hash(saved[..]);
     model.sessions[session].saved_len = saved.len;
+    if model.sessions[session].editor >= 0 { loon::code_mark_saved(session_code(model, session)); }
     model.sessions[session].dirty = false;
     log_add(model, LogLevel.Info, str("saved ", name[..]), session);
     if model.saves_pending == 0 && model.after == After.Quit {
@@ -521,6 +642,8 @@ fn detail_engine(model: Model&, session: i64, event: EngineEvent, text: const u8
         Log l => { log_add(model, l.level, text, session); },
         EvalError e => {
             model.sessions[session].error_line = e.first_line;
+            set(model.sessions[session].error_text, text);
+            detail_mark_error(model, session);
             log_add(model, LogLevel.Error, str(model.sessions[session].name[..], ":", e.first_line, ": ", text), session);
         },
         Version => { set(model.sessions[session].version, text); },

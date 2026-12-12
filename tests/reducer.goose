@@ -24,10 +24,11 @@ fn starts_and_opens() {
     check::write(directory, "a.strudel", FIRST);
     check::write(directory, "b.tidal", "d1 $ s \"bd\"\n");
     check::write(directory, ".hidden", "x");
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     orpheo::start(model, directory[..], orpheo::null_caps());
     // start only asks; nothing has happened yet, and no engine starts before a file is opened.
     assert(model.effects.len == 1 && model.files.len == 0);
@@ -38,7 +39,7 @@ fn starts_and_opens() {
 
     // Typing does nothing at the Workspace level; evaluating says why.
     check::press(model, host, check::char('x'));
-    assert(orpheo::buffer_text(model.buffer).len == 0);
+    assert(check::text(model)[..].len == 0);
     check::press(model, host, check::ctrl('j'));
     assert(check::log_has(model, "open a file"));
 
@@ -57,7 +58,7 @@ fn starts_and_opens() {
     check::press(model, host, check::enter());
     assert(model.sessions.len == 1 && model.current == 0 && orpheo::open_name(model) == "a.strudel");
     assert(model.level == orpheo::Level.File && model.focus == orpheo::PanelKind.Editor);
-    assert(orpheo::buffer_text(model.buffer) == FIRST && !model.sessions[0].dirty);
+    assert(check::text(model)[..] == FIRST && !model.sessions[0].dirty);
     assert(model.sessions[0].status == orpheo::EngineStatus.Running && starts_with(model.sessions[0].version[..], "null"));
     assert(host.engines.len == 1);
 }
@@ -65,10 +66,11 @@ fn starts_and_opens() {
 fn edits_evaluate_and_save() {
     let directory = check::scratch("reducer-edit");
     check::write(directory, "a.strudel", FIRST);
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
 
@@ -125,10 +127,11 @@ fn several_sessions() {
     let directory = check::scratch("reducer-sessions");
     check::write(directory, "a.strudel", FIRST);
     check::write(directory, "b.strudel", "b\n");
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
     check::type_text(model, host, "12");
@@ -141,19 +144,19 @@ fn several_sessions() {
     assert(model.level == orpheo::Level.Workspace && model.selected == 0 && model.focus == orpheo::PanelKind.FileTiles);
     check::press(model, host, check::down());
     check::press(model, host, check::enter());
-    assert(model.sessions.len == 2 && model.current == 1 && orpheo::buffer_text(model.buffer) == "b\n");
+    assert(model.sessions.len == 2 && model.current == 1 && check::text(model)[..] == "b\n");
     assert(host.engines.len == 2 && model.sessions[1].status == orpheo::EngineStatus.Running);
     // Both engines run; a's was evaluated, b's not.
     assert(model.sessions[0].dirty && !model.sessions[1].dirty);
-    assert(orpheo::session_text(model, 0) == str("12", FIRST)[..]);
+    assert(check::session_text(model, 0)[..] == str("12", FIRST)[..]);
     check::type_text(model, host, "3");
 
     // Back to a: its text and caret come back, and opening it again does not start a second engine.
     model.level = orpheo::Level.Workspace;
     model.focus = orpheo::PanelKind.FileTiles;
     open_tile(model, host, 0);
-    assert(model.sessions.len == 2 && model.current == 0 && orpheo::buffer_text(model.buffer) == str("12", FIRST)[..]);
-    assert(orpheo::buffer_caret(model.buffer) == 2 && orpheo::session_text(model, 1) == "3b\n");
+    assert(model.sessions.len == 2 && model.current == 0 && check::text(model)[..] == str("12", FIRST)[..]);
+    assert(check::caret(model) == 2 && check::session_text(model, 1)[..] == "3b\n");
     // Each session's log lines are its own.
     var a_lines = 0;
     var b_lines = 0;
@@ -192,10 +195,11 @@ fn several_sessions() {
 fn levels() {
     let directory = check::scratch("reducer-levels");
     check::write(directory, "a.strudel", PATTERNS);
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
     let s = model.sessions[0];
@@ -203,7 +207,7 @@ fn levels() {
     assert(s.patterns[2].display[..] == "$3" && s.focus_pattern == s.patterns[0].id);
     // Enter in the editor is a line break, not a zoom.
     check::press(model, host, check::enter());
-    assert(model.level == orpheo::Level.File && orpheo::buffer_text(model.buffer)[0] == '\n');
+    assert(model.level == orpheo::Level.File && check::text(model)[..][0] == '\n');
     check::press(model, host, check::key(loon_terminal::KeyCode.Backspace));
     // The caret moving into a pattern focuses it.
     for i in 5 { check::press(model, host, check::down()); }
@@ -216,7 +220,7 @@ fn levels() {
     // Right and Left step through the patterns, with the caret.
     check::press(model, host, check::right());
     assert(orpheo::focused_pattern(model) == 2);
-    assert(orpheo::line_number(orpheo::buffer_text(model.buffer), orpheo::buffer_caret(model.buffer)) == 8);
+    assert(orpheo::line_number(check::text(model)[..], check::caret(model)) == 8);
     check::press(model, host, check::right());
     assert(orpheo::focused_pattern(model) == 2);
     check::press(model, host, check::left());
@@ -248,10 +252,11 @@ fn levels() {
 fn mute_and_solo() {
     let directory = check::scratch("reducer-mute");
     check::write(directory, "a.strudel", PATTERNS);
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
     check::press(model, host, check::escape());
@@ -259,17 +264,17 @@ fn mute_and_solo() {
     assert(orpheo::focused_pattern(model) == 1);
     // m mutes bass: the source gets its marker, the file is modified, and the document is evaluated.
     check::press(model, host, check::char('m'));
-    assert(find(orpheo::buffer_text(model.buffer), "\n_bass:") >= 0 && model.sessions[0].dirty);
+    assert(find(check::text(model)[..], "\n_bass:") >= 0 && model.sessions[0].dirty);
     assert(model.sessions[0].patterns[1].span.muted && check::log_has(model, "mute bass"));
     assert(check::log_has(model, "eval #1 document"));
     check::press(model, host, check::char('M'));
-    assert(orpheo::buffer_text(model.buffer) == PATTERNS && !model.sessions[0].dirty);
+    assert(check::text(model)[..] == PATTERNS && !model.sessions[0].dirty);
     // Alt+3 mutes the third pattern from inside the editor too.
     model.focus = orpheo::PanelKind.Editor;
     check::press(model, host, check::alt('3'));
-    assert(find(orpheo::buffer_text(model.buffer), "\n_$: s(\"hh*4\")") >= 0);
+    assert(find(check::text(model)[..], "\n_$: s(\"hh*4\")") >= 0);
     check::press(model, host, check::alt('3'));
-    assert(orpheo::buffer_text(model.buffer) == PATTERNS);
+    assert(check::text(model)[..] == PATTERNS);
     check::press(model, host, check::escape());
 
     // s solos bass: the text stays, what is sent mutes the others.
@@ -279,7 +284,7 @@ fn mute_and_solo() {
         match e { Engine x => { sent.append(model.effect_text[x.at..x.at + x.len]); }, _ => {} }
     }
     orpheo::settle(model, host);
-    assert(orpheo::buffer_text(model.buffer) == PATTERNS && model.sessions[0].patterns[1].soloed);
+    assert(check::text(model)[..] == PATTERNS && model.sessions[0].patterns[1].soloed);
     assert(find(sent[..], "_$: s(\"bd sd\")") >= 0 && find(sent[..], "\nbass:") >= 0 && find(sent[..], "_$: s(\"hh*4\")") >= 0);
     // Solo stays with the pattern through edits, and applies to later evaluations.
     model.focus = orpheo::PanelKind.Editor;
@@ -301,10 +306,11 @@ fn telemetry_and_traits() {
     let directory = check::scratch("reducer-telemetry");
     check::write(directory, "a.strudel", PATTERNS);
     check::write(directory, "b.strudel", "$: s(\"bd\")\n");
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
     var now: i64 = 1000000000;
@@ -373,10 +379,11 @@ fn telemetry_and_traits() {
 fn layouts_and_focus() {
     let directory = check::scratch("reducer-layouts");
     check::write(directory, "a.strudel", PATTERNS);
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     let shown2 = check::screen(model, 160, 45);
     assert(check::has(shown2[..], "Files") && check::has(shown2[..], "Cycle") && check::has(shown2[..], "Engine"));
@@ -398,16 +405,22 @@ fn layouts_and_focus() {
     assert(model.layouts[1] == 2 && !check::has(shown6[..], "Piano roll") && check::has(shown6[..], "Log"));
     check::press(model, host, check::function(3));
     assert(model.layouts[1] == 0 && model.layouts[0] == 0);
-    // Tab visits every shown panel once and comes back; the focused one is bracketed.
+    // Tab visits every shown panel once and comes back; the focused one is bracketed. In the editor Tab indents, so
+    // Esc leaves it first.
+    check::press(model, host, check::escape());
+    assert(model.focus != orpheo::PanelKind.Editor);
     var placement = orpheo::Placement { .. };
     assert(orpheo::solve_view(model, placement));
     let start = model.focus;
+    // Tab reaches the editor within one round, where it then indents.
+    var reached = false;
     for i in placement.leaves.len {
         check::press(model, host, check::tab());
-        if i + 1 < placement.leaves.len { assert(model.focus != start); }
+        if model.focus == orpheo::PanelKind.Editor { reached = true; break; }
+        assert(model.focus != start);
     }
-    assert(model.focus == start);
-    check::press(model, host, check::tab());
+    assert(reached);
+    check::press(model, host, check::escape());
     let shown7 = check::screen(model, 160, 45);
     assert(check::has(shown7[..], str("[", orpheo::panel_info(model.focus).title)[..]));
     // A panel that no longer fits after a resize gives up the focus.
@@ -419,10 +432,11 @@ fn layouts_and_focus() {
 fn new_file_and_tempo() {
     let directory = check::scratch("reducer-new");
     check::write(directory, "a.strudel", FIRST);
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
     check::type_text(model, host, "q");
@@ -441,8 +455,8 @@ fn new_file_and_tempo() {
     // The new file opens as a session of its own; a keeps its unsaved change.
     check::press(model, host, check::enter());
     assert(model.dialog == orpheo::Dialog.None && model.files.len == 2 && orpheo::open_name(model) == "c.strudel");
-    assert(orpheo::buffer_text(model.buffer).len == 0 && file_exists(str(directory, "/c.strudel")));
-    assert(model.sessions.len == 2 && model.sessions[0].dirty && orpheo::session_text(model, 0) == str("q", FIRST)[..]);
+    assert(check::text(model)[..].len == 0 && file_exists(str(directory, "/c.strudel")));
+    assert(model.sessions.len == 2 && model.sessions[0].dirty && check::session_text(model, 0)[..] == str("q", FIRST)[..]);
 
     check::press(model, host, check::ctrl('t'));
     assert(model.dialog == orpheo::Dialog.Tempo);
@@ -469,10 +483,11 @@ fn new_file_and_tempo() {
 fn log_and_view() {
     let directory = check::scratch("reducer-view");
     check::write(directory, "a.strudel", PATTERNS);
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     begin(directory[..], model, host);
     open_tile(model, host, 0);
     for i in 1200 { orpheo::log_add(model, orpheo::LogLevel.Info, str("line ", i)); }
@@ -505,7 +520,9 @@ fn log_and_view() {
                 model.layouts[1] = layout % orpheo::level_layout_count(orpheo::Level.File);
                 model.layouts[2] = layout % orpheo::level_layout_count(orpheo::Level.Pattern);
                 let text = check::screen(model, size.width, size.height);
-                assert(check::has(text[..], "ORPHEO") && check::has(text[..], "C-q quit"));
+                // The most important hint always shows, whole.
+                assert(check::has(text[..], "ORPHEO")
+                       && check::has(text[..], if level == orpheo::Level.Workspace { "Enter open" } else { "C-Enter eval" }));
                 if level != orpheo::Level.Workspace { assert(check::has(text[..], "a.strudel")); }
             }
         }

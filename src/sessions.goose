@@ -12,7 +12,9 @@ import std;
 // label line was edited, by the nearest unclaimed old pattern.
 fn refresh_patterns(model: Model&, index: i64) {
     var spans: PatternSpan[..MAX_PATTERNS] = [];
-    let total = scan_patterns(model.sessions[index].caps.dialect, session_text(model, index), spans);
+    var text:  u8[>..]                     = [];
+    session_text(model, index, text);
+    let total = scan_patterns(model.sessions[index].caps.dialect, text[..], spans);
     let s .= model.sessions[index];
     let old = s.patterns;
     var taken: bool[MAX_PATTERNS] = [false; MAX_PATTERNS];
@@ -67,7 +69,8 @@ fn refresh_patterns(model: Model&, index: i64) {
 // Focuses the pattern holding the caret, when there is one.
 fn follow_caret(model: Model&) {
     if model.current < 0 { return; }
-    let line = line_number(buffer_text(model.buffer), buffer_caret(model.buffer));
+    if model.sessions[model.current].editor < 0 { return; }
+    let line = current_code(model).caret.line + 1;
     let s .= model.sessions[model.current];
     for p in s.patterns {
         if line >= p.span.first_line && line <= p.span.last_line { s.focus_pattern = p.id; return; }

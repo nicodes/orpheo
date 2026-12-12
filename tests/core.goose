@@ -56,17 +56,18 @@ fn scanner_awkward_javascript() {
 // Identity across edits: a session's patterns keep their ids when lines move, labels are renamed or muted.
 fn pattern_identity() {
     let directory = check::scratch("core-identity");
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     let caps = orpheo::null_caps();
     orpheo::start(model, directory[..], caps);
     orpheo::settle(model, host);
     model.sessions.push(orpheo::Session { caps: caps, .. });
     orpheo::switch_session(model, 0);
     fn set(text: const u8[:]) {
-        orpheo::buffer_replace(model.buffer, text, 0);
+        loon::code_load(orpheo::current_code(model), text);
         orpheo::refresh_patterns(model, 0);
     }
     fn id_of(display: const u8[:]) -> i32 {

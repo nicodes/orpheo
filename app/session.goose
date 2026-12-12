@@ -47,14 +47,17 @@ fn detail_sooner(a: i64, b: i64) -> i64 {
 fn detail_options() -> loon::TerminalOptions {
     var options = loon_terminal::options();
     // Kitty keyboard reporting where the terminal has it, so Ctrl+Enter and Ctrl+. arrive as themselves.
-    options.input = loon::InputModes { paste: true, extended_keys: true, .. };
+    // The mouse places the caret, drags a selection and scrolls the code (Shift with the mouse still selects text in
+    // the terminal itself).
+    options.input = loon::InputModes { mouse: loon::MouseMode.Drag, paste: true, extended_keys: true, .. };
     // Ctrl+C and SIGINT reach the model as an event, so unsaved changes are asked about first.
     options.interrupts = loon::InterruptMode.Report;
     return options;
 }
 
 fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo::Host&,
-                         decoder: loon_terminal::EventDecoder&, display: loon::Frame&) -> bool {
+                         decoder: loon_terminal::EventDecoder&, display: loon::Frame&,
+                         capabilities: loon_terminal::TerminalCapabilities) -> bool {
     var next = loon::Frame { .. };
     var payload: u8[>..] = [];
     var redraw = true;
@@ -78,6 +81,9 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
             frame_at = 0;
         }
         if model.quit { return true; }
+        // The end of an evaluation's flash needs a frame of its own when nothing else is animating.
+        let flash = orpheo::decoration_deadline(model);
+        if flash > 0 && now >= flash { redraw = true; }
         if redraw {
             let painted = loon_terminal::draw(session, display, next) { frame => orpheo::paint(model, frame); };
             if !painted { return false; }
@@ -91,13 +97,20 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         if event == loon_terminal::Event.Idle { event = loon_terminal::read_event(session, decoder, payload, 0); }
         if event == loon_terminal::Event.Idle {
             // A lone Escape waits for a possible sequence; its deadline is part of the decoder.
-            let wake = detail_sooner(decoder.escape_deadline, frame_at);
+            let wake = detail_sooner(detail_sooner(decoder.escape_deadline, frame_at), max(0, orpheo::decoration_deadline(model)));
             let deadline = if wake == 0 { aukio::NO_DEADLINE } else { aukio::now() + max(0, wake - clock_ns()) };
             aukio::wait_until(orpheo_tasks, deadline);
             continue;
         }
         if event == loon_terminal::Event.Closed || event == loon_terminal::Event.Error { return false; }
+        orpheo::set_clock(model, clock_ns());
         orpheo::update(model, orpheo::Msg.Terminal { event }, payload[..]);
+        // A copy in the editor goes to the terminal's clipboard where the terminal takes it (OSC 52).
+        if model.copied {
+            model.copied = false;
+            let text = orpheo::copied_text(model);
+            orpheo::report_copy(model, text.len, loon_terminal::copy_to_clipboard(session, capabilities, text));
+        }
         orpheo::settle(model, host);
         // A request may have started or stopped the sound: take a frame now rather than at the next tick.
         if orpheo::animating(model) && frame_at == 0 { frame_at = clock_ns(); }
@@ -111,22 +124,39 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
 fn open(directory: const u8[:]) -> bool {
     // Aukio takes the signals before anything else starts.
     detail_begin();
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    // The code editors, one per open file (orpheo::MAX_EDITORS of them; Goose cannot keep root structs in an array).
+    var e0 = orpheo::CodeBuffer { .. };
+    var e1 = orpheo::CodeBuffer { .. };
+    var e2 = orpheo::CodeBuffer { .. };
+    var e3 = orpheo::CodeBuffer { .. };
+    var e4 = orpheo::CodeBuffer { .. };
+    var e5 = orpheo::CodeBuffer { .. };
+    var e6 = orpheo::CodeBuffer { .. };
+    var e7 = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
     let ok = loon_terminal::run(detail_options()) { session =>
-        var model = orpheo::Model { buffer: buffer, prompt: prompt, size: session.options.size, .. };
+        var model = orpheo::Model { prompt: prompt, size: session.options.size, .. };
+        model.editors.push(&e0);
+        model.editors.push(&e1);
+        model.editors.push(&e2);
+        model.editors.push(&e3);
+        model.editors.push(&e4);
+        model.editors.push(&e5);
+        model.editors.push(&e6);
+        model.editors.push(&e7);
         let engine = orpheo::EngineHost { .. };
         orpheo::start(model, directory, orpheo::engine_caps(engine));
         orpheo::settle(model, host);
         var decoder = loon_terminal::EventDecoder { .. };
+        let capabilities = loon_terminal::probe_capabilities(session, decoder);
         var display = loon::Frame { .. };
         let source = detail_attach();
         defer {
             aukio::unwatch(source);
             aukio::poll(orpheo_tasks);
         }
-        detail_drive(session, model, host, decoder, display)
+        detail_drive(session, model, host, decoder, display, capabilities)
     };
     // The signals stay with Aukio until the terminal is restored.
     aukio::shutdown(orpheo_tasks, 100);

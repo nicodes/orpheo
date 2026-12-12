@@ -297,7 +297,7 @@ class Journeys(unittest.TestCase):
             terminal.lacks('eval #1 document')
             terminal.send(F3 + F3)  # the plain layout: code and log
             terminal.contains('layout: Plain')
-            terminal.send(TAB)  # editor -> log
+            terminal.send(ESCAPE)  # leaves the editor for the log (Tab indents in the editor)
             terminal.contains('[Log]')
             for _ in range(5):
                 terminal.send(PAGE_UP)
@@ -318,7 +318,7 @@ class Journeys(unittest.TestCase):
                 else:
                     terminal.contains('s("bd sd")')
                     terminal.contains('a.strudel')
-            terminal.contains('C-q quit')
+            terminal.contains('C-Enter eval')
             terminal.send('w')
             terminal.contains('(modified)')
             terminal.send(CTRL_S)

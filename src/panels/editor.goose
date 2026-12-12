@@ -3,137 +3,120 @@ namespace orpheo;
 import loon;
 import std;
 
-// The code: the current file at the File level, only the focused pattern's lines at the Pattern level. A gutter shows
-// line numbers and marks per pattern (● playing, ○ muted, S soloed, E an evaluation error on the line); the tokens the
-// engine reports as sounding are highlighted. Lines do not wrap; the view follows the caret.
-//
-// LIBRARY GAP (Loon): `loon::editor_draw` has no gutter, no styled ranges and wraps long lines, so the text is drawn
-// here and the editor widget only edits. Loon's code-editor widget (in progress) has gutter marks and style spans.
+// The code, in Loon's code editor: the current file at the File level, only the focused pattern's lines at the Pattern
+// level. The gutter has line numbers and a mark per pattern line (● playing, ○ muted, S soloed, E the line of an
+// evaluation error, │ the rest of a pattern, brighter for the focused one). Syntax colours come from the dialect's
+// token scan (dialect.goose), for the visible lines only; the tokens the engine reports as sounding are highlighted
+// over them; the editor draws the selection, search matches, the matching bracket and the flash of an evaluation on
+// top. An error's message is written after the end of its line.
 
-fn detail_text_mark(model: const Model&, s: const Session&, line: i64) -> const u8[:], loon::Style {
-    let theme = model.theme;
-    if s.error_line == line && line > 0 { return "E", style_keyword(theme); }
-    for p in s.patterns {
-        if line < p.span.first_line || line > p.span.last_line { continue; }
-        if line == p.span.first_line {
-            if p.soloed { return "S", style_accent(theme); }
-            if p.span.muted { return "○", style_dim(theme); }
-            if p.traits.activity > 0.05 {
-                return "●", loon::Style { fg: signal_color(theme, 0.5 + 0.5 * p.traits.activity), bg: color(theme.ground), .. };
-            }
-            return "·", style_dim(theme);
-        }
-        return "│", style_border(theme);
-    }
-    return " ", style_dim(theme);
+fn detail_token_patch(theme: const Theme&, kind: TokenKind) -> loon::StylePatch {
+    return match kind {
+        String => loon::StylePatch { fg: loon::ColorChange.Set { color(theme.string) }, .. },
+        Number => loon::StylePatch { fg: loon::ColorChange.Set { color(theme.number) }, .. },
+        Comment => loon::StylePatch { fg: loon::ColorChange.Set { color(theme.dim) }, italic: loon::Toggle.On, .. },
+        Keyword => loon::StylePatch { fg: loon::ColorChange.Set { color(theme.keyword) }, .. },
+        Label => loon::StylePatch { fg: loon::ColorChange.Set { color(theme.accent) }, bold: loon::Toggle.On, .. },
+        Method => loon::StylePatch { fg: loon::ColorChange.Set { color(theme.method) }, .. },
+    };
 }
 
-// Colours the string literals and the pattern label of one drawn line, by column.
-fn detail_line_styles(frame: loon::Frame&, clip: loon::Rect, x0: i64, y: i32, line: const u8[:], theme: const Theme&,
-                      label: bool) {
-    var quote: u8 = 0;
-    var start = 0;
-    var i = 0;
-    while i < line.len {
-        let c = line[i];
-        if quote == 0 && c == '/' && i + 1 < line.len && line[i + 1] == '/' {
-            let x = x0 + loon::text_width(line[..i]);
-            loon::style_area(frame, loon::intersect(clip, loon::Rect { x as i32, y, (loon::text_width(line[i..])) as i32, 1 }),
-                             loon::StylePatch { fg: loon::ColorChange.Set { color(theme.dim) }, italic: loon::Toggle.On, .. });
-            return;
-        }
-        if quote == 0 && (c == '"' || c == '\'' || c == '`') { quote = c; start = i; }
-        else if quote != 0 && c == '\\' { i += 1; }
-        else if quote != 0 && c == quote {
-            let x = x0 + loon::text_width(line[..start]);
-            let w = loon::text_width(line[start..i + 1]);
-            loon::style_area(frame, loon::intersect(clip, loon::Rect { x as i32, y, w as i32, 1 }),
-                             loon::StylePatch { fg: loon::ColorChange.Set { color(theme.string) }, .. });
-            quote = 0;
-        }
-        i += 1;
+fn detail_fg(theme: const Theme&, hex: u32) -> loon::StylePatch { return loon::StylePatch { fg: loon::ColorChange.Set { color(hex) }, .. }; }
+
+// The gutter mark of 1-based line `line`, if any.
+fn detail_code_mark(model: const Model&, session: i64, line: i64, error_line: i64) -> loon::CodeMark, bool {
+    let theme = model.theme;
+    let s = model.sessions[session];
+    let index = line - 1;
+    if error_line == line {
+        return loon::CodeMark { line: index, glyph: "E", style: loon::StylePatch { fg: loon::ColorChange.Set { color(theme.keyword) },
+                                                                                   bold: loon::Toggle.On, .. } }, true;
     }
-    if label {
-        let trimmed = trim_start(line);
-        let colon = find(trimmed, ":");
-        if colon >= 0 {
-            let at = line.len - trimmed.len;
-            let x = x0 + loon::text_width(line[..at]);
-            loon::style_area(frame, loon::intersect(clip, loon::Rect { x as i32, y, (colon + 1) as i32, 1 }),
-                             loon::StylePatch { fg: loon::ColorChange.Set { color(theme.keyword) }, bold: loon::Toggle.On, .. });
+    for p in s.patterns {
+        if line < p.span.first_line || line > p.span.last_line { continue; }
+        let focused = p.id == s.focus_pattern && model.level == Level.File;
+        if line == p.span.first_line {
+            if p.soloed { return loon::CodeMark { line: index, glyph: "S", style: detail_fg(theme, theme.accent) }, true; }
+            if p.span.muted { return loon::CodeMark { line: index, glyph: "○", style: detail_fg(theme, theme.dim) }, true; }
+            if p.traits.activity > 0.05 {
+                return loon::CodeMark { line: index, glyph: "●",
+                                        style: loon::StylePatch { fg: loon::ColorChange.Set { signal_color(theme, 0.5 + 0.5 * p.traits.activity) }, .. } }, true;
+            }
+            return loon::CodeMark { line: index, glyph: "·", style: detail_fg(theme, if focused { theme.accent } else { theme.dim }) }, true;
         }
+        return loon::CodeMark { line: index, glyph: "│", style: detail_fg(theme, if focused { theme.accent } else { theme.border }) }, true;
     }
+    return loon::CodeMark { line: index, .. }, false;
 }
 
 fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
-    if !has_open_file(model) {
+    if !has_open_file(model) || model.sessions[model.current].editor < 0 {
         put(frame, body, 0, "No file open. Choose one at the Workspace level and press Enter, or press Ctrl+N.", style_dim(theme));
         return;
     }
-    let s = model.sessions[model.current];
-    let text = buffer_text(model.buffer);
-    let caret = buffer_caret(model.buffer);
-    let total = line_count(text);
-    var first = 1;
-    var last = total;
+    let session = model.current;
+    let s = model.sessions[session];
+    // The model is const, but the editor's scroll position and laid-out rows are view state the widget keeps itself.
+    let editor .= model.editors[s.editor];
+    var options = code_options(model, session, ctx.focused && (editing(model) || model.dialog == Dialog.Find));
+    var area = body;
+    var range_first = 0;
+    var range_last = 0;
     if model.level == Level.Pattern && ctx.pattern >= 0 {
-        first = s.patterns[ctx.pattern].span.first_line;
-        last = s.patterns[ctx.pattern].span.last_line;
+        // WORKAROUND (Loon): `CodeEditor` has no view restricted to a range of lines, so the panel draws the editor
+        // only as tall as the pattern's lines and scrolls it so that its first shown line is inside them.
+        range_first, range_last = pattern_view_lines(model);
+        area.height = min(body.height as i64, range_last - range_first + 1) as i32;
     }
-    let caret_line = line_number(text, caret);
-    let digits = str(last).len;
-    let gutter = digits + 3;
-    let rows = body.height as i64;
-    let code = loon::Rect { body.x + gutter as i32, body.y, max(0, body.width - gutter as i32), body.height };
-    // The first line shown: the range's first, moved down just enough to show the caret.
-    var top = first;
-    if caret_line >= first && caret_line <= last && caret_line - first >= rows { top = caret_line - rows + 1; }
-    let caret_column = loon::text_width(text[line_start(text, caret)..caret]);
-    let shift = max(0, caret_column - code.width + 1);
-    // Byte offset of line `top`.
-    var at = 0;
-    var line = 1;
-    while line < top && at < text.len {
-        if text[at] == '\n' { line += 1; }
-        at += 1;
-    }
-    let sounding = s.frame.running && s.status == EngineStatus.Running;
-    for row in rows {
-        let number = top + row;
-        if number > last || at > text.len { break; }
-        let end = line_end(text, at);
-        let content = text[at..end];
-        let y = body.y + row as i32;
-        var in_focus = false;
-        if model.level == Level.File {
-            for p in s.patterns {
-                if p.id == s.focus_pattern && number >= p.span.first_line && number <= p.span.last_line { in_focus = true; }
-            }
+    // A scrollbar only when there is something to scroll.
+    options.scrollbar = range_first == 0 && loon::code_line_count(editor) > area.height as i64;
+    var first, end = loon::code_visible_lines(editor, area, options);
+    if range_first > 0 {
+        let rows = area.height as i64;
+        let top = clamp(first, range_first - 1, max(range_first - 1, range_last - rows));
+        if top != first {
+            loon::code_scroll_to(editor, top);
+            first, end = loon::code_visible_lines(editor, area, options);
         }
-        var label: u8[>..] = [];
-        format_int(label, number, 10, digits);
-        loon::text(frame, body, body.x, y, label[..], if in_focus { style_accent(theme) } else { style_dim(theme) });
-        let mark, mark_style = detail_text_mark(model, s, number);
-        loon::text(frame, body, body.x + digits as i32 + 1, y, mark, mark_style);
-        let x0: i64 = code.x - shift;
-        loon::text(frame, code, x0 as i32, y, content, style_text(theme));
-        var is_label = false;
-        for p in s.patterns { if p.span.first_line == number { is_label = true; } }
-        detail_line_styles(frame, code, x0, y, content, theme, is_label);
+    }
+    // Colours: the token scan from the top of the document (cheap), keeping only the visible lines' tokens.
+    var spans:  loon::CodeSpan[>..] = [];
+    var marks:  loon::CodeMark[>..] = [];
+    var tokens: Token[>..]          = [];
+    var state = ScanState { .. };
+    let dialect = s.caps.dialect;
+    for line in first { lex_skip(state, loon::code_line(editor, line)); }
+    let sounding = s.frame.running && s.status == EngineStatus.Running;
+    let error_line = error_line_now(model, session);
+    for line in first..end {
+        let content = loon::code_line(editor, line);
+        tokens.clear();
+        lex_line(dialect, state, content, tokens);
+        for t in tokens { spans.push(loon::CodeSpan { line, t.start, t.end, detail_token_patch(theme, t.kind) }); }
         if sounding {
             for r in s.frame.ranges {
-                if r.line != number || r.start < 0 || r.end > content.len || r.start >= r.end { continue; }
-                let x = x0 + loon::text_width(content[..r.start]);
-                let w = loon::text_width(content[r.start..r.end]);
-                loon::style_area(frame, loon::intersect(code, loon::Rect { x as i32, y, w as i32, 1 }),
-                                 loon::StylePatch { fg: loon::ColorChange.Set { color(theme.sounding_fg) },
-                                                    bg: loon::ColorChange.Set { color(theme.sounding_bg) }, .. });
+                if r.line != line + 1 || r.start < 0 || r.start >= r.end || r.start >= content.len { continue; }
+                spans.push(loon::CodeSpan { line, r.start, min(r.end as i64, content.len),
+                    loon::StylePatch { fg: loon::ColorChange.Set { color(theme.sounding_fg) },
+                                       bg: loon::ColorChange.Set { color(theme.sounding_bg) }, .. } });
             }
         }
-        if number == caret_line && ctx.focused {
-            loon::set_cursor(frame, (x0 + caret_column) as i32, y);
+        let mark, has_mark = detail_code_mark(model, session, line + 1, error_line);
+        if has_mark { marks.push(mark); }
+    }
+    loon::code_draw(frame, area, editor, options, spans[..], marks[..], model.now);
+    // The error's message after the end of its line, where there is room.
+    if error_line > 0 && s.error_text.len > 0 && error_line - 1 >= first && error_line - 1 < end && !editor.wrap {
+        let line = error_line - 1;
+        let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
+        let view = editor.view;
+        let x = view.x + width - editor.scroll_x + 2;
+        let y = view.y + (line - editor.scroll_line);
+        if x < view.x + view.width - 4 && y >= view.y && y < view.y + view.height {
+            var message: u8[>..] = [];
+            format(message, "◂ ", s.error_text[..]);
+            loon::text(frame, view, x as i32, y as i32, message[..], style_keyword(theme));
         }
-        at = end + 1;
     }
 }

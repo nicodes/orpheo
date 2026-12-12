@@ -6,13 +6,13 @@ import std;
 // The whole state of the interface, headless: no terminal, no clock, no operating-system handle. `update` changes it
 // and asks for work through `effects`; `settle` (host.goose) does that work and feeds the results back.
 //
-// A workspace holds files. Each opened file is a session with its own text, its own engine instance and its own
-// state (status, patterns, telemetry, errors); several can play at once, and a file never opened costs nothing. Only
-// the session being edited keeps its text in the editor; the others keep theirs in `docs`, a byte arena, since a
-// growable text cannot be an element of the sessions array.
+// A workspace holds files. Each opened file is a session with its own text in its own code editor, its own engine
+// instance and its own state (status, patterns, telemetry, errors); several can play at once, and a file never opened
+// costs nothing. The editors are a fixed pool the application owns (buffer.goose); a session that had to give its
+// editor up keeps its text in `docs`, a byte arena, since a growable text cannot be an element of the sessions array.
 
 // A question or prompt that takes the keyboard until it is answered.
-enum Dialog { None, Unsaved, NewFile, Tempo }
+enum Dialog { None, Unsaved, NewFile, Tempo, Find }
 
 // What to do once the unsaved changes are saved or discarded.
 enum After { Nothing, Quit }
@@ -89,10 +89,13 @@ struct Session {
     // The text as last loaded or saved, by length and hash: enough to tell whether it changed.
     saved_hash: u64 = 0,
     saved_len:  i64 = 0,
-    // The text in `docs` while another session is in the editor, and the caret to put back.
+    // The editor slot of `Model.editors` holding the text, or -1 while it is parked in `docs` with its caret; and when
+    // the session last took the editor, to pick the one that gives its editor up.
+    editor:   i64                     = -1,
+    used:     i64                     = 0,
     doc_at:   i64                     = 0,
     doc_len:  i64                     = 0,
-    caret:    i64                     = 0,
+    caret:    loon::CodePosition      = loon::CodePosition { .. },
     patterns: Pattern[..MAX_PATTERNS] = [],
     // How many patterns the document has, which may exceed what is kept.
     pattern_total: i64 = 0,
@@ -100,7 +103,9 @@ struct Session {
     // The focused pattern, by id; 0 for none.
     focus_pattern: i32                            = 0,
     overrides:     PanelOverride[..MAX_OVERRIDES] = [],
-    error_line:    i64                            = 0,
+    // The line (1-based) of the last evaluation error and its message; 0 for none.
+    error_line: i64  = 0,
+    error_text: Line = [],
     // Telemetry: the latest frame, and histories kept from frame to frame for the charts.
     frame:          TelemetryFrame                   = TelemetryFrame { .. },
     frames:         i64                              = 0,
@@ -116,8 +121,10 @@ struct Session {
 }
 
 root struct Model {
-    buffer:    Buffer&,
-    prompt:    Buffer&,
+    // The code editors, one per open file while they last (buffer.goose); the application owns them.
+    editors:   CodeBuffer&[..MAX_EDITORS] = [],
+    use_count: i64                        = 0,
+    prompt:    Field&,
     workspace: u8[>..]         = [],
     files:     FileEntry[>..<] = [],
     // The file tile selected at the Workspace level.
@@ -147,6 +154,10 @@ root struct Model {
     effect_text:  u8[>..<]           = [],
     size:         loon::TerminalSize = loon::TerminalSize { 80, 24 },
     quit:         bool               = false,
+    // The caller's clock as last given (`set_clock`, `tick`), for the editor's timed decorations and double clicks.
+    now: i64 = 0,
+    // The editor copied text that the application may put on the terminal's clipboard (`code_clipboard`).
+    copied: bool = false,
 }
 
 fn log_line(model: const Model&, entry: LogEntry) -> const u8[:] { return model.log_text[entry.at..entry.at + entry.len]; }
@@ -190,20 +201,14 @@ fn open_name(model: const Model&) -> const u8[:] {
     return if model.current >= 0 { model.sessions[model.current].name[..] } else { "" };
 }
 
-// A session's text: the editor's for the current one, its parked copy otherwise.
-fn session_text(model: const Model&, session: i64) -> const u8[:] {
-    if session == model.current { return buffer_text(model.buffer); }
-    let s = model.sessions[session];
-    return model.docs[s.doc_at..s.doc_at + s.doc_len];
-}
-
 fn text_hash(text: const u8[:]) -> u64 { return hash(text); }
 
 fn refresh_dirty(model: Model&) {
     if model.current < 0 { return; }
-    let text = buffer_text(model.buffer);
+    var text: u8[>..] = [];
+    session_text(model, model.current, text);
     let s = model.sessions[model.current];
-    model.sessions[model.current].dirty = text.len != s.saved_len || text_hash(text) != s.saved_hash;
+    model.sessions[model.current].dirty = text.len != s.saved_len || text_hash(text[..]) != s.saved_hash;
 }
 
 fn any_dirty(model: const Model&) -> i64 {
@@ -227,25 +232,14 @@ fn detail_doc_store(model: Model&, session: i64, text: const u8[:]) {
     model.docs.append(text);
 }
 
-// Moves the editor to session `session`: the current text is parked and the other is put in the editor.
+// Makes session `session` the current one, with an editor of its own.
 fn switch_session(model: Model&, session: i64) {
-    if session == model.current { return; }
-    if model.current >= 0 {
-        var text: u8[>..] = [];
-        text.append(buffer_text(model.buffer));
-        model.sessions[model.current].caret = buffer_caret(model.buffer);
-        detail_doc_store(model, model.current, text[..]);
-    }
     model.current = session;
-    if session >= 0 {
-        var text: u8[>..] = [];
-        let s = model.sessions[session];
-        text.append(model.docs[s.doc_at..s.doc_at + s.doc_len]);
-        buffer_replace(model.buffer, text[..], s.caret);
-    } else {
-        buffer_replace(model.buffer, "", 0);
-    }
+    if session >= 0 { attach_editor(model, session); }
 }
+
+// Gives the model the caller's clock (nanoseconds), before an update that may start a timed decoration.
+fn set_clock(model: Model&, now_ns: i64) { model.now = now_ns; }
 
 fn engine_effect(model: Model&, session: i64, request: EngineRequest, text: const u8[:] = "") {
     let at = model.effect_text.len;

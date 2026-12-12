@@ -47,7 +47,7 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
         },
         Save s => {
             var text: u8[>..] = [];
-            text.append(session_text(model, s.session));
+            session_text(model, s.session, text);
             let ok, problem = save_pattern(model.workspace[..], model.sessions[s.session].name[..], text[..]);
             update(model, Msg.Saved { s.session, ok }, problem);
         },
@@ -89,6 +89,7 @@ fn deliver_engine(model: Model&, host: Host&) {
 // The animation tick: pulls the latest telemetry frame of every visible session whose engine runs, at `now_ns` (the
 // caller's clock), and takes each in. A frame an engine did not write is simply not taken in.
 fn tick(model: Model&, host: Host&, now_ns: i64) {
+    model.now = now_ns;
     deliver_engine(model, host);
     for i in model.sessions.len {
         if !session_visible(model, i) || i >= host.engines.len { continue; }
