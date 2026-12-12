@@ -43,6 +43,42 @@ let detail_BROWSER_PLACES = [
     BrowserPlace { "LOCALAPPDATA", "\\Chromium\\Application\\chrome.exe" },
 ];
 
+// Where the browser's private profiles live: a folder of the user's own that other users cannot write, never the
+// shared temporary folder. The first place that applies wins: under the directory the environment variable `root`
+// names, when `needs` (if any) already exists there; that directory itself is made when `own_root` says it may be,
+// then `make` (if any), then `path`.
+struct CachePlace {
+    root:     const u8[:] = "",
+    own_root: bool        = false,
+    needs:    const u8[:] = "",
+    make:     const u8[:] = "",
+    path:     const u8[:] = "",
+}
+
+let detail_CACHE_PLACES = [
+    CachePlace { "XDG_CACHE_HOME", true, "", "", "/orpheo" },
+    CachePlace { "LOCALAPPDATA", false, "", "", "\\orpheo" },
+    CachePlace { "HOME", false, "/Library/Caches", "", "/Library/Caches/orpheo" },
+    CachePlace { "HOME", false, "", "/.cache", "/.cache/orpheo" },
+];
+
+// A profile's name in that folder: this prefix and 16 hex digits; its heartbeat is beside it, with this suffix.
+let PROFILE_PREFIX = "browser-";
+let PROFILE_BEAT = ".beat";
+
+fn cache_places() -> const CachePlace[:] { return detail_CACHE_PLACES[..]; }
+
+// True for a name Orpheo gives a profile (`browser-` and 16 hex digits), with its heartbeat's suffix when `beat`.
+fn profile_name(name: const u8[:], beat: bool) -> bool {
+    let length = PROFILE_PREFIX.len + 16 + (if beat { PROFILE_BEAT.len } else { 0 });
+    if name.len != length || !starts_with(name, PROFILE_PREFIX) { return false; }
+    if beat && name[length - PROFILE_BEAT.len..] != PROFILE_BEAT { return false; }
+    for c in name[PROFILE_PREFIX.len..PROFILE_PREFIX.len + 16] {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false; }
+    }
+    return true;
+}
+
 fn browser_names() -> const u8[:][:] { return detail_BROWSER_NAMES[..]; }
 
 fn browser_places() -> const BrowserPlace[:] { return detail_BROWSER_PLACES[..]; }
@@ -60,9 +96,10 @@ let detail_BROWSER_FLAGS = [
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows",
-    // No first-run dialogs, and none of the browser's own traffic: updates, sync, field trials' fetches, safe-browsing
-    // and crash reports, the time service. What remains goes nowhere (`--host-resolver-rules`). A pattern's own
-    // samples still load.
+    // No first-run dialogs, and as little of the browser's own traffic as flags can stop: updates, sync, field trials'
+    // fetches, safe-browsing and crash reports, the time service. Three Google hosts a full Chrome still calls at
+    // start (www.google.com, clients2.google.com, accounts.google.com) are mapped to nothing (`--host-resolver-rules`);
+    // other traffic of a full Chrome may remain. chrome-headless-shell sends none. A pattern's own samples still load.
     "--no-first-run",
     "--no-default-browser-check",
     "--no-service-autorun",
