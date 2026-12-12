@@ -1,7 +1,7 @@
 // The DevTools Protocol client: framing, calls and replies, events, sessions, deadlines and failures, with messages
 // captured from chrome-headless-shell.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.5.0";
+import loon from "nicodes/loon@v0.6.0";
 import std;
 
 let SESSION = "D81D2A77083305EB2E57905AC6E4D96E";
@@ -128,6 +128,56 @@ fn oversized_messages() {
     assert(cdp::SEND_LIMIT == 100 * 1024 * 1024 - 1);
 }
 
+// At the real cap: a message of exactly the limit is read, one byte more is dropped, whole or in pieces, and the
+// stream goes on.
+fn messages_at_the_receive_limit() {
+    assert(cdp::RECEIVE_LIMIT == 16 * 1024 * 1024);
+    var stream: u8[>..] = [];
+    for extra in 2 {
+        let head = "{\"method\":\"X.y\",\"params\":{\"pad\":\"";
+        let tail = "\"}}";
+        stream.append(head);
+        for i in cdp::RECEIVE_LIMIT - head.len - tail.len + extra { stream.push('x'); }
+        stream.append(tail);
+        stream.push(0);
+    }
+    stream.append("{\"method\":\"X.z\",\"params\":{}}\0");
+    var c = cdp::Client { .. };
+    cdp::feed(c, stream[..], 0);
+    assert(kinds(c)[..] == "VOV" && c.partial.len == 0 && !c.dropping);
+    assert(cdp::note_body(c, c.notes[0]).len == cdp::RECEIVE_LIMIT - 26 && cdp::note_method(c, c.notes[2]) == "X.z");
+    var d = cdp::Client { .. };
+    var at = 0;
+    while at < stream.len {
+        cdp::feed(d, stream[at..min(stream.len, at + 1048573)], 0);
+        at += 1048573;
+    }
+    assert(kinds(d)[..] == "VOV" && d.partial.len == 0 && !d.dropping);
+    // What is kept of an unfinished message never passes the limit.
+    var e = cdp::Client { .. };
+    cdp::feed(e, stream[..cdp::RECEIVE_LIMIT + 10], 0);
+    assert(kinds(e)[..] == "V" && e.partial.len == 9);
+    cdp::feed(e, stream[cdp::RECEIVE_LIMIT + 10..], 0);
+    assert(kinds(e)[..] == "VOV" && e.partial.len == 0);
+}
+
+// The browser answers a message it cannot read with error -32700 and no id; the oldest waiting call fails at once
+// instead of waiting for its deadline.
+fn unreadable_messages_fail_the_oldest_call() {
+    var c = cdp::Client { .. };
+    let first = cdp::call(c, "Runtime.evaluate", "{}", -1, 5, 0, 10);
+    let second = cdp::call(c, "Runtime.evaluate", "{}", -1, 6, 0, 10);
+    cdp::feed(c, "{\"error\":{\"code\":-32700,\"message\":\"JSON: invalid UTF-8 string at position 40\"}}\0", 3);
+    assert(kinds(c)[..] == "E" && c.notes[0].id == first && c.notes[0].tag == 5 && c.notes[0].code == -32700);
+    assert(find(cdp::note_body(c, c.notes[0]), "could not read the message (JSON: invalid UTF-8") >= 0);
+    assert(!cdp::waiting(c, first) && cdp::waiting(c, second));
+    // With nothing waiting it is reported as unreadable.
+    cdp::clear_notes(c);
+    cdp::feed(c, str("{\"id\":", second, ",\"result\":{}}\0")[..], 4);
+    cdp::feed(c, "{\"error\":{\"code\":-32700,\"message\":\"bad\"}}\0", 5);
+    assert(kinds(c)[..] == "RM");
+}
+
 fn malformed_messages() {
     var c = cdp::Client { .. };
     cdp::feed(c, "{\"id\":1,\"result\":\0not json\0{\"params\":{}}\0[1,2]\0", 0);
@@ -240,6 +290,8 @@ fn main() {
     error_replies();
     framing();
     oversized_messages();
+    messages_at_the_receive_limit();
+    unreadable_messages_fail_the_oldest_call();
     malformed_messages();
     events_and_sessions();
     detach_and_crash_fail_waiting_calls();

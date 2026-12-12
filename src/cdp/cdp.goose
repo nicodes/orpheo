@@ -19,8 +19,10 @@ import std;
 // Chromium stops reading a message of 100 MiB or more (its receive buffer, `kReceiveBufferSizeForDevTools`) and then
 // never reads again, so a longer message is refused before it is written.
 let SEND_LIMIT: i64 = 104857599;
-// The longest message taken from the browser; a longer one is dropped and reported as `Kind.Oversized`.
-let RECEIVE_LIMIT: i64 = 268435456;
+// The longest message taken from the browser; a longer one is dropped and reported as `Kind.Oversized`. A page's own
+// script can send messages of any length (through a binding, for example), so the cap is what the client is willing to
+// hold, not what the browser might send; 16 MiB is far above any reply or event Orpheo asks for.
+let RECEIVE_LIMIT: i64 = 16777216;
 
 // The byte that ends a message.
 let detail_NUL = byte_set("\0");
@@ -255,46 +257,62 @@ fn reopen(c: Client&) {
 // ---- receiving ----
 
 // Takes bytes the browser wrote, in any pieces, and turns each whole message into notes. Bytes after the last NUL wait
-// for the rest of their message; only bytes not searched before are searched, so a long message costs one pass. A
-// message is copied out before it is read, so reading it can change the client freely.
+// for the rest of their message; only bytes not searched before are searched, so a long message costs one pass. Whole
+// messages in `bytes` are read where they are; only the start of an unfinished one is copied, and a message that ends
+// up assembled from pieces is copied out once before it is read, so reading it can change the client freely. A message
+// longer than the receive limit is dropped, along with everything up to its NUL, without being held.
 fn feed(c: Client&, bytes: const u8[:], now_ns: i64) {
     var at = 0;
     if c.dropping {
         let k = find_any(bytes, detail_NUL);
         if k < 0 { return; }
         c.dropping = false;
-        detail_note(c, Note { kind: Kind.Oversized, .. }, "", "a message longer than the receive limit was dropped");
+        detail_oversized(c);
         at = k + 1;
     }
-    var searched = c.partial.len;
-    c.partial.append(bytes[at..]);
-    var start = 0;
-    var message: u8[>..] = [];
-    loop {
-        let k = find_any(c.partial[searched..], detail_NUL);
-        if k < 0 { break; }
-        let end = searched + k;
-        if end - start > c.receive_limit {
-            detail_note(c, Note { kind: Kind.Oversized, .. }, "", "a message longer than the receive limit was dropped");
+    if c.partial.len > 0 {
+        // Finish the message already started, with as little of `bytes` as it needs.
+        let k = find_any(bytes[at..], detail_NUL);
+        if k < 0 {
+            detail_keep(c, bytes[at..]);
+            return;
+        }
+        if c.partial.len + k > c.receive_limit {
+            c.partial.clear();
+            detail_oversized(c);
         } else {
-            message.clear();
-            message.append(c.partial[start..end]);
+            var message: u8[>..] = [];
+            message.append(c.partial[..]);
+            message.append(bytes[at..at + k]);
+            c.partial.clear();
             detail_receive(c, message[..], now_ns);
         }
-        start = end + 1;
-        searched = start;
+        at = at + k + 1;
     }
-    let rest = c.partial.len - start;
-    if rest > c.receive_limit {
-        // Too long already: drop it and everything up to its NUL.
+    // Every whole message left in `bytes` is read in place.
+    loop {
+        let k = find_any(bytes[at..], detail_NUL);
+        if k < 0 { break; }
+        if k > c.receive_limit { detail_oversized(c); }
+        else { detail_receive(c, bytes[at..at + k], now_ns); }
+        at = at + k + 1;
+    }
+    detail_keep(c, bytes[at..]);
+}
+
+// Keeps the start of an unfinished message, or starts dropping it once it is longer than the receive limit.
+fn detail_keep(c: Client&, bytes: const u8[:]) {
+    if bytes.len == 0 { return; }
+    if c.partial.len + bytes.len > c.receive_limit {
         c.partial.clear();
         c.dropping = true;
         return;
     }
-    if start > 0 {
-        c.partial[..rest].move_from(c.partial[start..]);
-        c.partial.resize(rest);
-    }
+    c.partial.append(bytes);
+}
+
+fn detail_oversized(c: Client&) {
+    detail_note(c, Note { kind: Kind.Oversized, .. }, "", "a message longer than the receive limit was dropped");
 }
 
 // One message: a reply to a call (it has an id) or an event (it has a method).
@@ -341,6 +359,27 @@ fn detail_receive(c: Client&, message: const u8[:], now_ns: i64) {
     let method = message[method_at..method_end];
     let session = message[session_at..session_end];
     let body = message[body_at..body_end];
+    if id < 0 && has_error {
+        // The browser could not read a message (error -32700, which has no id because none could be read from it).
+        // Messages are read in order, so it is taken for the oldest call still waiting, which fails rather than waits
+        // for its deadline.
+        var oldest = -1;
+        for i in c.calls.len {
+            if c.calls[i].id != 0 && (oldest < 0 || c.calls[i].id < c.calls[oldest].id) { oldest = i; }
+        }
+        var why: u8[>..] = [];
+        why.append("the browser could not read the message (");
+        why.append(error_text[..]);
+        why.append(")");
+        if oldest < 0 {
+            detail_note(c, Note { kind: Kind.Malformed, code: code, .. }, "", why[..]);
+            return;
+        }
+        let call = detail_take_call(c, oldest);
+        detail_note(c, Note { kind: Kind.Error, id: call.id, tag: call.tag, session: call.session, code: code,
+                              rtt_ns: now_ns - call.sent_ns, .. }, call.method[..], why[..]);
+        return;
+    }
     if id >= 0 {
         var at = -1;
         for i in c.calls.len { if c.calls[i].id != 0 && c.calls[i].id == id { at = i; break; } }
