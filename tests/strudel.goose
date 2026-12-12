@@ -217,6 +217,7 @@ fn starts_and_plays() {
     clear_out();
     reply("Browser.getVersion", VERSION);
     assert(sent_has("\"method\":\"Target.createTarget\""));
+    assert(sent_has("\"method\":\"Target.setDiscoverTargets\",\"params\":{\"discover\":true}"));
     clear_out();
     reply("Target.createTarget", "{\"targetId\":\"T1\"}");
     // The browser's own blank page goes once Orpheo's exists.
@@ -674,8 +675,9 @@ fn invalid_text() {
     assert(messages[0].event == orpheo::EngineEvent.EvalError { 2, 2 });
     assert(!sent_has("orpheo.evaluate"));
     messages.clear();
-    // (The browser's blank page was asked to close; that call is answered first.)
+    // (Older calls are answered first: the browser's blank page was asked to close, and to report new targets.)
     reply("Target.closeTarget", "{}");
+    reply("Target.setDiscoverTargets", "{}");
     send(0, orpheo::EngineRequest.Hush);
     feed("{\"error\":{\"code\":-32700,\"message\":\"JSON: invalid UTF-8 string at position 40\"}}");
     assert(said_has("0 error Strudel stopped: the browser rejected Orpheo's Runtime.evaluate message"));
@@ -693,6 +695,41 @@ fn range_lines() {
     var frame = orpheo::TelemetryFrame { .. };
     assert(orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
     assert(frame.ranges[0].line == 11 && frame.ranges[0].pattern_line == 11 && frame.ranges[5].line == 14);
+}
+
+// A page that a page opens (window.open) is closed as it appears; Orpheo's own pages are not.
+fn popups() {
+    starts_and_plays();
+    assert(waiting("Target.setDiscoverTargets") > 0);
+    clear_out();
+    // As the browser reports them (captured): Orpheo's page has no opener, the popup has one.
+    feed("{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{\"targetId\":\"MINE\",\"type\":\"page\",\"title\":\"\",\"url\":\"\",\"attached\":false,\"canAccessOpener\":false,\"browserContextId\":\"B\"}}}");
+    assert(!sent_has("closeTarget"));
+    feed("{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{\"targetId\":\"POPUP\",\"type\":\"page\",\"title\":\"\",\"url\":\"\",\"attached\":false,\"openerId\":\"T1\",\"canAccessOpener\":false,\"openerFrameId\":\"T1\",\"browserContextId\":\"B\"}}}");
+    assert(sent_has("\"method\":\"Target.closeTarget\",\"params\":{\"targetId\":\"POPUP\"}"));
+    assert(page_phase(0) == orpheo::PagePhase.Ready);
+}
+
+fn sampler_sound(name: const u8[:]) {
+    emit(str("{\"type\":\"log\",\"level\":\"info\",\"message\":\"[sampler] load sound \\\"", name, ":0:0\\\"..\"}")[..]);
+    emit(str("{\"type\":\"log\",\"level\":\"info\",\"message\":\"[sampler] load sound \\\"", name,
+             ":0:0\\\"... done! loaded 79.3 KiB in 233ms\"}")[..]);
+}
+
+// The sampler's two progress lines per sound become one line a second; its warnings are kept.
+fn sampler_lines() {
+    starts_and_plays();
+    messages.clear();
+    sampler_sound("bd");
+    sampler_sound("sd");
+    sampler_sound("hh");
+    emit("{\"type\":\"log\",\"level\":\"warning\",\"message\":\"[sampler] sound rd not found\"}");
+    assert(said()[..] == "0 warning [sampler] sound rd not found\n");
+    let due = orpheo::strudel_deadline(orpheo::strudel_browser);
+    assert(due > 0 && due <= now + SECOND);
+    now += SECOND;
+    pump();
+    assert(said()[..] == "0 warning [sampler] sound rd not found\n0 info [sampler] loaded 3 sounds\n");
 }
 
 fn positions() {
@@ -723,5 +760,7 @@ fn main() {
     hostile_numbers();
     invalid_text();
     range_lines();
+    popups();
+    sampler_lines();
     print("strudel: ok\n");
 }

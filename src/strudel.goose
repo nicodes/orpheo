@@ -41,6 +41,7 @@ let detail_DO_TEMPO = 10;
 let detail_DO_FRAME = 11;
 let detail_DO_CLOSE = 12;
 let detail_DO_BROWSER = 13;
+let detail_DO_DISCOVER = 14;
 let detail_GENERATIONS: i64 = 1048576;
 
 // Deadlines, in nanoseconds.
@@ -84,6 +85,9 @@ struct StrudelPage {
     labels: i32[..MAX_PATTERNS] = [],
     // Whether the log has said that some patterns could not be matched to their lines.
     unmatched_told: bool = false,
+    // Sounds the sampler finished loading and not yet reported, and when the first of them was.
+    loaded:       i64 = 0,
+    loaded_since: i64 = 0,
 }
 
 root struct StrudelBrowser {
@@ -321,6 +325,7 @@ fn detail_fail(b: StrudelBrowser&, page: i64, why: const u8[:], messages: Engine
     if !detail_live(p.phase) { return; }
     p.phase = PagePhase.Failed;
     p.generation += 1;
+    p.loaded = 0;
     p.queued = false;
     p.frame_call = 0;
     p.fresh = false;
@@ -389,6 +394,7 @@ fn detail_stop(b: StrudelBrowser&, page: i64, messages: EngineMessage[>..<]&, te
     if p.target.len > 0 && strudel_running(b) && b.phase != BrowserPhase.Closing { detail_close_target(b, page); }
     p.phase = PagePhase.Off;
     p.generation += 1;
+    p.loaded = 0;
     p.slot = -1;
     p.target.clear();
     p.queued = false;
@@ -583,6 +589,8 @@ fn strudel_deadline(b: const StrudelBrowser&) -> i64 {
     var soonest = cdp::next_deadline(strudel_client);
     for p in b.pages {
         if p.phase == PagePhase.Loading && (soonest == 0 || p.loaded_by < soonest) { soonest = p.loaded_by; }
+        let report = p.loaded_since + detail_LOADED_EVERY;
+        if p.loaded > 0 && (soonest == 0 || report < soonest) { soonest = report; }
     }
     if b.phase == BrowserPhase.Closing && !b.ending && (soonest == 0 || b.closing_by < soonest) { soonest = b.closing_by; }
     return soonest;
@@ -598,6 +606,11 @@ fn strudel_pump(b: StrudelBrowser&, now_ns: i64, messages: EngineMessage[>..<]&,
             detail_fail(b, i, str("Strudel did not load in ", STRUDEL_LOAD_TIMEOUT / detail_SECOND, " seconds. It is fetched from ",
                                   "cdn.jsdelivr.net each time the engine starts, so Orpheo needs network access to it")[..],
                         messages, texts);
+        }
+    }
+    for i in b.pages.len {
+        if b.pages[i].loaded > 0 && now_ns - b.pages[i].loaded_since >= detail_LOADED_EVERY {
+            detail_report_loaded(b, i, messages, texts);
         }
     }
     // Handling a note can make calls, which can add notes (a call on a gone session fails at once): take them in turn.
@@ -745,6 +758,8 @@ fn detail_browser_answer(b: StrudelBrowser&, purpose: i64, ok: bool, kind: cdp::
         set(b.product, cdp::string_member(body, "product"));
         if b.phase != BrowserPhase.Connecting { return; }
         b.phase = BrowserPhase.Up;
+        // Pages a page opens (window.open) are not Orpheo's: they are closed as they appear (`detail_foreign`).
+        detail_call(b, -1, detail_DO_DISCOVER, "Target.setDiscoverTargets", "{\"discover\":true}", STRUDEL_CALL_TIMEOUT);
         for i in b.pages.len { if b.pages[i].phase == PagePhase.Waiting { detail_create(b, i); } }
         detail_maybe_close(b);
     } else if purpose == detail_DO_BROWSER && !ok {
@@ -973,6 +988,10 @@ fn strudel_attribute(text: const u8[:], first_line: i64, names: const u8[:], cou
 
 fn detail_event(b: StrudelBrowser&, slot: i64, method: const u8[:], params: const u8[:], messages: EngineMessage[>..<]&,
                 texts: u8[>..<]&) {
+    if method == "Target.targetCreated" {
+        detail_foreign(b, params);
+        return;
+    }
     if method == "Target.detachedFromTarget" {
         // The client has already forgotten the session; find the page by its target.
         let target = cdp::string_member(params, "targetId");
@@ -1003,6 +1022,17 @@ fn detail_event(b: StrudelBrowser&, slot: i64, method: const u8[:], params: cons
             detail_fail(b, page, "the page was reloaded, which loses Strudel's state", messages, texts);
         }
     }
+}
+
+// A target appeared. One that a page opened (it has an opener: `window.open`, with or without `noopener`) is closed at
+// once; Orpheo's own pages and the browser's first page have none.
+fn detail_foreign(b: StrudelBrowser&, params: const u8[:]) {
+    let info = cdp::member_text(params, "targetInfo");
+    if cdp::string_member(info, "openerId").len == 0 { return; }
+    let target = cdp::string_member(info, "targetId");
+    if target.len == 0 || target.len > 64 { return; }
+    for p in b.pages { if p.target.len > 0 && p.target[..] == target { return; } }
+    detail_close_target_id(b, target);
 }
 
 // What the glue pushed through the binding: its hello, Strudel's log lines, play and stop.
@@ -1039,6 +1069,14 @@ fn detail_glue_event(b: StrudelBrowser&, page: i64, payload: const u8[:], messag
     } else if kind[..] == "log" {
         // An evaluation error comes back as the evaluation's result, with its line; Strudel's own copy is dropped.
         if starts_with(message[..], "[eval] error:") { return; }
+        if level[..] == "info" && starts_with(message[..], detail_SAMPLER_LOAD) {
+            if find(message[..], "... done!") >= 0 {
+                let p .= b.pages[page];
+                if p.loaded == 0 { p.loaded_since = b.now_ns; }
+                p.loaded += 1;
+            }
+            return;
+        }
         let l = if level[..] == "error" { LogLevel.Error } else if level[..] == "warning" { LogLevel.Warning }
             else { LogLevel.Info };
         detail_say(messages, texts, page, EngineEvent.Log { l }, message[..]);
@@ -1046,6 +1084,20 @@ fn detail_glue_event(b: StrudelBrowser&, page: i64, payload: const u8[:], messag
 }
 
 // ---- telemetry ----
+
+// The sampler's progress lines ("load sound ..", "... done! loaded ..."), two per sound, are summed into one line a
+// second (`detail_report_loaded`); its warnings and errors are shown as they come.
+let detail_SAMPLER_LOAD = "[sampler] load sound ";
+let detail_LOADED_EVERY: i64 = 1000000000;
+
+fn detail_report_loaded(b: StrudelBrowser&, page: i64, messages: EngineMessage[>..<]&, texts: u8[>..<]&) {
+    let n = b.pages[page].loaded;
+    b.pages[page].loaded = 0;
+    b.pages[page].loaded_since = 0;
+    if n == 0 { return; }
+    detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Info },
+               str("[sampler] loaded ", n, if n == 1 { " sound" } else { " sounds" })[..]);
+}
 
 // Line (1-based) and byte column of the character `unit` UTF-16 units into `text`: the positions Strudel reports.
 fn strudel_position(text: const u8[:], unit: i64) -> i64, i64 {
