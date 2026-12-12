@@ -26,11 +26,18 @@ BROKEN = '$: s("bd")\n\n$: note("c e g")\n$: s("hh*4"))\n'
 
 
 def network_problem():
-    try:
-        with urllib.request.urlopen(urllib.request.Request(BUNDLE, method='HEAD'), timeout=15) as reply:
-            return None if reply.status == 200 else f'the Strudel bundle answered {reply.status}'
-    except OSError as error:
-        return f'the Strudel bundle cannot be fetched ({error})'
+    """Why the bundle cannot be fetched, or None. A few tries, since a runner's resolver can be slow to start."""
+    problem = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(BUNDLE, method='HEAD'), timeout=15) as reply:
+                if reply.status == 200:
+                    return None
+                problem = f'the Strudel bundle answered {reply.status}'
+        except OSError as error:
+            problem = f'the Strudel bundle cannot be fetched ({error})'
+        time.sleep(5)
+    return problem
 
 
 def browser_problem():
@@ -224,6 +231,11 @@ class Strudel(unittest.TestCase):
             print(f'\nafter killing Orpheo: browser processes left {left}, profile left '
                   f'{[p.name for p in self.temp.iterdir()]}', file=sys.stderr)
             self.assertEqual(left, [], 'the browser outlived a killed Orpheo')
+            # Let the pseudo-terminal's session end as it does after a quit: it reports the exit, then waits to be released.
+            terminal.wait_for_report()
+            terminal.wait_for_report()
+            os.write(terminal.release, b'1')
+            terminal.process.wait(timeout=10)
 
 
 if __name__ == '__main__':

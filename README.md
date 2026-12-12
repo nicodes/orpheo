@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 86e68b231b4fdaab3fdd01782a1f475641afd56407a560e115b7b7ce7898e70b -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 3de34e6a8780953bde75f537e9f05888e5528b2c80d7d1135981aabf4f918555 -->
 
 # Orpheo
 
@@ -8,7 +8,9 @@ It is written in [Goose](https://github.com/aardappel/goose) on [Loon](https://g
 
 ## Status
 
-Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The only engine is a built-in **null engine**: it makes no sound, logs what it is asked to evaluate and draws a synthetic signal from the evaluated text, so every key and every view works end to end without a real engine installed. Like Strudel, it takes its tempo from a `setcps(x)` or `setcpm(x)` call with a plain number in the evaluated text (cycles per second or per minute); Orpheo counts four beats to a cycle, so `setcps(0.5)` is 120 bpm. The layouts and key bindings may still change.
+Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The layouts and key bindings may still change.
+
+There are two engines. **Strudel** plays your patterns for real, in a browser that Orpheo starts and drives in the background (see [Strudel](#strudel)). The built-in **null engine** makes no sound: it logs what it is asked to evaluate and draws a synthetic signal from the evaluated text, so every key and every view works end to end with nothing installed. Like Strudel, it takes its tempo from a `setcps(x)` or `setcpm(x)` call with a plain number in the evaluated text (cycles per second or per minute); Orpheo counts four beats to a cycle, so `setcps(0.5)` is 120 bpm.
 
 ## Build and run from source
 
@@ -25,9 +27,12 @@ Orpheo runs on Aukio's coroutines, which exist only on Goose `main`, so `mise ru
 `mise run gallery` shows every chart Orpheo draws, animated with synthetic data and no engine: spectrum bars, spectrogram, scope, waveform, level meters, piano roll, cycle radar, stereo field and large digits. Tab switches between its two screens; q quits.
 
 ```
-orpheo [DIR]       Open the folder DIR (default: the current folder) as a workspace
-orpheo --help      Show the help
-orpheo --version   Show the version
+orpheo [DIR] [OPTIONS]    Open the folder DIR (default: the current folder) as a workspace
+orpheo --help             Show the help
+orpheo --version          Show the version
+
+--engine strudel|null     The engine for the files you open. Default: strudel when a browser is found, else null
+--browser PATH            The browser that runs Strudel (or set ORPHEO_BROWSER=PATH)
 ```
 
 A workspace is a folder of pattern files: the plain files directly inside it. Hidden files and subfolders are not listed. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file. A file is saved byte for byte as you left it: Windows line endings (CRLF) and tabs are kept.
@@ -37,6 +42,21 @@ A workspace is a folder of pattern files: the plain files directly inside it. Hi
 Each open file has its own editor, with undo and redo, selection with Shift and the mouse, word motion, indenting, comment toggling in the language's comment style, find, bracket matching and pasting. A gutter shows line numbers and marks each pattern's label line: active, muted or soloed. Code is coloured as you type, and the words that are sounding now are lit. Evaluating flashes the lines sent; an evaluation error marks its line and shows the message beside it until the next evaluation. At the Pattern level the editor shows only that pattern's lines, and edits there change the file.
 
 Copying writes to the system clipboard through the terminal (OSC 52) where the terminal allows it; Ctrl+V always pastes what was last copied in Orpheo, and your terminal's own paste works as well.
+
+## Strudel
+
+[Strudel](https://strudel.cc) runs in a Chromium-family browser: Chrome, Chromium, Edge, Brave or `chrome-headless-shell`. Orpheo looks for one on the `PATH` and in the usual install places, lightest first, or uses the one you name with `--browser PATH` or the `ORPHEO_BROWSER` environment variable. If none is found, Orpheo starts on the null engine and its log says how to name one.
+
+The browser runs headless, with a fresh private profile that Orpheo removes when it quits; one browser serves every open file, each in a page of its own, so each file has its own clock and a crash in one leaves the others playing. Orpheo talks to it over a private pipe, never a network port. Each time the engine starts, the browser fetches Strudel (`@strudel/web` 1.4.0, checked against its integrity hash) from cdn.jsdelivr.net, then the lists of Strudel's sample collections from Strudel's CDN, and each sample the first time a pattern plays it, so Strudel needs the network. Nothing about your files is sent anywhere: their code goes only to the local browser.
+
+- Ctrl+Enter sends the whole file, as Strudel's own editor does; mute and solo work on its `$:` and named patterns.
+- A syntax error marks its line in the editor; other errors and Strudel's own messages go to the log, and the last good pattern keeps playing.
+- Ctrl+T sets the tempo (four beats to a cycle). The views show Strudel's clock, levels, spectrum, waveform, the notes and sounds that play, the code that is sounding, and the page's memory and round trip.
+- If the browser or a page crashes, hangs or cannot load Strudel, that file's engine shows **failed** with a line saying why; F2 starts it again.
+- On Windows the Strudel engine is built the same way but not yet tested end to end.
+- Not supported yet: Strudel's visuals (pianoroll, Hydra) and its soundfonts (`gm_` sounds), which `@strudel/web` does not include; playing offline.
+
+Strudel is AGPL-licensed; Orpheo (MIT) contains none of it, and only starts it in your browser and talks to it.
 
 ## Levels and layouts
 
@@ -54,7 +74,7 @@ F3 cycles the layouts of a level: **Mission control** and **Plain** for the work
 
 | Key | Action |
 | --- | --- |
-| Ctrl+Enter, or Alt+Enter | Evaluate. The engine decides what is sent: the whole document, or the block of non-blank lines around the caret (the null engine evaluates blocks). |
+| Ctrl+Enter, or Alt+Enter | Evaluate. The engine decides what is sent: the whole document (Strudel), or the block of non-blank lines around the caret (the null engine). |
 | Ctrl+Shift+Enter, or F5 | Evaluate the whole document |
 | Ctrl+., or Alt+. | Hush |
 | Ctrl+S | Save |
@@ -84,19 +104,19 @@ Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitt
 
 The screen redraws about 30 times a second while a file it shows is playing, and not at all otherwise.
 
-Orpheo uses the colours the terminal reports: true colour, 256 colours, 16 colours or none. With 16 colours, panel borders and unlit beats and steps are dark grey so they stay off the black ground, and each pattern keeps its own colour. Without colour, the current beat is shaded brighter than the others, and the step sounding now, the words sounding now, the selection and the flash of an evaluation are shown in reverse video.
-
 ## Tests
 
 ```sh
 mise run test           # every group below
 mise run test:lint      # formatting, layering, and a type-check of every program
-mise run test:unit      # the model, patterns, layouts, the engine seam, the workspace and the charts, headlessly
+mise run test:unit      # the model, patterns, layouts, the engine seam, the Strudel engine against a scripted browser, the workspace and the charts, headlessly
 mise run test:security  # file access stays inside the workspace
 mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows)
+
+mise run test:integration  # Strudel for real: needs a browser and the network, skips without them
 ```
 
-GitHub Actions runs the setup, the build and every test group on Linux (x86-64 and arm64), macOS (Intel and Apple silicon) and Windows.
+`mise run test` needs no network and no browser. GitHub Actions runs the setup, the build, every test group and the Strudel integration journeys on Linux (x86-64 and arm64), macOS (Intel and Apple silicon) and Windows.
 
 ## License
 
