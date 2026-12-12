@@ -136,7 +136,8 @@ fn open(directory: const u8[:]) -> bool {
     var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
     let ok = loon_terminal::run(detail_options()) { session =>
-        var model = orpheo::Model { prompt: prompt, size: session.options.size, .. };
+        var model = orpheo::Model { prompt: prompt, theme: orpheo::theme_for(session.options.profile), size: session.options.size,
+                                    .. };
         model.editors.push(&e0);
         model.editors.push(&e1);
         model.editors.push(&e2);

@@ -49,6 +49,12 @@ struct Segments {
     // Empty columns after each segment, used only when every segment gets at least two columns.
     gap:    i32         = 1,
     ground: loon::Style = ground_style(),
+    // Shade the glyph by level as well (░ off, ▒ low, ▓ high, █ full), for a terminal that shows no colour.
+    shades: bool = false,
+}
+
+fn detail_shade(level: f64) -> const u8[:] {
+    return if !(level > 0.0) { "░" } else if level < 0.5 { "▒" } else if level < 1.0 { "▓" } else { "█" };
 }
 
 // `levels` in 0..1, one per segment. More segments than columns keep each column's brightest.
@@ -65,7 +71,8 @@ fn segments<T>(frame: loon::Frame&, area: loon::Rect, levels: const T[:], option
         let left, right = detail_slot_columns(slots, width, slot, max(options.gap, 0));
         for column in left..right {
             for row in box.height {
-                detail_paint_cell(frame, box.x + column, box.y + row, "█", loon::Style { fg: color, bg: options.ground.bg, .. });
+                detail_paint_cell(frame, box.x + column, box.y + row, if options.shades { detail_shade(level) } else { "█" },
+                                  loon::Style { fg: color, bg: options.ground.bg, .. });
             }
         }
     }

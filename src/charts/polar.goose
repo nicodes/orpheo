@@ -34,8 +34,8 @@ fn detail_polar_radius(options: Polar, ring: i64) -> f64 {
 }
 
 // Dots on rings, and a hand at `hand` turns (NaN draws none). Geometry is in cell widths: the area is `width` wide
-// and `height * aspect` tall. Dots on rings outside 0..rings and dots at NaN angles are not drawn. Colours must be
-// RGB: Loon's surface treats default and palette colours as transparent.
+// and `height * aspect` tall. Dots on rings outside 0..rings and dots at NaN angles are not drawn. Colours may be
+// RGB or palette entries; `Color.Default` draws nothing.
 fn polar(frame: loon::Frame&, area: loon::Rect, dots: const PolarDot[:], hand: f64, options: Polar = Polar { .. }) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
@@ -60,7 +60,7 @@ fn polar(frame: loon::Frame&, area: loon::Rect, dots: const PolarDot[:], hand: f
             let x1 = ((center_x + cos(angle) * reach) * across) as! i32;
             let y1 = ((center_y + sin(angle) * reach) * down) as! i32;
             loon::surface_line(surface, x0, y0, x1, y1, loon::pixel_of(options.hand));
-            loon::render_surface(frame, box, surface, options.hand_mode);
+            loon::render_surface(frame, box, surface, options.hand_mode, true);
         }
     }
     if dots.len == 0 { return; }
@@ -78,5 +78,5 @@ fn polar(frame: loon::Frame&, area: loon::Rect, dots: const PolarDot[:], hand: f
         loon::surface_fill_rect(surface, loon::Rect { (x + 0.5) as! i32, (y + 0.5) as! i32, size as i32, size as i32 },
                                 loon::pixel_of(dot.color));
     }
-    loon::render_surface(frame, box, surface, loon::SurfaceMode.HalfBlock);
+    loon::render_surface(frame, box, surface, loon::SurfaceMode.HalfBlock, true);
 }

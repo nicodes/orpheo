@@ -130,6 +130,6 @@ fn heat_ring<T>(frame: loon::Frame&, area: loon::Rect, ring: HeatRing, storage: 
             loon::surface_set(surface, x, y, loon::pixel_of(color));
         }
     }
-    loon::render_surface(frame, box, surface, options.mode);
-    detail_solid_cells(frame, box, options.ground, options.ground.bg);
+    // Solid cells as full blocks, so they show in monochrome and in text captures too.
+    loon::render_surface(frame, box, surface, options.mode, true);
 }

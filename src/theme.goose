@@ -32,6 +32,45 @@ struct Theme {
     unlit: u32 = charts::UNLIT,
     // The signal scale, low to high, as the chart painters take it.
     signal: loon::GradientStop[7] = charts::SIGNAL_STOPS,
+    // The terminal's colour profile, from the session. Loon converts every colour to it; panels read it only where a
+    // fewer-colour terminal needs a different glyph or attribute to show the same thing (see `look_by_glyph`).
+    profile: loon::ColorProfile = loon::ColorProfile.TrueColor,
+}
+
+// The theme for a terminal's colour profile. In 16 colours the border and unlit greys (#292524, #1c1917) would
+// land on black, the ground's own entry, so panel borders, unlit beats and empty steps would vanish; there they
+// take a grey that lands on dark grey instead.
+fn theme_for(profile: loon::ColorProfile) -> Theme {
+    var theme = Theme { profile: profile, .. };
+    if profile == loon::ColorProfile.Ansi16 {
+        if !shows_on_ground(theme, theme.border) { theme.border = 0x57534e; }
+        if !shows_on_ground(theme, theme.unlit) { theme.unlit = 0x44403c; }
+    }
+    return theme;
+}
+
+// True where colour alone cannot carry a distinction, so a panel should add a glyph or attribute: monochrome.
+fn look_by_glyph(theme: const Theme&) -> bool { return theme.profile == loon::ColorProfile.Monochrome; }
+
+// True when a background of `hex` shows apart from the ground on this terminal (after Loon's conversion).
+fn shows_on_ground(theme: const Theme&, hex: u32) -> bool {
+    return loon::color_for_profile(color(hex), theme.profile) != loon::color_for_profile(color(theme.ground), theme.profile);
+}
+
+// A background highlight (selection, flash) that stays visible: the colour, plus reverse video where the colour would
+// land on the ground's own (always in monochrome; in 16 colours for dark tints such as the flash's #45125a).
+fn highlight_patch(theme: const Theme&, hex: u32) -> loon::StylePatch {
+    if shows_on_ground(theme, hex) { return loon::StylePatch { bg: loon::ColorChange.Set { color(hex) }, .. }; }
+    return loon::StylePatch { reverse: loon::Toggle.On, .. };
+}
+
+// Sounding words: pale text on dark orange, or reverse video where those do not show apart from the ground.
+fn sounding_patch(theme: const Theme&) -> loon::StylePatch {
+    if shows_on_ground(theme, theme.sounding_bg) {
+        return loon::StylePatch { fg: loon::ColorChange.Set { color(theme.sounding_fg) },
+                                  bg: loon::ColorChange.Set { color(theme.sounding_bg) }, .. };
+    }
+    return loon::StylePatch { reverse: loon::Toggle.On, .. };
 }
 
 fn color(hex: u32) -> loon::Color { return loon::rgb(hex); }

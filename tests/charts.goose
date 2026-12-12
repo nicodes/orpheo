@@ -1,7 +1,7 @@
 // The chart painters, headlessly: exact cells and colours on small frames, the edge cases every painter must
 // survive, and that nothing is ever written outside the area a painter is given.
 import charts from "../src/charts";
-import loon from "nicodes/loon@v0.5.0";
+import loon from "nicodes/loon@v0.6.0";
 import math;
 import std;
 
@@ -261,6 +261,10 @@ fn segments() {
     for i in 16 { levels.push(if i == 3 { 1.0 } else { 0.0 }); }
     charts::segments(frame, frame.area, levels);
     assert(fg(frame, 1, 0) == signal(1.0) && fg(frame, 0, 0) == loon::rgb(0x1c1917) && glyph(frame, 1, 0) == "█");
+    // With shades the glyph tells the levels apart without colour.
+    mark(frame, 4, 1);
+    charts::segments(frame, frame.area, [0.0, 0.3, 0.7, 1.0], charts::Segments { gap: 0, shades: true, .. });
+    assert(glyph(frame, 0, 0) == "░" && glyph(frame, 1, 0) == "▒" && glyph(frame, 2, 0) == "▓" && glyph(frame, 3, 0) == "█");
 }
 
 fn blocks() {
@@ -269,9 +273,9 @@ fn blocks() {
     var frame = loon::Frame { .. };
     mark(frame, 8, 2);
     charts::blocks(frame, frame.area, [charts::GridBlock { 0.0, 0.5, 0, red }], NAN, options);
-    // Pixels 0..3 of row 0 less the right gap: three solid cells, drawn as full blocks so they show without colour;
-    // row 0 is the top cell's two half-cell pixels.
-    for x in 3 as i32 { assert(glyph(frame, x, 0) == "█" && fg(frame, x, 0) == red && style(frame, x, 0).bg == GROUND); }
+    // Pixels 0..3 of row 0 less the right gap: three solid cells, drawn as full blocks (text and background both the
+    // block's colour) so they show without colour; row 0 is the top cell's two half-cell pixels.
+    for x in 3 as i32 { assert(glyph(frame, x, 0) == "█" && fg(frame, x, 0) == red && style(frame, x, 0).bg == red); }
     assert(style(frame, 3, 0).bg == GROUND && style(frame, 0, 1).bg == GROUND);
     // Rows split into half cells when there are more rows than cell rows.
     mark(frame, 4, 1);

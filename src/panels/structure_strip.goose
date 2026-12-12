@@ -22,19 +22,21 @@ fn detail_step_cells(model: const Model&, frame: loon::Frame&, lane: loon::Rect,
     let lit = event.start <= cycle && cycle < event.end;
     let fill = if lit { signal_color(theme, 0.66) } else { color(theme.unlit) };
     let ink = if lit { color(theme.ground) } else { color(theme.text) };
+    // Without colour the lit step is shown in reverse video.
+    let flip = lit && look_by_glyph(theme);
     let group = loon::Rect { lane.x + left as i32, lane.y, (right - left) as i32, lane.height };
-    loon::fill(frame, group, loon::Style { fg: ink, bg: fill, .. });
+    loon::fill(frame, group, loon::Style { fg: ink, bg: fill, reverse: flip, .. });
     // A bar at the left edge of each step, in the pattern's colour, keeps neighbours apart.
-    let edge = loon::Style { fg: if lit { color(theme.ground) } else { pattern_color(theme, color_index) }, bg: fill, .. };
+    let edge = loon::Style { fg: if lit { color(theme.ground) } else { pattern_color(theme, color_index) }, bg: fill, reverse: flip, .. };
     for row in lane.height { loon::text(frame, group, group.x, group.y + row, "▎", edge); }
     var label: u8[>..] = [];
     event_label(label, event);
-    loon::text(frame, group, group.x + 1, group.y, label[..], loon::Style { fg: ink, bg: fill, bold: true, .. });
+    loon::text(frame, group, group.x + 1, group.y, label[..], loon::Style { fg: ink, bg: fill, bold: true, reverse: flip, .. });
     if lane.height >= 2 {
         var at: u8[>..] = [];
         format_flt(at, event.start, 2);
         loon::text(frame, group, group.x + 1, group.y + 1, at[..],
-                   loon::Style { fg: if lit { color(theme.ground) } else { color(theme.dim) }, bg: fill, .. });
+                   loon::Style { fg: if lit { color(theme.ground) } else { color(theme.dim) }, bg: fill, reverse: flip, .. });
     }
 }
 

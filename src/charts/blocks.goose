@@ -39,8 +39,8 @@ fn detail_time_pixel(options: BlockGrid, time: f64, pixels: i64) -> f64 {
 
 // Blocks with their own colours, grid lines and a playhead at time `playhead` (NaN, or outside the window, draws
 // none). Each block keeps one empty pixel at its right end and, when a row is at least three pixels tall, at its
-// bottom, so neighbours stay apart. Blocks outside the window or on rows outside 0..rows are not drawn. The
-// colours must be RGB: Loon's surface treats default and palette colours as transparent.
+// bottom, so neighbours stay apart. Blocks outside the window or on rows outside 0..rows are not drawn. A
+// colour may be RGB or a palette entry; `Color.Default` draws nothing.
 fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], playhead: f64,
           options: BlockGrid = BlockGrid { .. }) {
     var box = detail_box(frame, area);
@@ -98,8 +98,8 @@ fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], play
         loon::surface_fill_rect(surface, loon::Rect { left as i32, top as i32, (right - left) as i32, (bottom - top) as i32 },
                                 loon::pixel_of(item.color));
     }
-    loon::render_surface(frame, box, surface, options.mode);
-    detail_solid_cells(frame, box, options.ground, options.grid);
+    // Solid cells as full blocks, so they show in monochrome and in text captures too.
+    loon::render_surface(frame, box, surface, options.mode, true);
     if playhead >= options.start && playhead <= options.start + options.span {
         let column = min(width - 1, detail_time_pixel(options, playhead, width) as! i64);
         for row in box.height {
