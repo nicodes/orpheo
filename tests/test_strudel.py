@@ -15,7 +15,7 @@ import time
 import unittest
 import urllib.request
 
-from harness import CTRL_DOT, CTRL_ENTER, CTRL_Q, CTRL_T, DOWN, ESCAPE, F2, F5, LEFT, run_cli
+from harness import CTRL_DOT, CTRL_ENTER, CTRL_Q, CTRL_T, DOWN, ESCAPE, F2, F3, F5, LEFT, run_cli
 
 BUNDLE = 'https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js'
 
@@ -210,8 +210,11 @@ class Strudel(unittest.TestCase):
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('Strudel stopped: its bundle could not be', 60)
-            terminal.contains('engine strudel: failed', 5)
+            terminal.contains('engine strudel: failed', 60)
+            # The plain layout has the widest log.
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains('Strudel stopped: its bundle could not be', 10)
             terminal.send(CTRL_Q)
             terminal.restored()
         self.assert_nothing_left()
@@ -235,7 +238,10 @@ class Strudel(unittest.TestCase):
             terminal.wait_for_report()
             terminal.wait_for_report()
             os.write(terminal.release, b'1')
-            terminal.process.wait(timeout=10)
+            # Keep reading the terminal: macOS holds the session's exit until its output has been read.
+            end = time.monotonic() + 10
+            while terminal.process.poll() is None and time.monotonic() < end:
+                terminal.pump()
 
 
 if __name__ == '__main__':
