@@ -110,9 +110,9 @@ root struct StrudelBrowser {
     rejected_told: bool = false,
 }
 
-// The one browser of this program, and its protocol client. Globals, because Goose keeps a root struct out of another
-// one, and a reference to them in the host trips the checker (see the note at `Host`). Tests start over with
-// `strudel_reset`.
+// The one browser of this program, and its protocol client. Globals: Goose keeps a root struct out of another one, and
+// an optional reference to them in `Host` made the checker reject the app's terminal loop (it could not tell that the
+// reference does not alias the loop's other values). Tests start over with `strudel_reset`.
 var strudel_browser: StrudelBrowser = StrudelBrowser { .. };
 var strudel_client:  cdp::Client    = cdp::Client { .. };
 

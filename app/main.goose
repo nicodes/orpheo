@@ -54,7 +54,6 @@ fn main() {
         if !known { fail(str("unknown engine ", engine[..], "; the engines are strudel and null")[..]); return; }
         kind = named;
     }
-    if !is_dir(directory[..]) { fail(str(directory[..], " is not a folder")[..]); return; }
     // The browser for Strudel. Without one, Strudel was asked for by name: say so and stop. Otherwise use the null
     // engine and say how to name a browser.
     var note: u8[>..] = [];
@@ -71,5 +70,6 @@ fn main() {
             format(note, "Strudel is off: ", why[..], ". The null engine plays instead.");
         }
     }
+    if !is_dir(directory[..]) { fail(str(directory[..], " is not a folder")[..]); return; }
     if !orpheo_session::open(directory[..], kind, note[..]) { exit(1); }
 }

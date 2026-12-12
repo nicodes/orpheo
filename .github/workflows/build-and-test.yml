@@ -79,4 +79,11 @@ jobs:
             command -v "$name" || true
           done
           ls -d "/Applications/Google Chrome.app" "/Applications/Microsoft Edge.app" 2>/dev/null || true
+      # Neither Chrome nor Chrome for Testing is built for Linux on arm64; Playwright's Chromium is.
+      - name: A browser for Linux on arm64
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        shell: bash
+        run: |
+          npx --yes playwright@1.57.0 install --with-deps chromium-headless-shell
+          echo "ORPHEO_BROWSER=$(ls -d "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell | head -n 1)" >> "$GITHUB_ENV"
       - run: mise run test:integration
