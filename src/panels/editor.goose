@@ -70,7 +70,7 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
         area.height = min(body.height as i64, range_last - range_first + 1) as i32;
     }
     // A scrollbar only when there is something to scroll.
-    options.scrollbar = range_first == 0 && loon::code_line_count(editor) > area.height as i64;
+    options.scrollbar = range_first == 0 && loon::code_line_count(editor) > area.height;
     var first, end = loon::code_visible_lines(editor, area, options);
     if range_first > 0 {
         let rows = area.height as i64;

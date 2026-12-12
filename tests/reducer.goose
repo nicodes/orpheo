@@ -531,8 +531,182 @@ fn log_and_view() {
     assert(check::has(tiny[..], "needs at least"));
 }
 
+// The code editor: exact bytes, real editing keys, mute with the caret kept, flash, error mark, the Pattern-level
+// range, colours and the editor pool.
+fn code_editor() {
+    let directory = check::scratch("reducer-code");
+    // CRLF, a tab and no final line break: saved back byte for byte after an edit and its undo.
+    let crlf = "$: s(\"bd\")\r\n\tbass: note(\"c\")\r\n// end";
+    check::write(directory, "a.strudel", crlf);
+    check::write(directory, "b.strudel", PATTERNS);
+    check::write(directory, "c.strudel", FIRST);
+    var code = orpheo::CodeBuffer { .. };
+    var spare = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    model.editors.push(&spare);
+    begin(directory[..], model, host);
+    open_tile(model, host, 0);
+    assert(check::text(model)[..] == crlf && !model.sessions[0].dirty);
+    assert(model.sessions[0].patterns.len == 2 && model.sessions[0].patterns[1].display[..] == "bass");
+    check::press(model, host, check::char('x'));
+    assert(model.sessions[0].dirty && check::text(model)[..] == str("x", crlf)[..]);
+    check::press(model, host, check::ctrl('z'));
+    assert(!model.sessions[0].dirty && check::text(model)[..] == crlf);
+    check::press(model, host, check::ctrl('y'));
+    assert(check::text(model)[..] == str("x", crlf)[..]);
+    check::press(model, host, check::key(loon_terminal::KeyCode.Backspace));
+    // Enter keeps the document's CRLF; save writes exactly the bytes.
+    check::press(model, host, check::key(loon_terminal::KeyCode.End, 0, true));
+    check::press(model, host, check::enter());
+    check::press(model, host, check::ctrl('s'));
+    assert(check::read(directory, "a.strudel")[..] == str(crlf, "\r\n")[..] && !model.sessions[0].dirty);
+
+    // Selection with Shift, Tab indents it, Shift+Tab takes it back; Ctrl+/ comments with the dialect's prefix.
+    check::press(model, host, check::key(loon_terminal::KeyCode.Home, 0, true));
+    check::press(model, host, check::key(loon_terminal::KeyCode.Down, 0, false, false, true));
+    assert(loon::code_has_selection(orpheo::current_code(model)));
+    check::press(model, host, check::tab());
+    assert(starts_with(check::text(model)[..], "    $: s("));
+    check::press(model, host, check::key(loon_terminal::KeyCode.Tab, 0, false, false, true));
+    assert(starts_with(check::text(model)[..], "$: s("));
+    check::press(model, host, check::ctrl('/'));
+    assert(starts_with(check::text(model)[..], "// $: s("));
+    check::press(model, host, check::ctrl('/'));
+    assert(starts_with(check::text(model)[..], "$: s("));
+    // Esc clears the selection first, then leaves the editor.
+    check::press(model, host, check::escape());
+    assert(!loon::code_has_selection(orpheo::current_code(model)) && model.focus == orpheo::PanelKind.Editor);
+    // A bracketed paste goes in as text; Ctrl+C with a selection copies instead of asking to quit.
+    orpheo::update(model, orpheo::Msg.Terminal { loon_terminal::Event.Paste }, "a\tb");
+    assert(find(check::text(model)[..], "a\tb") >= 0);
+    loon::code_select(orpheo::current_code(model), loon::CodePosition { 0, 0 }, loon::CodePosition { 0, 2 });
+    orpheo::update(model, orpheo::Msg.Terminal { loon_terminal::Event.Interrupt { loon_terminal::Interruption.Interrupt } });
+    assert(model.copied && orpheo::copied_text(model) == "$:" && model.dialog == orpheo::Dialog.None);
+    model.copied = false;
+    orpheo::report_copy(model, 2, false);
+    assert(check::log_has(model, "Ctrl+V pastes"));
+    // Ctrl+F finds; Enter goes to the next match; Esc closes the prompt.
+    check::press(model, host, check::ctrl('f'));
+    assert(model.dialog == orpheo::Dialog.Find);
+    check::type_text(model, host, "note");
+    let found = orpheo::current_code(model);
+    assert(loon::code_has_selection(found) && found.caret.line == 1);
+    check::press(model, host, check::escape());
+    assert(model.dialog == orpheo::Dialog.None);
+
+    // Evaluating flashes the lines sent; an engine error marks its line and keeps the message.
+    check::press(model, host, check::key(loon_terminal::KeyCode.Home, 0, true));
+    model.now = 1000;
+    check::press(model, host, check::ctrl('j'));
+    var flashes = 0;
+    for d in loon::code_decorations(orpheo::current_code(model)) {
+        if d.id == orpheo::FLASH_DECORATION { flashes += 1; assert(d.expires == 1000 + orpheo::FLASH_MS * 1000000); }
+    }
+    assert(flashes == 1 && orpheo::decoration_deadline(model) == 1000 + orpheo::FLASH_MS * 1000000);
+    orpheo::update(model, orpheo::Msg.Engine { 0, orpheo::EngineEvent.EvalError { 2, 2 } }, "sound not found");
+    assert(orpheo::error_line_now(model, 0) == 2 && model.sessions[0].error_text[..] == "sound not found");
+    // The mark moves with the text, and the screen shows it with its message.
+    check::press(model, host, check::enter());
+    assert(orpheo::error_line_now(model, 0) == 3);
+    let shown = check::screen(model, 160, 45);
+    assert(check::has(shown[..], "◂ sound not found"));
+    // Evaluating again clears it.
+    check::press(model, host, check::function(5));
+    assert(orpheo::error_line_now(model, 0) == 0);
+
+    // A second file gets the other editor; a third takes the least recently used one, whose text is parked intact
+    // and comes back (only its undo history is lost).
+    let saved_a = check::text(model);
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    open_tile(model, host, 1);
+    assert(model.sessions[1].editor >= 0 && model.sessions[0].editor >= 0);
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    open_tile(model, host, 2);
+    assert(model.sessions[0].editor < 0 && model.sessions[2].editor >= 0 && check::text(model)[..] == FIRST);
+    assert(check::session_text(model, 0)[..] == saved_a[..]);
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    open_tile(model, host, 0);
+    assert(model.sessions[0].editor >= 0 && check::text(model)[..] == saved_a[..] && model.sessions[1].editor < 0);
+
+    // Mute rewrites the marker as an edit with the caret kept on its character; undo takes it back.
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    open_tile(model, host, 1);
+    // PATTERNS: the bass label is line 5; put the caret on its 'b' + 2.
+    loon::code_set_caret(orpheo::current_code(model), loon::CodePosition { 4, 2 });
+    check::press(model, host, check::alt('2'));
+    assert(find(check::text(model)[..], "\n_bass:") >= 0);
+    let caret = orpheo::current_code(model).caret;
+    assert(caret.line == 4 && caret.column == 3);
+    check::press(model, host, check::ctrl('z'));
+    assert(check::text(model)[..] == PATTERNS);
+
+    // Pattern level: the code panel shows only the pattern's lines and the caret stays inside them.
+    check::press(model, host, check::escape());
+    assert(orpheo::focused_pattern(model) == 1);
+    check::press(model, host, check::enter());
+    assert(model.level == orpheo::Level.Pattern);
+    check::press(model, host, check::enter());
+    assert(model.focus == orpheo::PanelKind.Editor);
+    let first, last = orpheo::pattern_view_lines(model);
+    assert(first == 5 && last == 7);
+    for i in 6 { check::press(model, host, check::up()); }
+    assert(orpheo::current_code(model).caret.line == 4);
+    for i in 6 { check::press(model, host, check::down()); }
+    assert(orpheo::current_code(model).caret.line == 6);
+    let pattern_screen = check::screen(model, 160, 45);
+    assert(check::has(pattern_screen[..], "bass: note") && !check::has(pattern_screen[..], "hh*4"));
+    // Typing there edits the real document.
+    check::press(model, host, check::up());
+    check::press(model, host, check::key(loon_terminal::KeyCode.End));
+    check::type_text(model, host, ".gain(1)");
+    assert(find(check::text(model)[..], "900)).gain(1)\n") >= 0);
+}
+
+// The token scan behind the colours: strings with mini-notation stay strings, labels, methods, numbers, comments.
+fn syntax_tokens() {
+    var state = orpheo::ScanState { .. };
+    var tokens: orpheo::Token[>..] = [];
+    let line = "_$: note(\"<c e>*2\").lpf(800) // hi";
+    orpheo::lex_line(orpheo::Dialect.Strudel, state, line, tokens);
+    fn kind_at(at: i64) -> orpheo::TokenKind, bool {
+        for t in tokens { if at >= t.start && at < t.end { return t.kind, true; } }
+        return orpheo::TokenKind.Comment, false;
+    }
+    var kind, ok = kind_at(0);
+    assert(ok && kind == orpheo::TokenKind.Label);
+    kind, ok = kind_at(find(line, "<c"));
+    assert(ok && kind == orpheo::TokenKind.String);
+    kind, ok = kind_at(find(line, "lpf"));
+    assert(ok && kind == orpheo::TokenKind.Method);
+    kind, ok = kind_at(find(line, "800"));
+    assert(ok && kind == orpheo::TokenKind.Number);
+    kind, ok = kind_at(find(line, "hi"));
+    assert(ok && kind == orpheo::TokenKind.Comment);
+    kind, ok = kind_at(find(line, "note"));
+    assert(!ok);
+    // A backtick string and a block comment carry over to the next line.
+    tokens.clear();
+    orpheo::lex_line(orpheo::Dialect.Strudel, state, "const x = `a", tokens);
+    assert(tokens[0].kind == orpheo::TokenKind.Keyword);
+    tokens.clear();
+    orpheo::lex_line(orpheo::Dialect.Strudel, state, "b` /* c", tokens);
+    assert(tokens[0].kind == orpheo::TokenKind.String && tokens[0].end == 2 && tokens[1].kind == orpheo::TokenKind.Comment);
+    tokens.clear();
+    orpheo::lex_line(orpheo::Dialect.Strudel, state, "d */ 1", tokens);
+    assert(tokens[0].kind == orpheo::TokenKind.Comment && tokens[1].kind == orpheo::TokenKind.Number);
+}
+
 fn main() {
     starts_and_opens();
+    syntax_tokens();
+    code_editor();
     edits_evaluate_and_save();
     several_sessions();
     levels();
