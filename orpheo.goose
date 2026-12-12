@@ -15,3 +15,5 @@ import .src.model;
 import .src.update;
 import .src.host;
 import .src.view;
+// The chart painters, generic so they can move into Loon; the gallery also uses them as a package of their own.
+import .src.charts.charts;

@@ -3,7 +3,8 @@
 Goose has no compile-time platform constant, so a program that uses Loon's terminal and Aukio's backend imports one
 generated file per library (`import platform.loon;`, `import platform.aukio;`). Each library ships its own
 `tools/gen_platform.goose`; this script fetches the library versions app/main.goose pins and runs those generators
-from the fetched packages, so the files always come from the pinned library itself. The output is git-ignored.
+from the fetched packages, so the files always come from the pinned library itself. The chart gallery
+(gallery/main.goose) gets its Loon file the same way. The output is git-ignored.
 
     python tools/platforms.py <linux|macos|windows>
 """
@@ -16,6 +17,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / 'app' / 'main.goose'
+GALLERY = ROOT / 'gallery' / 'main.goose'
 PIN = re.compile(r'^import (\w+) from "([^"@]+)@([^"]+)";', re.MULTILINE)
 
 
@@ -59,6 +61,13 @@ def main():
         subprocess.run(['goose', 'run', '--offline', str(generator), '--', *arguments], cwd=ROOT, check=True)
     for name in generators:
         print((ROOT / 'app' / 'platform' / f'{name}.goose').read_text(encoding='utf-8').strip().splitlines()[-1])
+    # The chart gallery is a program of its own on Loon alone, pinned to the same Loon as the app.
+    gallery = {name: (source, ref) for name, source, ref in PIN.findall(GALLERY.read_text(encoding='utf-8'))}
+    if gallery.get('loon') != pins['loon']:
+        raise SystemExit(f'gallery/main.goose must pin Loon as app/main.goose does: {pins["loon"]}')
+    generator = package_dir(*pins['loon']) / 'tools' / 'gen_platform.goose'
+    subprocess.run(['goose', 'run', '--offline', str(generator), '--', 'gallery', 'loon', 'loon.terminal'], cwd=ROOT,
+                   check=True)
 
 
 if __name__ == '__main__':

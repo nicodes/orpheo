@@ -21,7 +21,7 @@ description = "List the implemented commands"
 run = "mise tasks ls"
 
 [tasks.setup]
-description = "Build the pinned Goose compiler, fetch Loon and Aukio, write their platform files and install the PTY test dependency"
+description = "Build the pinned Goose compiler, fetch Loon and Aukio, write their platform files (the app's and the chart gallery's) and install the PTY test dependency"
 run = [
   "mise install --locked",
   "python tools/setup_goose.py",
@@ -33,6 +33,14 @@ run = [
 [tasks.build]
 description = "Build the native orpheo executable into .artifacts/build and check that it runs"
 run = "python tools/build.py"
+
+[tasks.gallery]
+description = "Show every chart painter animated with synthetic data (Tab switches screens, q quits); add -- --headless [N] to render N frames in memory and print what they cost"
+run = "goose run --offline gallery/main.goose --"
+
+[tasks."gallery:measure"]
+description = "Build the chart gallery optimized and print paint time, changed cells and output bytes for 600 frames of each screen"
+run = "python tools/measure_gallery.py"
 
 [tasks.fmt]
 description = "Format the Goose sources"
@@ -58,14 +66,18 @@ run = [
   "goose check --offline tests/reducer.goose",
   "goose check --offline tests/workspace.goose",
   "goose check --offline tests/security.goose",
+  "goose check --offline tests/charts.goose",
+  "goose check --offline gallery/main.goose",
 ]
 
 [tasks."test:unit"]
-description = "Run the engine seam, reducer, workspace and view checks headlessly"
+description = "Run the engine seam, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
 run = [
   "goose run --offline --debug tests/engine.goose",
   "goose run --offline --debug tests/reducer.goose",
   "goose run --offline --debug tests/workspace.goose",
+  "goose run --offline --debug tests/charts.goose",
+  "goose run --offline --debug gallery/main.goose -- --headless 30",
 ]
 
 [tasks."test:security"]
