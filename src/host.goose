@@ -13,12 +13,14 @@ root struct Host {
     // The event channel: messages in order, their text in one arena. Both are emptied once delivered.
     inbox:      EngineMessage[>..<] = [],
     inbox_text: u8[>..<]            = [],
+    // The kind of engine new sessions get.
+    engine_kind: EngineKind = EngineKind.Null,
 }
 
 let MAX_SETTLE_STEPS = 10000;
 
 fn detail_engine_of(host: Host&, session: i64) -> EngineHost& {
-    while host.engines.len <= session { host.engines.push(EngineHost { .. }); }
+    while host.engines.len <= session { host.engines.push(EngineHost { kind: host.engine_kind, .. }); }
     return host.engines[session];
 }
 
@@ -60,7 +62,7 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
             text.append(model.effect_text[e.at..e.at + e.len]);
             let first = host.inbox.len;
             let engine .= detail_engine_of(host, e.session);
-            engine_send(engine, e.request, text[..], host.inbox, host.inbox_text);
+            engine_send(engine, e.session, e.request, text[..], host.inbox, host.inbox_text);
             for k in first..host.inbox.len { host.inbox[k].session = e.session; }
             detail_deliver(model, host);
         },
@@ -86,14 +88,37 @@ fn deliver_engine(model: Model&, host: Host&) {
     settle(model, host);
 }
 
-// The animation tick: pulls the latest telemetry frame of every visible session whose engine runs, at `now_ns` (the
-// caller's clock), and takes each in. A frame an engine did not write is simply not taken in.
-fn tick(model: Model&, host: Host&, now_ns: i64) {
-    model.now = now_ns;
-    deliver_engine(model, host);
+// Takes in the frames the engines have ready for the visible sessions that run. True when one was taken.
+fn detail_take(model: Model&, host: Host&, now_ns: i64, ask: bool) -> bool {
+    var taken = false;
     for i in model.sessions.len {
         if !session_visible(model, i) || i >= host.engines.len { continue; }
         if model.sessions[i].status != EngineStatus.Running { continue; }
-        if engine_telemetry(host.engines[i], now_ns, model.sessions[i].frame) { update(model, Msg.Frame { i }); }
+        if ask { engine_poll(host.engines[i], i); }
+        if engine_telemetry(host.engines[i], i, now_ns, model.sessions[i].frame) {
+            update(model, Msg.Frame { i });
+            taken = true;
+        }
     }
+    return taken;
+}
+
+// The animation tick: asks every visible session whose engine runs for its next telemetry frame, at `now_ns` (the
+// caller's clock), and takes in each frame that is ready. An engine in another process answers later; its frame is
+// taken in by `pump`. True when a frame was taken in.
+fn tick(model: Model&, host: Host&, now_ns: i64) -> bool {
+    model.now = now_ns;
+    deliver_engine(model, host);
+    return detail_take(model, host, now_ns, true);
+}
+
+// The application's loop calls this on every turn, with the time: the engines in other processes read what arrived
+// and act on their deadlines, their events are delivered, and frames that arrived are taken in. True when anything
+// changed that the screen shows.
+fn pump(model: Model&, host: Host&, now_ns: i64) -> bool {
+    engines_pump(now_ns, host.inbox, host.inbox_text);
+    let events = host.inbox.len > 0;
+    deliver_engine(model, host);
+    if !engines_fresh() { return events; }
+    return detail_take(model, host, now_ns, false) || events;
 }

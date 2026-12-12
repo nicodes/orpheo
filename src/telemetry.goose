@@ -8,7 +8,7 @@ import std;
 // has fixed capacities and is written in place: pulling a frame allocates nothing.
 //
 // Every part is optional. An engine says which parts it can supply in `TelemetryCaps`, and a panel that needs a part
-// the engine lacks is not offered. Strudel can supply all of it except per-pattern audio; TidalCycles, SuperCollider
+// the engine lacks is not offered. Strudel can supply all of it; TidalCycles, SuperCollider
 // and Sonic Pi will supply much less.
 
 // Capacities. An engine reporting more drops the rest; these are documented limits, not targets.
@@ -18,6 +18,7 @@ let MAX_RANGES = 32;        // source ranges sounding now
 let MAX_EVENTS = 64;        // events in the window around now
 let MAX_EVENT_PARAMS = 4;   // named numeric parameters per event
 let SOUND_BYTES = 16;       // a sound name, cut at this length
+let MAX_TAPS = 8;           // patterns with an audio tap of their own
 
 // Which parts of a frame an engine can supply.
 struct TelemetryCaps {
@@ -32,7 +33,7 @@ struct TelemetryCaps {
     sounds:        bool = false,   // events carry a sound name
     params:        bool = false,   // events carry numeric parameters
     health:        bool = false,   // round trip and memory
-    pattern_audio: bool = false,   // an audio tap per pattern (not verified for Strudel)
+    pattern_audio: bool = false,   // `taps`: level, spectrum and waveform per pattern
 }
 
 // The numeric parameters Orpheo names. An engine maps its own names onto these; others are dropped.
@@ -94,6 +95,16 @@ struct TelemetryEvent {
     params:       ParamValue[..MAX_EVENT_PARAMS] = [],
 }
 
+// The audio of one pattern on its own, for an engine that can tap each pattern: named by its label line as events are,
+// with its level, its spectrum (bands as in the frame) and its latest samples.
+struct PatternTap {
+    pattern_line: i32              = 0,
+    peak:         f32              = 0.0,
+    rms:          f32              = 0.0,
+    bands:        f32[MAX_BANDS]   = [0.0; MAX_BANDS],
+    samples:      f32[MAX_SAMPLES] = [0.0; MAX_SAMPLES],
+}
+
 struct TelemetryFrame {
     // Counts the frames an engine has written, so a reader can tell a new frame from the one it saw.
     seq:     i64 = 0,
@@ -117,6 +128,7 @@ struct TelemetryFrame {
     window_ms:    f32                          = 0.0,
     ranges:       SoundingRange[..MAX_RANGES]  = [],
     events:       TelemetryEvent[..MAX_EVENTS] = [],
+    taps:         PatternTap[..MAX_TAPS]       = [],
     // Engine health: round trip of one telemetry request, and the engine's memory in megabytes.
     rtt_ms:    f32 = 0.0,
     memory_mb: f32 = 0.0,

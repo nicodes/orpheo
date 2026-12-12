@@ -1,0 +1,515 @@
+// The Strudel engine's state machine, driven by a scripted browser: the replies and events are those
+// chrome-headless-shell sent while running Orpheo's glue with @strudel/web (captured once; nothing here needs a browser
+// or the network).
+import orpheo from "..";
+import loon from "nicodes/loon@v0.5.0";
+import std;
+
+// Results of Runtime.evaluate on the glue, as the browser sent them.
+let R_INIT = """
+    {"result":{"type":"object","value":{"version":1,"rate":44100,"state":"running","failed":[]}}}
+    """;
+let R_EVALUATE_OK = """
+    {"result":{"type":"object","value":{"ok":true,"labels":["$","bass","_$","$"]}}}
+    """;
+let R_EVALUATE_SYNTAX_ERROR = """
+    {"result":{"type":"object","value":{"ok":false,"error":{"message":"Unexpected token (3:0)","line":3,"column":0}}}}
+    """;
+let R_EVALUATE_RUNTIME_ERROR = """
+    {"result":{"type":"object","value":{"ok":false,"error":{"message":"s(...).fooBar is not a function","line":0,"column":0}}}}
+    """;
+let R_SET_CPS = """
+    {"result":{"type":"object","value":{"cps":1}}}
+    """;
+let R_HUSH = """
+    {"result":{"type":"object","value":{"ok":true}}}
+    """;
+let R_FRAME = """
+    {"result":{"type":"object","value":{"on":true,"cps":0.5,"m":13.4,"c":0.2088,"l":[0.2656,0.1243,0.2422,0.1232],"a":"jY3KytvbzcPSs8jdsq6lnZaRjoiDf3Vva2RfVlJMRT6Fgn56d3Rzc3R3en6DiI2Pj46NjIqIhYOAfHl2dHFwb3BxdHh8gWltc3d6fH19fHl2cm5qZmNhYGBhY2drcHV8hIyUm6CioqGdmZWQi4eDgoGChIeLkJZ9goeLjpCRkI+MiYWBfXl2dHNzdXd7f4SJjY+Pjo2LiYeFgn98eXZzcQ==","w":20,"e":[[0,0.25,0,48,0,["pan",0.2]],[0.25,0.5,0,48,0,["pan",0.2]],[0.5,0.75,0,52,0,["pan",0.2]],[0.75,1,0,52,0,["pan",0.2]],[1,1.25,0,48,0,["pan",0.2]],[1.25,1.5,0,48,0,["pan",0.2]],[1.5,1.75,0,52,0,["pan",0.2]],[1.75,2,0,52,0,["pan",0.2]],[0,0.5,1,36,1,["cutoff",400,"gain",0.5]],[1,1.5,1,36,1,["cutoff",400,"gain",0.5]],[0.5,1,1,40,1,["cutoff",400,"gain",0.5]],[1.5,2,1,40,1,["cutoff",400,"gain",0.5]],[0,1,3,60,2,[]],[1,2,3,67,2,[]]],"s":["sawtooth","square","sine"],"r":[[37,39,0],[18,26,0],[27,28,0],[77,83,1],[66,68,1],[141,145,3],[129,131,3]],"p":[[0,0.0938,0.0444,"AAAAAAAAAMSSAIOtAKKZjoyHgXx0bWdjXVdQS0U/OTJ6e3t7fHx9fX1+fn9/f4CAgYGBgoKDg4OEhIWFhYaGh4eHiIiJiXZ2d3d3eHh5eXl6ent7e3x8fX19fn5/f3+AgIGBgYKCg4ODhISFhYWGhoeHiIiIiYp2dnd3eHh4eXl5enp7e3t8fH19fn5+f39/gICBgYKCgoODg4SEhYWGhg=="],[1,0.1094,0.076,"AAAAxdudAAAAuS0ArpuMgW1ePzccDAAAAAAAAAAAAACLioqJiYiIiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYeEf3t3dHNycnJzdHV1dnZ3d3Z2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ4fICFiIuMjY2NjIuKiYmJiIiJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiQ=="],[3,0.1484,0.1022,"AAAAAAAAAAAAALvlAAAAAAAAAAAAAAAAAAAAAAAAAAB/e3dzcG5tbm9ydXp+g4iMj5GSkpCOi4aCfXh0cW9tbW5xdHh8gYWKjZCSkpGPjImEf3t2cm9ubW5vcnZ6f4SIjI+RkpKQjoqGgX14dHFubW1ucXR4fIGGio6QkpKRj4yIg396dnJwbm1ucHJ2e3+DiIyPkZKSkI6KhoF8eHRwbg=="]]}}}
+    """;
+let R_FRAME_HUSHED = """
+    {"result":{"type":"object","value":{"on":false,"cps":1,"m":13.4,"c":0,"l":[0.3438,0.1362,0.2578,0.1265],"a":"mprW1ujo2MrfttvvwLuyqqOem5WQi4J8eHFrY19ZUkt/hImOlJmdoKKioqCem5eTjouIhoWFhmpvc3h9gYODgoF/fXt5dnNwbWpnZWNjZGVobHF2e4CFiYyOj46NioeDfnt3dHJxcnJYW19kanF5goqQlJaWlJGMh4J+end1dXZ4e4CFio+UmZ2goqKioJ6alpKOioeGhYWFa290eX6Cgw==","w":20}}}
+    """;
+
+// The document those results belong to.
+let DOCUMENT = """
+    setcps(0.5)
+    $: s("sawtooth*4").note("c3 e3").pan(0.2)
+    bass: note("c2 e2").s("square").lpf(400).gain(0.5)
+    _$: s("hh*8")
+    $: note("<c4 g4>").s("sine")
+    """;
+
+let SESSION = "1F21843837B7B3795263CD4B4AC7FEC4";
+let OTHER = "9A1C9C1E0F3B4F0B8D33A0D1E7B1C2D3";
+let THIRD = "5E55105E55105E55105E55105E551050";
+let SECOND: i64 = 1000000000;
+let GLUE_HELLO = """
+    {"type":"glue","version":1,"strudel":true}
+    """;
+let VERSION = """
+    {"protocolVersion":"1.3","product":"HeadlessChrome/146.0.7680.31","revision":"@1","userAgent":"x","jsVersion":"14.6"}
+    """;
+let TARGETS = """
+    {"targetInfos":[{"targetId":"BLANK","type":"page","title":"about:blank","url":"about:blank","attached":false,"canAccessOpener":false,"browserContextId":"C"}]}
+    """;
+let HOST_REQUEST = """
+    {"requestId":"interception-job-1.0","request":{"url":"https://orpheo.invalid/","method":"GET","headers":{}},"frameId":"F","resourceType":"Document"}
+    """;
+let ICON_REQUEST = """
+    {"requestId":"interception-job-2.0","request":{"url":"https://orpheo.invalid/favicon.ico","method":"GET","headers":{}},"frameId":"F","resourceType":"Other"}
+    """;
+let INIT_THREW = """
+    {"result":{"type":"object","subtype":"error","className":"Error","description":"Error: no audio"},"exceptionDetails":{"exceptionId":1,"text":"Uncaught (in promise)","lineNumber":0,"columnNumber":0,"exception":{"type":"object","subtype":"error","className":"Error","description":"Error: no audio"}}}
+    """;
+let INIT_PARTLY = """
+    {"result":{"type":"object","value":{"version":1,"rate":48000,"state":"running","failed":["github:tidalcycles/dirt-samples"]}}}
+    """;
+
+var messages: orpheo::EngineMessage[>..<] = [];
+var texts:    u8[>..<]                    = [];
+var now:      i64                         = 0;
+
+fn fresh() {
+    orpheo::strudel_reset();
+    messages.clear();
+    texts.clear();
+    now = 0;
+}
+
+fn send(session: i64, request: orpheo::EngineRequest, text: const u8[:] = "") {
+    orpheo::strudel_send(orpheo::strudel_browser, session, request, text, messages, texts);
+}
+
+fn pump() { orpheo::strudel_pump(orpheo::strudel_browser, now, messages, texts); }
+
+fn feed(text: const u8[:]) {
+    var bytes: u8[>..] = [];
+    bytes.append(trim(text));
+    bytes.push(0);
+    orpheo::strudel_feed(orpheo::strudel_browser, bytes[..], now);
+    pump();
+}
+
+// The id of the newest waiting call of `method` (on protocol session `session`, or any), or 0.
+fn waiting(method: const u8[:], session: const u8[:] = "") -> i64 {
+    var id: i64 = 0;
+    for call in orpheo::strudel_client.calls {
+        if call.id == 0 || call.method[..] != method { continue; }
+        if session.len > 0 {
+            if call.session < 0 { continue; }
+            if orpheo::strudel_client.sessions[call.session].id[..] != session { continue; }
+        }
+        if call.id > id { id = call.id; }
+    }
+    return id;
+}
+
+fn reply(method: const u8[:], result: const u8[:], session: const u8[:] = "") {
+    let id = waiting(method, session);
+    assert(id > 0);
+    var message: u8[>..] = [];
+    format(message, "{\"id\":", id, ",\"result\":", trim(result));
+    if session.len > 0 { format(message, ",\"sessionId\":\"", session, "\""); }
+    message.push('}');
+    feed(message[..]);
+}
+
+fn fail_call(method: const u8[:]) {
+    let id = waiting(method);
+    assert(id > 0);
+    feed(str("{\"id\":", id, ",\"error\":{\"code\":-32000,\"message\":\"Failed to open a new tab\"}}")[..]);
+}
+
+fn event(method: const u8[:], params: const u8[:], session: const u8[:] = SESSION) {
+    feed(str("{\"method\":\"", method, "\",\"params\":", trim(params), ",\"sessionId\":\"", session, "\"}")[..]);
+}
+
+fn emit(payload: const u8[:], session: const u8[:] = SESSION) {
+    var params: u8[>..] = [];
+    params.append("{\"name\":\"orpheoEmit\",\"payload\":");
+    cdp::string(params, trim(payload));
+    params.append(",\"executionContextId\":2}");
+    event("Runtime.bindingCalled", params[..], session);
+}
+
+fn clear_out() { orpheo::strudel_client.out.clear(); }
+
+fn sent_has(part: const u8[:]) -> bool { return find(orpheo::strudel_client.out[..], part) >= 0; }
+
+// The messages so far, one per line: "session kind text".
+fn said() -> u8[>..] {
+    var out: u8[>..] = [];
+    for m in messages {
+        format(out, m.session, " ");
+        out.append(match m.event {
+            Status s => match s.status {
+                Stopped => "stopped", Starting => "starting", Running => "running", Failed => "failed",
+            },
+            Log l => match l.level { Info => "info", Warning => "warning", Error => "error" },
+            EvalError => "eval-error",
+            Version => "version",
+            Tempo => "tempo",
+        });
+        if m.len > 0 {
+            out.push(' ');
+            out.append(texts[m.at..m.at + m.len]);
+        }
+        out.push('\n');
+    }
+    return out;
+}
+
+fn said_has(part: const u8[:]) -> bool { return find(said()[..], part) >= 0; }
+
+fn page_phase(session: i64) -> orpheo::PagePhase { return orpheo::strudel_browser.pages[session].phase; }
+
+// Starts page `session` (protocol session `id`, target `target`), and the browser if needed, up to the glue's hello.
+fn bring_up(session: i64, id: const u8[:], target: const u8[:]) {
+    send(session, orpheo::EngineRequest.Start);
+    if orpheo::strudel_launch_wanted(orpheo::strudel_browser) {
+        orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
+        assert(sent_has("\"method\":\"Browser.getVersion\""));
+        reply("Target.getTargets", TARGETS);
+        reply("Browser.getVersion", VERSION);
+    }
+    assert(orpheo::strudel_browser.phase == orpheo::BrowserPhase.Up);
+    clear_out();
+    reply("Target.createTarget", str("{\"targetId\":\"", target, "\"}")[..]);
+    reply("Target.attachToTarget", str("{\"sessionId\":\"", id, "\"}")[..]);
+    for method in ["Inspector.enable", "Runtime.enable", "Runtime.addBinding", "Fetch.enable", "Page.navigate"] {
+        assert(waiting(method, id) > 0);
+    }
+    assert(sent_has("\"name\":\"orpheoEmit\"") && sent_has("\"url\":\"https://orpheo.invalid/\""));
+    // The page asks for the host page and gets it from Orpheo, without the network; anything else is not found.
+    clear_out();
+    event("Fetch.requestPaused", HOST_REQUEST, id);
+    assert(sent_has("\"method\":\"Fetch.fulfillRequest\"") && sent_has("\"responseCode\":200"));
+    event("Fetch.requestPaused", ICON_REQUEST, id);
+    assert(sent_has("\"responseCode\":404"));
+    reply("Inspector.enable", "{}", id);
+    reply("Runtime.enable", "{}", id);
+    reply("Runtime.addBinding", "{}", id);
+    reply("Fetch.enable", "{}", id);
+    reply("Page.navigate", "{\"frameId\":\"F\",\"loaderId\":\"L\"}", id);
+    while waiting("Fetch.fulfillRequest", id) > 0 { reply("Fetch.fulfillRequest", "{}", id); }
+    assert(page_phase(session) == orpheo::PagePhase.Loading);
+}
+
+// ... and on to a running engine.
+fn ready(session: i64, id: const u8[:], target: const u8[:]) {
+    bring_up(session, id, target);
+    emit(GLUE_HELLO, id);
+    assert(waiting("Runtime.evaluate", id) > 0);
+    reply("Runtime.evaluate", R_INIT, id);
+    assert(page_phase(session) == orpheo::PagePhase.Ready);
+}
+
+fn starts_and_plays() {
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    assert(orpheo::strudel_launch_wanted(orpheo::strudel_browser));
+    orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
+    reply("Target.getTargets", TARGETS);
+    clear_out();
+    reply("Browser.getVersion", VERSION);
+    assert(sent_has("\"method\":\"Target.createTarget\""));
+    clear_out();
+    reply("Target.createTarget", "{\"targetId\":\"T1\"}");
+    // The browser's own blank page goes once Orpheo's exists.
+    assert(sent_has("\"method\":\"Target.closeTarget\",\"params\":{\"targetId\":\"BLANK\"}"));
+    assert(sent_has("\"targetId\":\"T1\",\"flatten\":true"));
+    fresh();
+    bring_up(0, SESSION, "T1");
+    assert(said()[..] == "0 starting\n");
+    // An evaluation sent while starting waits for the page.
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 5 }, DOCUMENT);
+    assert(said_has("0 info the Strudel engine is starting"));
+    clear_out();
+    emit(GLUE_HELLO);
+    assert(sent_has("orpheo.init(") && sent_has("tidal-drum-machines-alias.json"));
+    messages.clear();
+    reply("Runtime.evaluate", R_INIT, SESSION);
+    assert(said()[..] == "0 version strudel 1.4.0 in HeadlessChrome/146.0.7680.31\n0 running\n");
+    // ... and is sent once it is ready, the document as one JSON string.
+    assert(sent_has("orpheo.evaluate(") && sent_has("bass: note"));
+    messages.clear();
+    reply("Runtime.evaluate", R_EVALUATE_OK, SESSION);
+    assert(said()[..] == "");
+    let labels = orpheo::strudel_browser.pages[0].labels;
+    assert(labels.len == 4 && labels[0] == 2 && labels[1] == 3 && labels[2] == 4 && labels[3] == 5);
+    // Strudel's log lines come through the binding.
+    emit("{\"type\":\"log\",\"level\":\"info\",\"message\":\"[cyclist] start\"}");
+    emit("{\"type\":\"log\",\"level\":\"warning\",\"message\":\"[getTrigger] error: sound sawtoth not found! Is it loaded?\"}");
+    emit("{\"type\":\"toggle\",\"started\":true}");
+    assert(said()[..] == "0 info [cyclist] start\n0 warning [getTrigger] error: sound sawtoth not found! Is it loaded?\n");
+}
+
+fn telemetry() {
+    starts_and_plays();
+    var frame = orpheo::TelemetryFrame { .. };
+    assert(!orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    let asked = waiting("Runtime.evaluate", SESSION);
+    assert(asked > 0);
+    // One frame at a time: no second request while the first is on its way.
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    assert(waiting("Runtime.evaluate", SESSION) == asked);
+    now += 3000000;
+    reply("Runtime.evaluate", R_FRAME, SESSION);
+    assert(orpheo::strudel_fresh(orpheo::strudel_browser));
+    assert(orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    assert(!orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    assert(frame.running && frame.cps == 0.5 && frame.cycle == 0.2088 && frame.channels == 2);
+    assert(frame.rtt_ms == 3.0 && frame.memory_mb > 13.0 && frame.window_ms == 20.0);
+    assert(frame.peak[0] > 0.26 && frame.rms[1] > 0.12);
+    assert(frame.band_count == orpheo::MAX_BANDS && frame.sample_count == orpheo::MAX_SAMPLES);
+    for v in frame.bands { assert(v >= 0.0 && v <= 1.0); }
+    for v in frame.samples { assert(v >= -1.0 && v <= 1.0); }
+    // Events, with their pattern's label line, note, sound and named parameters.
+    assert(frame.events.len == 14);
+    let first = frame.events[0];
+    assert(first.pattern_line == 2 && first.start == 0.0 && first.end == 0.25 && first.has_note && first.note == 48.0);
+    assert(first.sound[..] == "sawtooth" && first.params.len == 1 && first.params[0].param == orpheo::Param.Pan);
+    let bass = frame.events[8];
+    assert(bass.pattern_line == 3 && bass.note == 36.0 && bass.sound[..] == "square" && bass.params.len == 2);
+    assert(bass.params[0].param == orpheo::Param.Lpf && bass.params[0].value == 400.0);
+    assert(bass.params[1].param == orpheo::Param.Gain && bass.params[1].value == 0.5);
+    assert(frame.events[13].pattern_line == 5 && frame.events[13].sound[..] == "sine" && frame.events[13].note == 67.0);
+    // Sounding ranges, as document lines and byte columns.
+    assert(frame.ranges.len == 7);
+    let c3 = frame.ranges[0];
+    assert(c3.line == 2 && c3.start == 25 && c3.end == 27 && c3.pattern_line == 2);
+    assert(frame.ranges[1].line == 2 && frame.ranges[1].start == 6 && frame.ranges[1].end == 14);
+    assert(frame.ranges[3].line == 3 && frame.ranges[3].start == 23 && frame.ranges[3].pattern_line == 3);
+    assert(frame.ranges[5].line == 5 && frame.ranges[5].start == 22 && frame.ranges[5].end == 26);
+    // A tap per pattern that plays (the muted one has none).
+    assert(frame.taps.len == 3);
+    assert(frame.taps[0].pattern_line == 2 && frame.taps[1].pattern_line == 3 && frame.taps[2].pattern_line == 5);
+    assert(frame.taps[2].peak > 0.14 && frame.taps[2].rms > 0.1);
+    // After hush: stopped, no events.
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    reply("Runtime.evaluate", R_FRAME_HUSHED, SESSION);
+    assert(orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    assert(!frame.running && frame.events.len == 0 && frame.ranges.len == 0 && frame.taps.len == 0);
+    // A reply that is not a frame changes nothing, and the next frame is asked for.
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    reply("Runtime.evaluate", "{\"result\":{\"type\":\"object\",\"value\":{\"on\":tru}}}", SESSION);
+    assert(!orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    assert(waiting("Runtime.evaluate", SESSION) > 0);
+    // A frame that misses its deadline fails the page: it no longer answers.
+    now += 6 * SECOND;
+    pump();
+    assert(said_has("0 failed"));
+}
+
+fn controls_and_errors() {
+    starts_and_plays();
+    messages.clear();
+    // A syntax error names its line in the document (here the evaluated text starts at line 10).
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 10, 12 },
+         "$: s(\"bd\")\n$: note(\"c e g\"\n$: s(\"hh\")\n");
+    reply("Runtime.evaluate", R_EVALUATE_SYNTAX_ERROR, SESSION);
+    // Strudel's own copy of the error is not repeated.
+    emit("{\"type\":\"log\",\"level\":\"error\",\"message\":\"[eval] error: Unexpected token (3:0)\"}");
+    assert(said()[..] == "0 eval-error Unexpected token (3:0)\n");
+    assert(messages[0].event == orpheo::EngineEvent.EvalError { 12, 12 });
+    // The patterns that played before still own the frames.
+    assert(orpheo::strudel_browser.pages[0].labels.len == 4);
+    messages.clear();
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 1 }, "$: s(\"bd\").fooBar(2)\n");
+    reply("Runtime.evaluate", R_EVALUATE_RUNTIME_ERROR, SESSION);
+    assert(said()[..] == "0 error evaluation failed: s(...).fooBar is not a function\n");
+    messages.clear();
+    clear_out();
+    send(0, orpheo::EngineRequest.SetTempo { 240.0 });
+    assert(sent_has("orpheo.setCps(1.0)"));
+    reply("Runtime.evaluate", R_SET_CPS, SESSION);
+    assert(messages.len == 1 && messages[0].event == orpheo::EngineEvent.Tempo { 240.0 });
+    send(0, orpheo::EngineRequest.SetTempo { 0.0 });
+    assert(said_has("0 error the tempo must be positive"));
+    messages.clear();
+    send(0, orpheo::EngineRequest.Hush);
+    reply("Runtime.evaluate", R_HUSH, SESSION);
+    assert(said()[..] == "0 info hush\n");
+    // Stopping closes the page, and the browser once no page is left.
+    messages.clear();
+    clear_out();
+    send(0, orpheo::EngineRequest.Stop);
+    assert(said()[..] == "0 stopped\n");
+    assert(sent_has("\"method\":\"Target.closeTarget\",\"params\":{\"targetId\":\"T1\"}"));
+    assert(sent_has("\"method\":\"Browser.close\""));
+    assert(orpheo::strudel_closing(orpheo::strudel_browser));
+    orpheo::strudel_exited(orpheo::strudel_browser, "the browser exited", messages, texts);
+    assert(said()[..] == "0 stopped\n" && !orpheo::strudel_running(orpheo::strudel_browser));
+    // Requests to a stopped engine say how to start it.
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 1 }, "$: s(\"bd\")");
+    assert(said_has("0 warning the Strudel engine is not running: press F2 to start it"));
+}
+
+fn bundle_failures() {
+    fresh();
+    bring_up(0, SESSION, "T1");
+    messages.clear();
+    clear_out();
+    emit("{\"type\":\"glue\",\"version\":1,\"strudel\":false}");
+    assert(said_has("0 failed\n") && said_has("the Strudel bundle could not be loaded from https://cdn.jsdelivr.net/"));
+    assert(said_has("check the network connection") && said_has("Press F2 to start it again."));
+    assert(sent_has("\"method\":\"Target.closeTarget\"") && sent_has("\"method\":\"Browser.close\""));
+
+    fresh();
+    bring_up(0, SESSION, "T1");
+    messages.clear();
+    emit("{\"type\":\"glue\",\"version\":7,\"strudel\":true}");
+    assert(said_has("the page's glue is version 7, not 1"));
+
+    // No hello at all (the page never loaded): the load deadline.
+    fresh();
+    bring_up(0, SESSION, "T1");
+    messages.clear();
+    now += 29 * SECOND;
+    pump();
+    assert(said()[..] == "");
+    now += 2 * SECOND;
+    pump();
+    assert(said_has("0 failed\n") && said_has("Strudel did not load in 30 seconds"));
+
+    // Starting Strudel fails (the glue's init threw).
+    fresh();
+    bring_up(0, SESSION, "T1");
+    emit(GLUE_HELLO);
+    messages.clear();
+    reply("Runtime.evaluate", INIT_THREW, SESSION);
+    assert(said_has("Strudel did not start: Error: no audio"));
+
+    // Sample collections that could not be loaded are a warning, not a failure.
+    fresh();
+    bring_up(0, SESSION, "T1");
+    emit(GLUE_HELLO);
+    messages.clear();
+    reply("Runtime.evaluate", INIT_PARTLY, SESSION);
+    assert(said_has("0 warning some sample collections could not be loaded, so their sounds are missing: github:tidalcycles/dirt-samples"));
+    assert(said_has("0 running"));
+
+    // A browser that cannot be started.
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    orpheo::strudel_launched(orpheo::strudel_browser, false, "no browser was found", messages, texts);
+    assert(said()[..] == "0 starting\n0 failed\n0 error the Strudel engine stopped: no browser was found. Press F2 to start it again.\n");
+}
+
+fn page_failures() {
+    // A crash, a hang, a reload and a detach each fail their page, close it and say why; the other page plays on.
+    for which in 4 {
+        fresh();
+        ready(0, SESSION, "T1");
+        ready(1, OTHER, "T2");
+        // The second page is made in the same browser.
+        assert(orpheo::strudel_browser.launches == 1);
+        messages.clear();
+        clear_out();
+        if which == 0 {
+            event("Inspector.targetCrashed", "{}");
+            assert(said_has("0 error the Strudel engine stopped: the page crashed."));
+        } else if which == 1 {
+            send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 1 }, "while(true){}");
+            now += 31 * SECOND;
+            pump();
+            assert(said_has("0 error the Strudel engine stopped: the page stopped answering (Runtime.evaluate took longer than its deadline)."));
+        } else if which == 2 {
+            event("Runtime.executionContextsCleared", "{}");
+            assert(said_has("the page was reloaded"));
+        } else {
+            feed(str("{\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":\"", SESSION,
+                     "\",\"targetId\":\"T1\"}}")[..]);
+            assert(said_has("0 error the Strudel engine stopped: the page was closed."));
+        }
+        assert(said_has("0 failed\n") && !said_has("1 failed"));
+        if which != 3 { assert(sent_has("\"targetId\":\"T1\"")); }
+        assert(!sent_has("Browser.close"));
+        // The other page still answers.
+        messages.clear();
+        send(1, orpheo::EngineRequest.Hush);
+        reply("Runtime.evaluate", R_HUSH, OTHER);
+        assert(said()[..] == "1 info hush\n");
+        // Starting the failed session again makes a new page in the same browser.
+        messages.clear();
+        ready(0, THIRD, "T3");
+        assert(said_has("0 running") && orpheo::strudel_browser.launches == 1);
+    }
+}
+
+fn browser_failures() {
+    fresh();
+    ready(0, SESSION, "T1");
+    ready(1, OTHER, "T2");
+    messages.clear();
+    orpheo::strudel_exited(orpheo::strudel_browser, "the browser exited with status 1", messages, texts);
+    assert(said_has("0 error the Strudel engine stopped: the browser exited with status 1."));
+    assert(said_has("1 error the Strudel engine stopped: the browser exited with status 1."));
+    assert(!orpheo::strudel_launch_wanted(orpheo::strudel_browser));
+    // Starting again starts a new browser.
+    ready(0, SESSION, "T1");
+    assert(orpheo::strudel_browser.launches == 2);
+
+    // A browser that never answers on its pipe.
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
+    now += 11 * SECOND;
+    pump();
+    assert(said_has("0 error the Strudel engine stopped: the browser did not answer on its DevTools pipe"));
+    assert(orpheo::strudel_closing(orpheo::strudel_browser));
+
+    // Making the page fails.
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
+    reply("Browser.getVersion", "{\"product\":\"Chrome/146.0\"}");
+    fail_call("Target.createTarget");
+    assert(said_has("0 error the Strudel engine stopped: Target.createTarget failed"));
+
+    // Stopping while the page is being made closes it once it exists.
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
+    reply("Browser.getVersion", "{\"product\":\"Chrome/146.0\"}");
+    send(0, orpheo::EngineRequest.Stop);
+    clear_out();
+    reply("Target.createTarget", "{\"targetId\":\"LATE\"}");
+    assert(sent_has("\"targetId\":\"LATE\""));
+
+    // Quitting closes the browser.
+    fresh();
+    ready(0, SESSION, "T1");
+    clear_out();
+    orpheo::strudel_quit(orpheo::strudel_browser);
+    assert(sent_has("Browser.close") && orpheo::strudel_closing(orpheo::strudel_browser));
+}
+
+fn positions() {
+    // Strudel counts UTF-16 units; Orpheo counts bytes.
+    let text = "a\xc3\xa9\xf0\x9f\x98\x80b\nxy";
+    let l1, c1 = orpheo::strudel_position(text, 0);
+    assert(l1 == 1 && c1 == 0);
+    let l2, c2 = orpheo::strudel_position(text, 2);
+    assert(l2 == 1 && c2 == 3);
+    let l3, c3 = orpheo::strudel_position(text, 4);
+    assert(l3 == 1 && c3 == 7);
+    let l4, c4 = orpheo::strudel_position(text, 7);
+    assert(l4 == 2 && c4 == 1);
+    let l5, c5 = orpheo::strudel_position(text, 99);
+    assert(l5 == 2 && c5 == 2);
+}
+
+fn main() {
+    starts_and_plays();
+    telemetry();
+    controls_and_errors();
+    bundle_failures();
+    page_failures();
+    browser_failures();
+    positions();
+    print("strudel: ok\n");
+}

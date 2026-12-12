@@ -9,6 +9,8 @@ import .src.engine;
 import .src.telemetry;
 import .src.dialect;
 import .src.null_engine;
+import .src.strudel_glue;
+import .src.strudel;
 import .src.engines;
 import .src.workspace;
 import .src.blocks;
