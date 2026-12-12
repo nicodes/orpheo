@@ -543,6 +543,9 @@ fn log_and_view() {
     };
     assert(lanes >= 3);
     assert(check::has(deck[..], "120 bpm") && check::has(deck[..], "0.500 cps") && !check::has(deck[..], "120.0"));
+    // On a narrower top line the engine's state wins over the layout name.
+    let narrow = check::screen(model, 80, 24);
+    assert(check::has(narrow[..], "engine null: running") && !check::has(narrow[..], "layout: Deck"));
     let tiny = check::screen(model, 30, 8);
     assert(check::has(tiny[..], "needs at least"));
 }

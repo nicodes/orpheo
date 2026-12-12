@@ -99,22 +99,23 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
         format(count, "  ", model.files.len, " files · ", model.sessions.len, " open · ", playing, " playing");
         part(count[..], style_dim(theme));
     }
-    // The layout shown, which F3 cycles.
-    part(str("  layout: ", view_layout(model).name[..])[..], style_dim(theme));
-    // The engine of what is shown, at the right.
+    // The engine of what is shown, at the right; then the layout shown (which F3 cycles), only where both fit.
+    var right: u8[>..] = [];
     let i = panel_session(model);
     if i >= 0 {
         let s = model.sessions[i];
-        var right: u8[>..] = [];
         format(right, "engine ", s.caps.name[..], ": ", status_name(s.status));
         if s.status == EngineStatus.Running { right.append(if s.frame.running { ", playing" } else { ", silent" }); }
         let cps = session_cps(s);
         if cps > 0.0 { format(right, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
         right.push(' ');
-        let width = loon::text_width(right[..]) as i32;
-        if x + width + 2 <= area.x + area.width {
-            loon::text(frame, area, area.x + area.width - width, area.y, right[..], style_dim(theme));
-        }
+    }
+    let width = loon::text_width(right[..]) as i32;
+    let fits = x + width + 2 <= area.x + area.width;
+    if fits && right.len > 0 { loon::text(frame, area, area.x + area.width - width, area.y, right[..], style_dim(theme)); }
+    let layout = str("  layout: ", view_layout(model).name[..]);
+    if x + loon::text_width(layout[..]) as i32 + (if fits { width + 2 } else { 0 }) <= area.x + area.width {
+        part(layout[..], style_dim(theme));
     }
 }
 
