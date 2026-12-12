@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: ad387b541c144d2a1883c5576685e64e5db727a2cdb0bf0ea71292a2d8ee9256 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: d5a62df2c5bb9f0736986da4cf269aeea55e5c7504c0cdbf17cf26705a8a39c7 -->
 
 # Orpheo
 
@@ -21,6 +21,8 @@ mise run build   # builds .artifacts/build/orpheo (orpheo.exe on Windows)
 ```
 
 Orpheo runs on Aukio's coroutines, which exist only on Goose `main`, so `mise run setup` builds the Goose commit named in `goose.pin` from source. Mise provides CMake, Ninja and Python. `mise run help` lists every task.
+
+`mise run gallery` shows every chart Orpheo draws, animated with synthetic data and no engine: spectrum bars, spectrogram, scope, waveform, level meters, piano roll, cycle radar, stereo field and large digits. Tab switches between its two screens; q quits.
 
 ```
 orpheo [DIR]       Open the folder DIR (default: the current folder) as a workspace
@@ -53,7 +55,7 @@ Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitt
 ```sh
 mise run test           # every group below
 mise run test:lint      # formatting, layering, and a type-check of every program
-mise run test:unit      # the model, the engine seam and the workspace, headlessly
+mise run test:unit      # the model, the engine seam, the workspace and the charts, headlessly
 mise run test:security  # file access stays inside the workspace
 mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows)
 ```
