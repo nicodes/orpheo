@@ -71,15 +71,16 @@ fn owner_pattern(session: const Session&, pattern_line: i32) -> i64 {
 }
 
 // A colour per pattern, from the bright end of the signal scale.
+// A pattern's colour: six points of the signal scale, or in 16 colours (where those points fall on only three
+// palette entries) six warm palette entries that stay apart: yellow, red, magenta and their normal forms.
 fn pattern_color(theme: const Theme&, index: i64) -> loon::Color {
+    let at = ((index % 6) + 6) % 6;
+    if theme.profile == loon::ColorProfile.Ansi16 {
+        let entries: u8[6] = [11, 9, 13, 3, 1, 5];
+        return loon::Color.Indexed { entries[at] };
+    }
     let stops = [0.95, 0.6, 0.8, 0.45, 1.0, 0.7];
-    return signal_color(theme, stops[((index % 6) + 6) % 6]);
-}
-
-fn to_f64(source: const f32[:], count: i64, out: f64[:]) -> i64 {
-    let n = clamp(count, 0, min(source.len, out.len));
-    for i in n { out[i] = source[i]; }
-    return n;
+    return signal_color(theme, stops[at]);
 }
 
 // The name of what an event plays: its note, else its sound.

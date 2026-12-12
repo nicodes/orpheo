@@ -53,12 +53,10 @@ fn detail_peak(value: f64) -> f64 { return value; }
 fn detail_peak(value: f32) -> f64 { return value; }
 fn detail_peak(value: BarLevel) -> f64 { return value.peak; }
 
-// One cell, when it lies in the frame. WORKAROUND (Loon gap: no public single-cell write): loon::text decodes the
-// glyph and clips on every call; it is the only public way to put one glyph in one cell.
+// One cell at painter coordinates (i64); `loon::put_cell` clips it to the frame.
 fn detail_paint_cell(frame: loon::Frame&, x: i64, y: i64, glyph: const u8[:], style: loon::Style) {
-    if x < frame.area.x || y < frame.area.y || x >= (frame.area.x as i64) + frame.area.width
-        || y >= (frame.area.y as i64) + frame.area.height { return; }
-    loon::text(frame, loon::Rect { x as i32, y as i32, 1, 1 }, x as i32, y as i32, glyph, style);
+    if x < -2147483648 || y < -2147483648 || x > 2147483647 || y > 2147483647 { return; }
+    loon::put_cell(frame, x as i32, y as i32, glyph, style);
 }
 
 // Fill the part of one cell between `top` and `bottom`, counted in eighths of the cell from its top edge, with
@@ -90,22 +88,4 @@ fn detail_mark_glyph(eighth: i64) -> const u8[:] {
 fn detail_pixel_of(value: f64, pixels: i64) -> i64 {
     let at = detail_clean(value, 0.0, 1.0) * (max(pixels, 1) - 1) + 0.5;
     return clamp(at as! i64, 0, max(pixels, 1) - 1);
-}
-
-// WORKAROUND (Loon finding 5: the pixel surface draws a solid cell as a space with a background colour, which vanishes
-// on a monochrome terminal, wherever backgrounds are overridden, and in any text capture of the screen): after a
-// surface is rendered into `box`, every blank cell whose background is neither the ground nor `keep` (a grid colour)
-// is drawn again as a full block in that colour.
-fn detail_solid_cells(frame: loon::Frame&, box: loon::Rect, ground: loon::Style, keep: loon::Color) {
-    for row in box.height {
-        for column in box.width {
-            let x = box.x + column;
-            let y = box.y + row;
-            let cell, inside = loon::cell_at(frame, x, y);
-            if !inside || loon::glyph_at(frame, x, y) != " " { continue; }
-            let bg = cell.style.bg;
-            if bg == ground.bg || bg == keep || bg == loon::Color.Default { continue; }
-            detail_paint_cell(frame, x, y, "█", loon::Style { fg: bg, bg: ground.bg, .. });
-        }
-    }
 }

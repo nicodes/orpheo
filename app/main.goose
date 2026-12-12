@@ -1,7 +1,7 @@
 import platform.loon;
 import platform.aukio;
 import orpheo from "..";
-import loon from "nicodes/loon@v0.5.0";
+import loon from "nicodes/loon@v0.6.0";
 import aukio from "github.com/nicodes/aukio@v0.6.0";
 import .session;
 import os;

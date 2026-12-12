@@ -1,0 +1,261 @@
+// The look under every colour profile, checked headlessly with Loon's own colour conversion: what a user would notice
+// on a true-colour, 256-colour, 16-colour or monochrome terminal while a file plays.
+import orpheo from "..";
+import loon from "nicodes/loon@v0.6.0";
+import .support;
+import math;
+import os;
+import std;
+
+let PATTERNS = "setcps(0.5)\n\n$: s(\"bd sd\")\n\nbass: note(\"c2 e2 g2\").s(\"saw\")\n  .lpf(sine.range(300, 2000).slow(4))\n\n$: s(\"hh*4\")\n";
+
+let PROFILES = [loon::ColorProfile.TrueColor, loon::ColorProfile.Ansi256, loon::ColorProfile.Ansi16, loon::ColorProfile.Monochrome];
+
+fn profile_name(profile: loon::ColorProfile) -> const u8[:] {
+    return match profile { TrueColor => "true colour", Ansi256 => "256 colours", Ansi16 => "16 colours", Monochrome => "monochrome" };
+}
+
+// CIE lightness 0..100 of what a terminal shows for a converted colour (a palette entry at its standard RGB).
+fn lightness(color: loon::Color) -> f64 {
+    let p = loon::pixel_of(color);
+    fn linear(channel: u8) -> f64 {
+        let c = channel / 255.0;
+        return if c <= 0.04045 { c / 12.92 } else { pow((c + 0.055) / 1.055, 2.4) };
+    }
+    let y = 0.2126 * linear(p.red) + 0.7152 * linear(p.green) + 0.0722 * linear(p.blue);
+    return if y > 216.0 / 24389.0 { 116.0 * pow(y, 1.0 / 3.0) - 16.0 } else { y * 24389.0 / 27.0 };
+}
+
+// The brightness tier of a 16-colour entry, the only order that holds in every terminal theme: black, the normal
+// colours and dark grey, the bright colours and light grey, white.
+fn tier(color: loon::Color) -> i64 {
+    return match color {
+        Indexed value => if value.index == 0 { 0 } else if value.index == 15 { 3 }
+                         else if value.index == 7 || (value.index >= 9 && value.index <= 14) { 2 } else { 1 },
+        _ => -1,
+    };
+}
+
+// A printable character that is text (a label, code, a number), not a block or line glyph.
+fn is_text(glyph: const u8[:]) -> bool {
+    if glyph.len != 1 { return false; }
+    let c = glyph[0];
+    return c > 32 && c < 127;
+}
+
+fn start(model: orpheo::Model&, host: orpheo::Host&, now: i64&) {
+    let directory = check::scratch("look");
+    check::write(directory, "patterns.strudel", PATTERNS);
+    orpheo::start(model, directory, orpheo::null_caps());
+    orpheo::settle(model, host);
+    model.selected = 0;
+    check::press(model, host, check::enter());
+    check::press(model, host, check::function(5));
+    check::press(model, host, check::escape());
+    for i in 45 {
+        now += 33333333;
+        orpheo::tick(model, host, now);
+    }
+}
+
+fn paint(model: orpheo::Model&, frame: loon::Frame&, profile: loon::ColorProfile, width: i32, height: i32) {
+    model.theme = orpheo::theme_for(profile);
+    orpheo::update(model, orpheo::Msg.Terminal { loon_terminal::Event.Resize { loon::TerminalSize { width, height } } });
+    assert(loon::begin(frame, width, height));
+    orpheo::paint(model, frame);
+}
+
+// Every text cell has its text and background on different colours after conversion, so no label disappears into
+// its ground. (Monochrome sends no colours: text is the terminal's own foreground on its background.)
+fn labels_readable(frame: const loon::Frame&, profile: loon::ColorProfile, screen: const u8[:]) {
+    if profile == loon::ColorProfile.Monochrome { return; }
+    var lost = 0;
+    var first: u8[>..] = [];
+    for y in frame.area.height {
+        for x in frame.area.width {
+            let glyph = loon::glyph_at(frame, x, y);
+            if !is_text(glyph) { continue; }
+            let cell, _ = loon::cell_at(frame, x, y);
+            let fg, bg = loon::colors_for_profile(cell.style.fg, cell.style.bg, profile);
+            if fg == bg {
+                if lost == 0 { format(first, "'", glyph, "' at ", x, ",", y); }
+                lost += 1;
+            }
+        }
+    }
+    if lost > 0 { print(screen, " in ", profile_name(profile), ": ", lost, " text cells on their own colour, first ", first[..]); }
+    assert(lost == 0);
+}
+
+// Cells inside a panel that show something without colour: a non-blank glyph or reverse video.
+fn visible_cells(frame: const loon::Frame&, model: const orpheo::Model&, panel: orpheo::PanelKind) -> i64 {
+    var placement = orpheo::Placement { .. };
+    assert(orpheo::solve_view(model, placement));
+    let i = orpheo::placed_index(placement, panel);
+    assert(i >= 0);
+    let r = placement.leaves[i].rect;
+    var count = 0;
+    // Inside the border, below the title.
+    for y in r.y + 1..r.y + r.height - 1 {
+        for x in r.x + 1..r.x + r.width - 1 {
+            let glyph = loon::glyph_at(frame, x, y);
+            let cell, _ = loon::cell_at(frame, x, y);
+            if cell.style.reverse || (glyph != " " && !is_text(glyph)) { count += 1; }
+        }
+    }
+    return count;
+}
+
+// The rectangle inside a placed panel's border.
+fn panel_inside(model: const orpheo::Model&, panel: orpheo::PanelKind) -> loon::Rect {
+    var placement = orpheo::Placement { .. };
+    assert(orpheo::solve_view(model, placement));
+    let i = orpheo::placed_index(placement, panel);
+    assert(i >= 0);
+    let r = placement.leaves[i].rect;
+    return loon::Rect { r.x + 1, r.y + 1, r.width - 2, r.height - 2 };
+}
+
+// True when the panel shows at least two different glyphs (blank cells left out).
+fn mixed_glyphs(frame: const loon::Frame&, inside: loon::Rect) -> bool {
+    var first_x: i32 = -1;
+    var first_y: i32 = -1;
+    for y in inside.y..inside.y + inside.height {
+        for x in inside.x..inside.x + inside.width {
+            let glyph = loon::glyph_at(frame, x, y);
+            if glyph == " " { continue; }
+            if first_x < 0 { first_x = x; first_y = y; }
+            else if glyph != loon::glyph_at(frame, first_x, first_y) { return true; }
+        }
+    }
+    return false;
+}
+
+// Cells of a panel that stand out from its ground on this terminal: reverse video, or a background that converts to
+// a different colour than the ground's.
+fn marked_cells(frame: const loon::Frame&, inside: loon::Rect, theme: const orpheo::Theme&) -> i64 {
+    let ground = loon::color_for_profile(orpheo::color(theme.ground), theme.profile);
+    var count = 0;
+    for y in inside.y..inside.y + inside.height {
+        for x in inside.x..inside.x + inside.width {
+            let cell, _ = loon::cell_at(frame, x, y);
+            let _fg, bg = loon::colors_for_profile(cell.style.fg, cell.style.bg, theme.profile);
+            if cell.style.reverse || bg != ground { count += 1; }
+        }
+    }
+    return count;
+}
+
+// The editor's highlights (selection, evaluation flash, sounding words) stand apart from the ground in every profile.
+fn highlights_show(theme: orpheo::Theme) {
+    let ground = loon::color_for_profile(orpheo::color(theme.ground), theme.profile);
+    for patch in [orpheo::highlight_patch(theme, theme.selection), orpheo::highlight_patch(theme, theme.flash),
+                  orpheo::sounding_patch(theme)] {
+        var apart = patch.reverse == loon::Toggle.On;
+        match patch.bg { Set change => { apart = apart || loon::color_for_profile(change.color, theme.profile) != ground; }, _ => {} }
+        assert(apart);
+    }
+}
+
+// The signal scale gets brighter from low to high after conversion: by lightness in 256 colours, and by tier in 16
+// colours. Loon documents that no nearest-colour mapping is monotone on every gradient; on this scale the one step
+// back is 0.9 L*, around level 0.6, where #de4a38 goes to entry 167 (#d75f5f) and #ea5a2f to 166 (#d75f00): too small
+// to see, so 1 L* is allowed.
+fn scale_monotone(theme: const orpheo::Theme&) {
+    for profile in [loon::ColorProfile.Ansi256, loon::ColorProfile.Ansi16] {
+        var last_light = -1.0;
+        var last_tier = -1;
+        for step in 101 {
+            let color = loon::color_for_profile(orpheo::signal_color(theme, step / 100.0), profile);
+            if profile == loon::ColorProfile.Ansi256 {
+                let l = lightness(color);
+                assert(l >= last_light - 1.0);
+                last_light = max(last_light, l);
+            } else {
+                let t = tier(color);
+                assert(t >= 0 && t >= last_tier);
+                last_tier = t;
+            }
+        }
+    }
+}
+
+// In 16 colours the borders and unlit elements keep off the ground's black, and six patterns keep six colours, also
+// when drawn through Loon's pixel surface (a palette entry is a pixel at its standard RGB, converted back).
+fn sixteen_colours() {
+    let theme = orpheo::theme_for(loon::ColorProfile.Ansi16);
+    assert(orpheo::shows_on_ground(theme, theme.border) && orpheo::shows_on_ground(theme, theme.unlit));
+    for i in 6 {
+        let a = orpheo::pattern_color(theme, i);
+        let through = loon::color_for_profile(loon::pixel_color(loon::pixel_of(a)), loon::ColorProfile.Ansi16);
+        assert(through == loon::color_for_profile(a, loon::ColorProfile.Ansi16));
+        for j in i {
+            assert(loon::color_for_profile(orpheo::pattern_color(theme, j), loon::ColorProfile.Ansi16)
+                   != loon::color_for_profile(a, loon::ColorProfile.Ansi16));
+        }
+    }
+    // The other profiles keep the approved theme.
+    let full = orpheo::theme_for(loon::ColorProfile.Ansi256);
+    assert(full.border == orpheo::Theme { .. }.border && full.unlit == orpheo::Theme { .. }.unlit);
+}
+
+fn main() {
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    var now: i64 = 1000000000;
+    start(model, host, now);
+    scale_monotone(model.theme);
+    sixteen_colours();
+    var frame = loon::Frame { .. };
+    for size in [[160, 45], [80, 24]] {
+        let width = size[0] as i32;
+        let height = size[1] as i32;
+        for profile in PROFILES {
+            // File, deck: tempo, beat, levels, code, piano roll, strips, spectrum, log.
+            model.level = orpheo::Level.File;
+            model.layouts[1] = 0;
+            paint(model, frame, profile, width, height);
+            labels_readable(frame, profile, "deck");
+            highlights_show(model.theme);
+            // The words sounding now stand out in the code, and the current beat from the others.
+            assert(marked_cells(frame, panel_inside(model, orpheo::PanelKind.Editor), model.theme) > 0);
+            let beats = panel_inside(model, orpheo::PanelKind.BeatBar);
+            let lights = loon::Rect { beats.x, beats.y, beats.width, min(2, beats.height) };
+            assert(mixed_glyphs(frame, lights) || profile != loon::ColorProfile.Monochrome);
+            assert(visible_cells(frame, model, orpheo::PanelKind.LevelMeters) > 0);
+            assert(visible_cells(frame, model, orpheo::PanelKind.BeatBar) > 0);
+            assert(visible_cells(frame, model, orpheo::PanelKind.PatternStrips) > 0);
+            if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrum) > 0); }
+            // File, stage: big tempo, spectrogram, waveform, spectrum, stereo field.
+            model.layouts[1] = 1;
+            paint(model, frame, profile, width, height);
+            labels_readable(frame, profile, "stage");
+            assert(visible_cells(frame, model, orpheo::PanelKind.Spectrogram) > 0);
+            if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrum) > 0); }
+            // Pattern: bass (notes) and the first drums pattern (step lanes, the structure strip).
+            model.level = orpheo::Level.Pattern;
+            model.layouts[2] = 0;
+            model.sessions[0].focus_pattern = model.sessions[0].patterns[1].id;
+            paint(model, frame, profile, width, height);
+            labels_readable(frame, profile, "pattern bass");
+            model.sessions[0].focus_pattern = model.sessions[0].patterns[0].id;
+            paint(model, frame, profile, width, height);
+            labels_readable(frame, profile, "pattern drums");
+            assert(visible_cells(frame, model, orpheo::PanelKind.StepGrid) > 0);
+            assert(visible_cells(frame, model, orpheo::PanelKind.StructureStrip) > 0);
+            // The step sounding now is marked without colour too.
+            if profile == loon::ColorProfile.Monochrome {
+                assert(marked_cells(frame, panel_inside(model, orpheo::PanelKind.StructureStrip), model.theme) > 0);
+            }
+            // Workspace: the tiles.
+            model.level = orpheo::Level.Workspace;
+            model.layouts[0] = 0;
+            paint(model, frame, profile, width, height);
+            labels_readable(frame, profile, "workspace");
+        }
+    }
+    print("look: ok");
+}

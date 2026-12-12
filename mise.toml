@@ -42,6 +42,10 @@ run = "goose run --offline gallery/main.goose --"
 description = "Build the chart gallery optimized and print paint time, changed cells and output bytes for 600 frames of each screen"
 run = "python tools/measure_gallery.py"
 
+[tasks."app:measure"]
+description = "Build the app's screen measurement optimized and print paint time, changed cells and output bytes in every colour profile while a file plays"
+run = "python tools/measure_app.py"
+
 [tasks.fmt]
 description = "Format the Goose sources"
 run = "goose format ."
@@ -68,6 +72,8 @@ run = [
   "goose check --offline tests/workspace.goose",
   "goose check --offline tests/security.goose",
   "goose check --offline tests/charts.goose",
+  "goose check --offline tests/look.goose",
+  "goose check --offline tools/measure_app.goose",
   "goose check --offline gallery/main.goose",
 ]
 
@@ -79,6 +85,7 @@ run = [
   "goose run --offline --debug tests/reducer.goose",
   "goose run --offline --debug tests/workspace.goose",
   "goose run --offline --debug tests/charts.goose",
+  "goose run --offline --debug tests/look.goose",
   "goose run --offline --debug gallery/main.goose -- --headless 30",
 ]
 

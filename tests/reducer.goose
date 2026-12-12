@@ -1,6 +1,6 @@
 // The reducer and the effect host, driven headlessly: whole journeys without a terminal.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.5.0";
+import loon from "nicodes/loon@v0.6.0";
 import .support;
 import os;
 import std;

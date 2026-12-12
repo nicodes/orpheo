@@ -24,7 +24,7 @@ fn panel_beat_bar(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     }
     let lights = loon::Rect { body.x, body.y, body.width, min(2, body.height) };
     charts::segments(frame, lights, levels[..], charts::Segments { scale: scale(theme), unlit: color(theme.unlit), gap: 1,
-                                                                    ground: style_text(theme) });
+                                                                    ground: style_text(theme), shades: look_by_glyph(theme) });
     if body.height >= 3 {
         var text: u8[>..] = [];
         if running { format(text, "beat ", lit / SUBDIVISIONS + 1, " of ", BEATS, " · ", (phase * 100.0) as! i64, "%"); }

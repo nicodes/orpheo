@@ -1,6 +1,6 @@
 // Workspace file handling: listing, reading, atomic saving, creating, and the editor's text normalisation.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.5.0";
+import loon from "nicodes/loon@v0.6.0";
 import .support;
 import os;
 import std;

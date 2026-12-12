@@ -97,9 +97,7 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
         if sounding {
             for r in s.frame.ranges {
                 if r.line != line + 1 || r.start < 0 || r.start >= r.end || r.start >= content.len { continue; }
-                spans.push(loon::CodeSpan { line, r.start, min(r.end as i64, content.len),
-                    loon::StylePatch { fg: loon::ColorChange.Set { color(theme.sounding_fg) },
-                                       bg: loon::ColorChange.Set { color(theme.sounding_bg) }, .. } });
+                spans.push(loon::CodeSpan { line, r.start, min(r.end as i64, content.len), sounding_patch(theme) });
             }
         }
         let mark, has_mark = detail_code_mark(model, session, line + 1, error_line);

@@ -20,7 +20,7 @@ fn detail_sample_y(sample: f64, pixels: i64) -> i32 {
 // More samples than pixel columns draw each column's range, joined to the next column, as an oscilloscope does;
 // fewer are spread over the width and joined by straight lines. One sample is a flat line.
 //
-// The colour must be an RGB colour: Loon's surface treats default and palette colours as transparent.
+// The colour may be RGB or a palette entry; `Color.Default` draws nothing.
 fn trace<T>(frame: loon::Frame&, area: loon::Rect, samples: const T[:], options: Trace = Trace { .. }) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
@@ -65,7 +65,7 @@ fn trace<T>(frame: loon::Frame&, area: loon::Rect, samples: const T[:], options:
             previous_y = detail_sample_y(samples[last - 1], height);
         }
     }
-    loon::render_surface(frame, box, surface, options.mode);
+    loon::render_surface(frame, box, surface, options.mode, true);
 }
 
 // A filled envelope mirrored about the middle row: each column shows the largest magnitude of its samples.

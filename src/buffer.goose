@@ -40,7 +40,7 @@ fn code_options(model: const Model&, session: i64, focused: bool) -> loon::CodeE
         style:           style_text(theme),
         gutter_style:    style_dim(theme),
         gutter_current:  loon::StylePatch { fg: loon::ColorChange.Set { color(theme.text) }, .. },
-        selection:       loon::StylePatch { bg: loon::ColorChange.Set { color(theme.selection) }, .. },
+        selection:       highlight_patch(theme, theme.selection),
         match_style:     loon::StylePatch { bg: loon::ColorChange.Set { color(theme.border) }, underline: loon::Toggle.On, .. },
         bracket_style:   loon::StylePatch { fg: loon::ColorChange.Set { color(theme.accent) }, bold: loon::Toggle.On, .. },
         scrollbar_style: loon::Scrollbar { track: "│", style: style_border(theme), thumb_style: style_dim(theme), .. },
@@ -174,7 +174,7 @@ fn flash_lines(model: Model&, first: i64, last: i64) {
     loon::code_clear_decorations(editor, FLASH_DECORATION);
     let end = max(first, last) - 1;
     loon::code_decorate(editor, loon::CodePosition { first - 1, 0 }, loon::CodePosition { end, loon::code_line(editor, end).len },
-                        loon::StylePatch { bg: loon::ColorChange.Set { color(model.theme.flash) }, .. }, FLASH_DECORATION,
+                        highlight_patch(model.theme, model.theme.flash), FLASH_DECORATION,
                         FLASH_MS, model.now);
 }
 

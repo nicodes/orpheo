@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 4f75677cab8cb586260ef5bb0d62a7893e5c2af7c0baa4d853d3771d50460298 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 86e68b231b4fdaab3fdd01782a1f475641afd56407a560e115b7b7ce7898e70b -->
 
 # Orpheo
 
@@ -83,6 +83,8 @@ F3 cycles the layouts of a level: **Mission control** and **Plain** for the work
 Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are. Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
 
 The screen redraws about 30 times a second while a file it shows is playing, and not at all otherwise.
+
+Orpheo uses the colours the terminal reports: true colour, 256 colours, 16 colours or none. With 16 colours, panel borders and unlit beats and steps are dark grey so they stay off the black ground, and each pattern keeps its own colour. Without colour, the current beat is shaded brighter than the others, and the step sounding now, the words sounding now, the selection and the flash of an evaluation are shown in reverse video.
 
 ## Tests
 

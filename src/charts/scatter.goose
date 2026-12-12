@@ -19,8 +19,8 @@ struct Scatter {
 }
 
 // Points one pixel each; coordinates outside -1..1 are held at the edge and NaN points are not drawn. Where several
-// points share a cell, the cell shows their average colour (Braille cells hold one colour). Colours must be RGB:
-// Loon's surface treats default and palette colours as transparent.
+// points share a cell, the cell shows their average colour (Braille cells hold one colour). A colour may be RGB
+// or a palette entry; `Color.Default` draws nothing.
 fn scatter(frame: loon::Frame&, area: loon::Rect, points: const ScatterPoint[:], options: Scatter = Scatter { .. }) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
@@ -40,5 +40,5 @@ fn scatter(frame: loon::Frame&, area: loon::Rect, points: const ScatterPoint[:],
         let y = detail_pixel_of((1.0 - point.y) / 2.0, height) as i32;
         loon::surface_draw(surface, x, y, loon::pixel_of(point.color));
     }
-    loon::render_surface(frame, box, surface, options.mode);
+    loon::render_surface(frame, box, surface, options.mode, true);
 }
