@@ -361,23 +361,12 @@ fn detail_receive(c: Client&, message: const u8[:], now_ns: i64) {
     let body = message[body_at..body_end];
     if id < 0 && has_error {
         // The browser could not read a message (error -32700, which has no id because none could be read from it).
-        // Messages are read in order, so it is taken for the oldest call still waiting, which fails rather than waits
-        // for its deadline.
-        var oldest = -1;
-        for i in c.calls.len {
-            if c.calls[i].id != 0 && (oldest < 0 || c.calls[i].id < c.calls[oldest].id) { oldest = i; }
-        }
+        // Which call it was cannot be told, so none is failed: the call meets its own deadline.
         var why: u8[>..] = [];
-        why.append("the browser could not read the message (");
+        why.append("the browser could not read a message (");
         why.append(error_text[..]);
         why.append(")");
-        if oldest < 0 {
-            detail_note(c, Note { kind: Kind.Malformed, code: code, .. }, "", why[..]);
-            return;
-        }
-        let call = detail_take_call(c, oldest);
-        detail_note(c, Note { kind: Kind.Error, id: call.id, tag: call.tag, session: call.session, code: code,
-                              rtt_ns: now_ns - call.sent_ns, .. }, call.method[..], why[..]);
+        detail_note(c, Note { kind: Kind.Malformed, code: code, .. }, "", why[..]);
         return;
     }
     if id >= 0 {

@@ -161,21 +161,19 @@ fn messages_at_the_receive_limit() {
     assert(kinds(e)[..] == "VOV" && e.partial.len == 0);
 }
 
-// The browser answers a message it cannot read with error -32700 and no id; the oldest waiting call fails at once
-// instead of waiting for its deadline.
-fn unreadable_messages_fail_the_oldest_call() {
+// The browser answers a message it cannot read with error -32700 and no id. Which call it was cannot be told (with
+// two pages, the oldest call may be the other page's), so it is reported as unreadable and no call is failed.
+fn unreadable_messages_fail_no_call() {
     var c = cdp::Client { .. };
     let first = cdp::call(c, "Runtime.evaluate", "{}", -1, 5, 0, 10);
     let second = cdp::call(c, "Runtime.evaluate", "{}", -1, 6, 0, 10);
     cdp::feed(c, "{\"error\":{\"code\":-32700,\"message\":\"JSON: invalid UTF-8 string at position 40\"}}\0", 3);
-    assert(kinds(c)[..] == "E" && c.notes[0].id == first && c.notes[0].tag == 5 && c.notes[0].code == -32700);
-    assert(find(cdp::note_body(c, c.notes[0]), "could not read the message (JSON: invalid UTF-8") >= 0);
-    assert(!cdp::waiting(c, first) && cdp::waiting(c, second));
-    // With nothing waiting it is reported as unreadable.
-    cdp::clear_notes(c);
-    cdp::feed(c, str("{\"id\":", second, ",\"result\":{}}\0")[..], 4);
-    cdp::feed(c, "{\"error\":{\"code\":-32700,\"message\":\"bad\"}}\0", 5);
-    assert(kinds(c)[..] == "RM");
+    assert(kinds(c)[..] == "M" && c.notes[0].code == -32700 && c.notes[0].id == 0);
+    assert(find(cdp::note_body(c, c.notes[0]), "could not read a message (JSON: invalid UTF-8") >= 0);
+    assert(cdp::waiting(c, first) && cdp::waiting(c, second));
+    // Each call still meets its own deadline.
+    cdp::expire(c, 10);
+    assert(kinds(c)[..] == "MTT");
 }
 
 fn malformed_messages() {
@@ -291,7 +289,7 @@ fn main() {
     framing();
     oversized_messages();
     messages_at_the_receive_limit();
-    unreadable_messages_fail_the_oldest_call();
+    unreadable_messages_fail_no_call();
     malformed_messages();
     events_and_sessions();
     detach_and_crash_fail_waiting_calls();
