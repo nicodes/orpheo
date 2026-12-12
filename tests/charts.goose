@@ -157,9 +157,10 @@ fn trace() {
     assert(glyph(frame, 0, 1) == "⠉" && glyph(frame, 1, 1) == "⠉" && fg(frame, 0, 1) == loon::rgb(0xf8a21c));
     assert(glyph(frame, 0, 0) == " " && style(frame, 0, 0).bg == GROUND);
     mark(frame, 3, 2);
-    charts::trace(frame, frame.area, [], charts::Trace { axis: loon::Color.Default, .. });
+    let none: f64[>..] = [];
+    charts::trace(frame, frame.area, none[..], charts::Trace { axis: loon::Color.Default, .. });
     for x in 3 as i32 { assert(glyph(frame, x, 1) == " "); }
-    charts::trace(frame, frame.area, []);
+    charts::trace(frame, frame.area, none[..]);
     assert(glyph(frame, 0, 1) == "─");
     // NaN is drawn as 0, out of range at the edge: a line from the top-left pixel to the bottom-right one.
     mark(frame, 1, 1);
@@ -268,8 +269,9 @@ fn blocks() {
     var frame = loon::Frame { .. };
     mark(frame, 8, 2);
     charts::blocks(frame, frame.area, [charts::GridBlock { 0.0, 0.5, 0, red }], NAN, options);
-    // Pixels 0..3 of row 0 less the right gap: three solid cells; row 0 is the top cell's two half-cell pixels.
-    for x in 3 as i32 { assert(glyph(frame, x, 0) == " " && style(frame, x, 0).bg == red); }
+    // Pixels 0..3 of row 0 less the right gap: three solid cells, drawn as full blocks so they show without colour;
+    // row 0 is the top cell's two half-cell pixels.
+    for x in 3 as i32 { assert(glyph(frame, x, 0) == "█" && fg(frame, x, 0) == red && style(frame, x, 0).bg == GROUND); }
     assert(style(frame, 3, 0).bg == GROUND && style(frame, 0, 1).bg == GROUND);
     // Rows split into half cells when there are more rows than cell rows.
     mark(frame, 4, 1);
@@ -288,7 +290,7 @@ fn blocks() {
                                        charts::GridBlock { 0.0, 1.0, 2, red }, charts::GridBlock { 0.0, 1.0, -1, red },
                                        charts::GridBlock { 0.0, 0.0, 0, red }, charts::GridBlock { NAN, 1.0, 0, red },
                                        charts::GridBlock { 0.0, INF, 0, red }], NAN, options);
-    for x in 7 as i32 { assert(style(frame, x, 0).bg == red); }
+    for x in 7 as i32 { assert(glyph(frame, x, 0) == "█" && fg(frame, x, 0) == red); }
     charts::blocks(frame, frame.area, [], 1.0e18, charts::BlockGrid { start: 1.0e18, span: 4.0, every: 0.25, .. });
 }
 
@@ -437,6 +439,51 @@ fn edge_cases() {
     for which in PAINTERS { paint_all(frame, loon::Rect { 0, 0, 5, 5 }, wild, wild, map, which); }
 }
 
+// The plain-value forms that can live in arrays of records: smoothed levels, a heat ring in caller storage of f32,
+// right-aligned figures and the fit question, and row labels beside blocks.
+fn record_forms() {
+    var levels: charts::BarLevel[4] = [charts::BarLevel { .. }; 4];
+    let input: f32[4] = [1.0, 0.5, 0.0, 0.25];
+    let still = charts::BarMotion { fall: 0.0, hold: 0.5, .. };
+    charts::bar_levels_step(levels[..], input[..], 0.1, still);
+    assert(levels[0].level == 1.0 && levels[0].peak == 1.0 && levels[1].level == 0.5);
+    let quiet: f32[4] = [0.0, 0.0, 0.0, 0.0];
+    charts::bar_levels_step(levels[..], quiet[..], 0.6, still);
+    assert(levels[0].level == 0.0 && abs(levels[0].peak - 0.64) < 1.0e-9);
+    var frame = loon::Frame { .. };
+    mark(frame, 4, 2);
+    charts::level_bars(frame, frame.area, levels[..2], charts::Bars { gap: 0, .. });
+    // No level left, the held peak as a cap near the top.
+    assert(glyph(frame, 0, 0) == "▁" && glyph(frame, 0, 1) == " ");
+
+    var ring = charts::HeatRing { .. };
+    var storage: f32[6] = [0.0; 6];
+    assert(!charts::heat_ring_begin(ring, 0, 3) && charts::heat_ring_begin(ring, 2, 3));
+    let column: f32[2] = [0.25, 1.0];
+    charts::heat_ring_push(ring, storage[..], column[..]);
+    assert(ring.count == 1 && charts::heat_ring_value(ring, storage[..], 0, 1) == 1.0);
+    // Storage too short: nothing happens.
+    var short: f32[2] = [0.0; 2];
+    var other = ring;
+    charts::heat_ring_push(other, short[..], column[..]);
+    assert(other.count == 1);
+    mark(frame, 4, 2);
+    charts::heat_ring(frame, frame.area, ring, storage[..]);
+    assert(glyph(frame, 3, 0) == "█" && glyph(frame, 0, 0) == " ");
+
+    mark(frame, 12, 3);
+    let used = charts::digits(frame, frame.area, "1", "x", charts::Digits { right: true, .. });
+    assert(used == 5 && glyph(frame, 11, 2) == "x" && glyph(frame, 0, 1) == " ");
+    assert(charts::digits_fit(loon::Rect { 0, 0, 16, 3 }, "120", "bpm"));
+    assert(!charts::digits_fit(loon::Rect { 0, 0, 16, 3 }, "120.5", "cps"));
+    assert(!charts::digits_fit(loon::Rect { 0, 0, 40, 2 }, "1", ""));
+
+    mark(frame, 10, 4);
+    charts::blocks(frame, frame.area, [charts::GridBlock { 0.0, 1.0, 1, loon::rgb(0xff0000) }], NAN,
+                   charts::BlockGrid { rows: 2, every: 0.0, labels: "bd\nhh", label_width: 3, .. });
+    assert(glyph(frame, 0, 0) == "b" && glyph(frame, 0, 2) == "h" && glyph(frame, 3, 2) == "█" && glyph(frame, 3, 0) == " ");
+}
+
 fn main() {
     scale();
     bars();
@@ -453,6 +500,7 @@ fn main() {
     scatter();
     history();
     digits();
+    record_forms();
     edge_cases();
     print("charts: ok");
 }

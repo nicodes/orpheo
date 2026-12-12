@@ -14,7 +14,7 @@ struct AreaHistory {
 
 // `values` in 0..1. More values than columns keep each column's largest, so the whole window stays in view;
 // fewer spread over the width.
-fn area_history(frame: loon::Frame&, area: loon::Rect, values: const f64[:], options: AreaHistory = AreaHistory { .. }) {
+fn area_history<T>(frame: loon::Frame&, area: loon::Rect, values: const T[:], options: AreaHistory = AreaHistory { .. }) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
     if box.width == 0 || box.height == 0 || values.len == 0 { return; }
@@ -36,7 +36,7 @@ fn area_history(frame: loon::Frame&, area: loon::Rect, values: const f64[:], opt
 // A one-colour sparkline of values in 0..1 through Loon's own sparkline, which takes whole numbers and shows the
 // first values that fit; this adapter scales to whole numbers and keeps each column's largest so the whole series
 // fits. NaN values show as missing.
-fn spark(frame: loon::Frame&, area: loon::Rect, values: const f64[:], style: loon::Style = ground_style()) {
+fn spark<T>(frame: loon::Frame&, area: loon::Rect, values: const T[:], style: loon::Style = ground_style()) {
     let box = detail_box(frame, area);
     if box.width == 0 || box.height == 0 { loon::fill(frame, box, style); return; }
     var bars: loon::SparkBar[>..] = [];

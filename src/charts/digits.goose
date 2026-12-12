@@ -8,7 +8,9 @@ import std;
 // figures keep their shape) when the area has five rows, three rows tall in half-cell pixels when it has three or
 // four, and plain bold text below that. A small unit label follows in normal text on the bottom row.
 struct Digits {
-    color:  loon::Color = loon::Color.Rgb { 0xf8, 0xa2, 0x1c },
+    color: loon::Color = loon::Color.Rgb { 0xf8, 0xa2, 0x1c },
+    // Put the figures and unit against the area's right edge instead of its left.
+    right:  bool        = false,
     unit:   loon::Style = loon::Style { fg: loon::Color.Rgb { 0x8a, 0x85, 0x80 }, bg: loon::Color.Rgb { 0x0b, 0x0b, 0x0c }, .. },
     ground: loon::Style = ground_style(),
 }
@@ -51,21 +53,39 @@ fn detail_digits_width(text: const u8[:]) -> i64 {
     return width;
 }
 
-// Draw `text` (digits, '.', ':', '-', '+' and spaces) at the area's top left, then `unit`. Returns the number of
-// columns used.
+// The size the figures get in `area`: 2 is five rows of whole cells two wide per font pixel, 1 is three rows of
+// half-cell pixels, 0 is plain text; and the columns the figures and unit then take (the unit only when it fits).
+fn digits_layout(area: loon::Rect, text: const u8[:], unit: const u8[:]) -> i64, i64 {
+    let width:  i64 = max(0, area.width);
+    let height: i64 = max(0, area.height);
+    let pixels = detail_digits_width(text);
+    var size = 0;
+    if height >= 5 && pixels * 2 <= width { size = 2; }
+    else if height >= 3 && pixels <= width { size = 1; }
+    var used = if size == 0 { min(loon::text_width(text), width) } else { pixels * size };
+    if unit.len > 0 && used + 1 < width { used = min(width, used + 1 + loon::text_width(unit)); }
+    return size, used;
+}
+
+// True when `text` fits `area` as large figures (not as plain text) and the unit fits beside them.
+fn digits_fit(area: loon::Rect, text: const u8[:], unit: const u8[:]) -> bool {
+    let size, used = digits_layout(area, text, unit);
+    return size > 0 && (unit.len == 0 || used >= detail_digits_width(text) * size + 1 + loon::text_width(unit));
+}
+
+// Draw `text` (digits, '.', ':', '-', '+' and spaces) at the area's top left (top right with `options.right`), then
+// `unit`. Returns the number of columns used.
 fn digits(frame: loon::Frame&, area: loon::Rect, text: const u8[:], unit: const u8[:], options: Digits = Digits { .. }) -> i64 {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
     if box.width == 0 || box.height == 0 { return 0; }
     let pixels = detail_digits_width(text);
-    // Pick the largest size whose figures fit: 0 is text, 1 half-cell pixels, 2 whole cells two wide.
-    var size = 0;
-    if box.height >= 5 && pixels * 2 <= box.width { size = 2; }
-    else if box.height >= 3 && pixels <= box.width { size = 1; }
+    let size, total = digits_layout(box, text, unit);
+    let left: i64 = if options.right { box.x + box.width - total } else { box.x };
     var used:   i64 = 0;
     var bottom: i64 = 0;
     if size == 0 {
-        loon::text(frame, box, box.x, box.y, text, loon::Style { fg: options.color, bg: options.ground.bg, bold: true, .. });
+        loon::text(frame, box, left as i32, box.y, text, loon::Style { fg: options.color, bg: options.ground.bg, bold: true, .. });
         used = min(loon::text_width(text), box.width);
     } else {
         // Written as block glyphs in the foreground colour rather than through a Loon surface, whose solid cells are
@@ -79,8 +99,8 @@ fn digits(frame: loon::Frame&, area: loon::Rect, text: const u8[:], unit: const 
                 if size == 2 {
                     for row in 5 {
                         if (glyph.rows[row] >> shift) & 1 != 0 {
-                            detail_paint_cell(frame, box.x + (x + column) * 2, box.y + row, "█", ink);
-                            detail_paint_cell(frame, box.x + (x + column) * 2 + 1, box.y + row, "█", ink);
+                            detail_paint_cell(frame, left + (x + column) * 2, box.y + row, "█", ink);
+                            detail_paint_cell(frame, left + (x + column) * 2 + 1, box.y + row, "█", ink);
                         }
                     }
                 } else {
@@ -90,7 +110,7 @@ fn digits(frame: loon::Frame&, area: loon::Rect, text: const u8[:], unit: const 
                         let top = upper >= 0 && (glyph.rows[upper] >> shift) & 1 != 0;
                         let bottom = (glyph.rows[upper + 1] >> shift) & 1 != 0;
                         if top || bottom {
-                            detail_paint_cell(frame, box.x + x + column, box.y + cell,
+                            detail_paint_cell(frame, left + x + column, box.y + cell,
                                               if top && bottom { "█" } else if top { "▀" } else { "▄" }, ink);
                         }
                     }
@@ -102,7 +122,7 @@ fn digits(frame: loon::Frame&, area: loon::Rect, text: const u8[:], unit: const 
         bottom = if size == 2 { 4 } else { 2 };
     }
     if unit.len > 0 && used + 1 < box.width {
-        loon::text(frame, box, (box.x + used + 1) as i32, (box.y + bottom) as i32, unit, options.unit);
+        loon::text(frame, box, (left + used + 1) as i32, (box.y + bottom) as i32, unit, options.unit);
         used = min(box.width as i64, used + 1 + loon::text_width(unit));
     }
     return used;

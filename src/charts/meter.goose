@@ -52,7 +52,7 @@ struct Segments {
 }
 
 // `levels` in 0..1, one per segment. More segments than columns keep each column's brightest.
-fn segments(frame: loon::Frame&, area: loon::Rect, levels: const f64[:], options: Segments = Segments { .. }) {
+fn segments<T>(frame: loon::Frame&, area: loon::Rect, levels: const T[:], options: Segments = Segments { .. }) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
     if box.width == 0 || box.height == 0 || levels.len == 0 { return; }

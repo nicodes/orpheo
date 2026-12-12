@@ -25,6 +25,11 @@ struct BlockGrid {
     playhead: loon::Color       = loon::Color.Rgb { 0xf8, 0xa2, 0x1c },
     mode:     loon::SurfaceMode = loon::SurfaceMode.HalfBlock,
     ground:   loon::Style       = ground_style(),
+    // An optional gutter of row labels at the left, `label_width` columns wide: `labels` holds one label per row,
+    // separated by line breaks, each written on the middle cell row of its row and cut to the gutter.
+    labels:      const u8[:] = "",
+    label_width: i32         = 0,
+    label:       loon::Style = loon::Style { fg: loon::Color.Rgb { 0x8a, 0x85, 0x80 }, bg: loon::Color.Rgb { 0x0b, 0x0b, 0x0c }, .. },
 }
 
 // The surface pixel of time `time` in the window, unclamped (as a float, so far-away times stay exact).
@@ -38,8 +43,23 @@ fn detail_time_pixel(options: BlockGrid, time: f64, pixels: i64) -> f64 {
 // colours must be RGB: Loon's surface treats default and palette colours as transparent.
 fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], playhead: f64,
           options: BlockGrid = BlockGrid { .. }) {
-    let box = detail_box(frame, area);
+    var box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
+    if options.label_width > 0 && options.labels.len > 0 && options.rows >= 1 && box.width > options.label_width {
+        let gutter = loon::Rect { box.x, box.y, options.label_width, box.height };
+        let cell_rows: i64 = box.height;
+        var row = 0;
+        each_split(options.labels, '\n') {
+            if row < options.rows {
+                // The middle of the row's band of cell rows.
+                let top = row * cell_rows / options.rows;
+                let bottom = max(top + 1, (row + 1) * cell_rows / options.rows);
+                loon::text(frame, gutter, box.x, (box.y + (top + bottom - 1) / 2) as i32, it, options.label);
+            }
+            row += 1;
+        };
+        box = loon::Rect { box.x + options.label_width, box.y, box.width - options.label_width, box.height };
+    }
     if box.width == 0 || box.height == 0 || !(options.span > 0.0) || !is_finite(options.start)
         || !is_finite(options.span) || options.rows < 1 { return; }
     let width: i64 = box.width;
@@ -79,6 +99,7 @@ fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], play
                                 loon::pixel_of(item.color));
     }
     loon::render_surface(frame, box, surface, options.mode);
+    detail_solid_cells(frame, box, options.ground, options.grid);
     if playhead >= options.start && playhead <= options.start + options.span {
         let column = min(width - 1, detail_time_pixel(options, playhead, width) as! i64);
         for row in box.height {
