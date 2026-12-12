@@ -53,10 +53,11 @@ fn file_operations_stay_inside() {
 
 fn reducer_refuses_unsafe_names() {
     let directory = check::scratch("security-reducer");
-    var buffer = orpheo::Buffer { .. };
-    var prompt = orpheo::Buffer { .. };
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
-    var model = orpheo::Model { buffer: buffer, prompt: prompt, .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
     orpheo::start(model, directory[..], orpheo::null_caps());
     orpheo::settle(model, host);
     check::press(model, host, check::ctrl('n'));

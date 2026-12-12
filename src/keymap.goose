@@ -9,10 +9,22 @@ import loon;
 // Every action is reachable on a terminal with no enhanced keyboard protocol, on every system: Ctrl+Enter and Ctrl+.
 // have Alt and function-key fallbacks, and mute and solo are plain M and S outside the editor (Alt+M and Alt+S inside
 // it where the terminal reports Alt).
+//
+// The code editor (Loon's CodeEditor, buffer.goose) gets every key this table does not take while editing: arrows,
+// Home/End, Page Up/Down, Shift to select, Ctrl+Left/Right by word, Ctrl+A select all, Ctrl+Z/Ctrl+Y undo and redo,
+// Ctrl+C/X/V copy, cut and paste, Ctrl+/ (Ctrl+_ on legacy terminals) to toggle the dialect's comment, Tab and
+// Shift+Tab to indent and dedent, and bracketed paste. Where the two meet:
+// - Tab and Shift+Tab move the focus only outside the editor; inside it they indent, and Esc leaves the editor.
+// - Esc first clears a selection, and leaves the editor only when there is none.
+// - Alt+Left/Right stay pattern stepping (Loon reads them as word motion; Ctrl+Left/Right still move by word).
+// - Ctrl+C copies the selection when there is one and otherwise asks to quit, as before.
+// - Ctrl+F finds in the file (new); Ctrl+S, Ctrl+N, Ctrl+T, Ctrl+Q, Ctrl+J and Ctrl+Enter keep Orpheo's meaning,
+//   which Loon's editor leaves unbound.
+// Commands bound here to `None` in `Editing` are the editor's own keys, listed so the hint line can name them.
 
 enum Command {
     None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,
-    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels,
+    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find,
 }
 
 enum KeyContext { Any, Editing, Browsing }
@@ -47,8 +59,9 @@ let BINDINGS = [
     Binding { command: Command.Tempo, code: loon_terminal::KeyCode.Character, scalar: 't', control: true },
     Binding { command: Command.ToggleEngine, code: loon_terminal::KeyCode.Function, number: 2 },
     Binding { command: Command.CycleLayout, code: loon_terminal::KeyCode.Function, number: 3 },
-    Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab },
-    Binding { command: Command.FocusPrevious, code: loon_terminal::KeyCode.Tab, shift: true },
+    Binding { command: Command.Find, code: loon_terminal::KeyCode.Character, scalar: 'f', control: true },
+    Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab, context: KeyContext.Browsing },
+    Binding { command: Command.FocusPrevious, code: loon_terminal::KeyCode.Tab, shift: true, context: KeyContext.Browsing },
     Binding { command: Command.ZoomIn, code: loon_terminal::KeyCode.Enter, context: KeyContext.Browsing },
     Binding { command: Command.ZoomOut, code: loon_terminal::KeyCode.Escape, context: KeyContext.Browsing },
     Binding { command: Command.LeaveEditor, code: loon_terminal::KeyCode.Escape, context: KeyContext.Editing },
@@ -64,9 +77,11 @@ let BINDINGS = [
     Binding { command: Command.ShowPanels, code: loon_terminal::KeyCode.Character, scalar: 'u', context: KeyContext.Browsing },
 ];
 
-// The key hint line, most important first, since a narrow terminal cuts it short. It sits beside the table so a
-// rebinding updates both. `levels` is a mask of the levels a hint shows at (registry.goose); `context` whether it
-// shows while editing, browsing or both.
+// The key hint line. Hints are listed most important first; the line shows those that apply to the level and to
+// whether the editor has the keys, in this order, and leaves out whole hints that do not fit. It sits beside the table
+// so a rebinding updates both. `levels` is a mask of the levels a hint shows at (registry.goose); `context` whether it
+// shows while editing, browsing or both. `Command.None` marks the editor's own keys (code_editor in Loon), which are
+// not in the table above because the editor handles them itself.
 struct KeyHelp {
     command: Command,
     keys:    const u8[:],
@@ -79,24 +94,27 @@ let KEY_HELP = [
     KeyHelp { Command.ZoomIn, "Enter", "open", AT_WORKSPACE, KeyContext.Browsing },
     KeyHelp { Command.ZoomIn, "Enter", "pattern", AT_FILE, KeyContext.Browsing },
     KeyHelp { Command.ZoomIn, "Enter", "edit", AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.LeaveEditor, "Esc", "leave editor", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.ZoomOut, "Esc", "back", AT_FILE | AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.Quit, "C-q", "quit" },
-    KeyHelp { Command.CycleLayout, "F3", "layout" },
     KeyHelp { Command.Evaluate, "C-Enter", "eval", AT_FILE | AT_PATTERN },
     KeyHelp { Command.Hush, "C-.", "hush", AT_FILE | AT_PATTERN },
+    KeyHelp { Command.LeaveEditor, "Esc", "leave editor", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.ZoomOut, "Esc", "back", AT_FILE | AT_PATTERN, KeyContext.Browsing },
     KeyHelp { Command.PreviousPattern, "←/→", "pattern", AT_PATTERN, KeyContext.Browsing },
     KeyHelp { Command.Mute, "M", "mute", AT_FILE | AT_PATTERN, KeyContext.Browsing },
     KeyHelp { Command.Solo, "S", "solo", AT_FILE | AT_PATTERN, KeyContext.Browsing },
     KeyHelp { Command.Mute, "A-m", "mute", AT_FILE | AT_PATTERN, KeyContext.Editing },
     KeyHelp { Command.Solo, "A-s", "solo", AT_FILE | AT_PATTERN, KeyContext.Editing },
     KeyHelp { Command.Save, "C-s", "save", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.FocusNext, "Tab", "focus" },
-    KeyHelp { Command.NewFile, "C-n", "new" },
+    KeyHelp { Command.None, "C-z", "undo", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.Find, "C-f", "find", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.None, "C-/", "comment", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.FocusNext, "Tab", "focus", 7, KeyContext.Browsing },
+    KeyHelp { Command.CycleLayout, "F3", "layout" },
     KeyHelp { Command.EvaluateDocument, "F5", "eval all", AT_FILE | AT_PATTERN },
     KeyHelp { Command.ToggleEngine, "F2", "engine", AT_FILE | AT_PATTERN },
     KeyHelp { Command.Tempo, "C-t", "tempo", AT_FILE | AT_PATTERN },
     KeyHelp { Command.HidePanel, "H", "hide panel", AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.NewFile, "C-n", "new" },
+    KeyHelp { Command.Quit, "C-q", "quit" },
 ];
 
 fn detail_fold(scalar: i64) -> i64 { return if scalar >= 'A' && scalar <= 'Z' { scalar + 32 } else { scalar }; }

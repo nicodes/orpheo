@@ -25,7 +25,9 @@ import std;
 //     `.slow(k)` cycles (1 by default, `.fast(k)` divides).
 //
 // The spectrum, waveform and levels are made from the steps sounding now; sounding ranges point at the words' places
-// in the text. Hush silences it until the next evaluation, and stopping silences it.
+// in the text. A call `setcps(x)` or `setcpm(x)` with a plain number, anywhere in the evaluated text outside a comment
+// line, sets the tempo as Strudel does (x cycles per second, or per minute; Orpheo counts four beats to a cycle, so
+// 0.5 cps is 120 bpm); the last such call wins. Hush silences it until the next evaluation, and stopping silences it.
 
 let NULL_VOICES = 16;
 let NULL_STEPS = 32;
@@ -300,6 +302,34 @@ fn null_score(engine: NullEngine&, text: const u8[:], first_line: i64) {
     }
 }
 
+// The tempo a text sets with `setcps(x)` or `setcpm(x)`, in beats per minute (four to a cycle), or false.
+fn null_tempo(text: const u8[:]) -> f64, bool {
+    var bpm = 0.0;
+    var found = false;
+    each_split(text, '\n') {
+        let line = trim(it);
+        if !starts_with(line, "//") {
+            for call, i in ["setcps(", "setcpm("] {
+                var from = 0;
+                loop {
+                    let at = find(line[from..], call);
+                    if at < 0 { break; }
+                    let start = from + at + call.len;
+                    from = start;
+                    let close = find(line[start..], ")");
+                    if close < 0 { break; }
+                    let value, ok = parse_flt(trim(line[start..start + close]));
+                    if ok && value > 0.0 {
+                        bpm = if i == 0 { value * 240.0 } else { value * 4.0 };
+                        found = true;
+                    }
+                }
+            }
+        }
+    };
+    return bpm, found;
+}
+
 fn null_handle(engine: NullEngine&, request: EngineRequest, text: const u8[:], messages: EngineMessage[>..<]&,
                texts: u8[>..<]&) {
     match request {
@@ -336,6 +366,11 @@ fn null_handle(engine: NullEngine&, request: EngineRequest, text: const u8[:], m
             if newline >= 0 { first = text[..newline]; }
             null_score(engine, text, e.first_line);
             engine.playing = engine.voices.len > 0;
+            let bpm, found = null_tempo(text);
+            if found && bpm > 0.0 && bpm < 1000.0 && bpm != engine.bpm {
+                engine.bpm = bpm;
+                post(messages, texts, EngineEvent.Tempo { bpm });
+            }
             post(messages, texts, EngineEvent.Log { LogLevel.Info },
                  str("eval #", engine.evaluations, " ", unit_name(e.unit), " lines ", e.first_line, "-", e.last_line,
                      " (", text.len, " bytes): ", first));

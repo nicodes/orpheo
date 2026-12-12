@@ -22,6 +22,12 @@ struct Theme {
     string:      u32 = 0xfde68a,
     sounding_bg: u32 = 0x7c2d12,
     sounding_fg: u32 = 0xffedd5,
+    // Code: numbers and method names (from the signal scale's bright end), the selection, and the flash over what was
+    // just evaluated.
+    number:    u32 = 0xf8a21c,
+    method:    u32 = 0xee5f2c,
+    selection: u32 = 0x44403c,
+    flash:     u32 = 0x45125a,
     // An element that is off: an unlit beat, an empty step.
     unlit: u32 = charts::UNLIT,
     // The signal scale, low to high, as the chart painters take it.

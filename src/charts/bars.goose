@@ -29,8 +29,8 @@ fn detail_slot_columns(slots: i64, width: i64, slot: i64, gap: i64) -> i64, i64 
     return first, first + span - min(gap, span - 1);
 }
 
-fn detail_bars(frame: loon::Frame&, area: loon::Rect, values: const f64[:], peaks: const f64[:], options: Bars,
-               mirrored: bool) {
+fn detail_bars<T, P>(frame: loon::Frame&, area: loon::Rect, values: const T[:], peaks: const P[:], options: Bars,
+                    mirrored: bool) {
     let box = detail_box(frame, area);
     loon::fill(frame, box, options.ground);
     if box.width == 0 || box.height == 0 || values.len == 0 { return; }
@@ -39,7 +39,7 @@ fn detail_bars(frame: loon::Frame&, area: loon::Rect, values: const f64[:], peak
     for slot in slots {
         let first, last = detail_bucket(values.len, slots, slot);
         let value = detail_bucket_max(values, first, last, 0.0, 1.0);
-        let peak = if peaks.len == values.len { detail_bucket_max(peaks, first, last, 0.0, 1.0) } else { 0.0 };
+        let peak = if peaks.len == values.len { detail_bucket_peak(peaks, first, last) } else { 0.0 };
         let left, right = detail_slot_columns(slots, width, slot, max(options.gap, 0));
         for column in left..right {
             if mirrored { detail_mirrored_column(frame, box, box.x + column, value, peak, options); }
@@ -102,12 +102,12 @@ fn detail_mirrored_column(frame: loon::Frame&, box: loon::Rect, x: i64, value: f
 
 // Upright bars of `values` in 0..1, with optional peak-hold caps from `peaks` (same length as `values`, or empty
 // for none). More values than columns are downsampled by their maximum; fewer spread over the width.
-fn bars(frame: loon::Frame&, area: loon::Rect, values: const f64[:], peaks: const f64[:], options: Bars = Bars { .. }) {
+fn bars<T>(frame: loon::Frame&, area: loon::Rect, values: const T[:], peaks: const T[:], options: Bars = Bars { .. }) {
     detail_bars(frame, area, values, peaks, options, false);
 }
 
 // Bars centred on the middle of the area, reaching up and down by half the value each.
-fn mirrored_bars(frame: loon::Frame&, area: loon::Rect, values: const f64[:], peaks: const f64[:],
+fn mirrored_bars<T>(frame: loon::Frame&, area: loon::Rect, values: const T[:], peaks: const T[:],
                  options: Bars = Bars { .. }) {
     detail_bars(frame, area, values, peaks, options, true);
 }
@@ -122,7 +122,45 @@ struct BarMotion {
     drop: f64 = 0.6,
 }
 
-// Smoothed levels with peak hold, one entry per input value. Draw `levels` with `peaks` as the caps.
+// One smoothed level with its held peak. A plain value, so an array of them can live anywhere the caller keeps state
+// (a fixed array per channel, an element of a larger record); `bar_levels_step` advances them and `level_bars` draws
+// them with no copy.
+struct BarLevel {
+    level: f64 = 0.0,
+    peak:  f64 = 0.0,
+    held:  f64 = 0.0,
+}
+
+fn detail_bar_follow(bar: BarLevel&, input: f64, step: f64, motion: BarMotion) {
+    let target = detail_clean(input, 0.0, 1.0);
+    let level = bar.level;
+    let lag = if target > level { motion.rise } else { motion.fall };
+    bar.level = if !(lag > 0.0) { target } else { level + (target - level) * (1.0 - exp(-step / lag)) };
+    let now = bar.level;
+    if now >= bar.peak {
+        bar.peak = now;
+        bar.held = 0.0;
+    } else {
+        bar.held += step;
+        if bar.held > detail_clean(motion.hold, 0.0, 3600.0) {
+            bar.peak = max(now, bar.peak - detail_clean(motion.drop, 0.0, 1000.0) * step);
+        }
+    }
+}
+
+// Advance the first `min(levels.len, input.len)` levels by `dt` seconds towards `input` (f32 or f64 values).
+fn bar_levels_step<T>(levels: BarLevel[:], input: const T[:], dt: f64, motion: BarMotion = BarMotion { .. }) {
+    let step = detail_clean(dt, 0.0, 1.0);
+    for i in min(levels.len, input.len) { detail_bar_follow(levels[i], input[i], step, motion); }
+}
+
+// Upright bars of smoothed levels with their peaks as caps.
+fn level_bars(frame: loon::Frame&, area: loon::Rect, levels: const BarLevel[:], options: Bars = Bars { .. }) {
+    detail_bars(frame, area, levels, levels, options, false);
+}
+
+// Smoothed levels with peak hold in growable arrays, one entry per input value, for a caller that owns the state as a
+// local. Draw `levels` with `peaks` as the caps.
 root struct BarState {
     levels: f64[>..] = [],
     peaks:  f64[>..] = [],
@@ -144,19 +182,10 @@ fn bar_state_step(state: BarState&, input: const f64[:], dt: f64, motion: BarMot
     }
     let step = detail_clean(dt, 0.0, 1.0);
     for i in input.len {
-        let target = detail_clean(input[i], 0.0, 1.0);
-        let level = state.levels[i];
-        let lag = if target > level { motion.rise } else { motion.fall };
-        state.levels[i] = if !(lag > 0.0) { target } else { level + (target - level) * (1.0 - exp(-step / lag)) };
-        let now = state.levels[i];
-        if now >= state.peaks[i] {
-            state.peaks[i] = now;
-            state.held[i] = 0.0;
-        } else {
-            state.held[i] += step;
-            if state.held[i] > detail_clean(motion.hold, 0.0, 3600.0) {
-                state.peaks[i] = max(now, state.peaks[i] - detail_clean(motion.drop, 0.0, 1000.0) * step);
-            }
-        }
+        var bar = BarLevel { state.levels[i], state.peaks[i], state.held[i] };
+        detail_bar_follow(bar, input[i], step, motion);
+        state.levels[i] = bar.level;
+        state.peaks[i] = bar.peak;
+        state.held[i] = bar.held;
     }
 }

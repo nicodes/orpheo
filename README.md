@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: e5e9823a668d90f50dcbb374363468e194b0d301f22ffa30e509a9c3bcddc652 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 4f75677cab8cb586260ef5bb0d62a7893e5c2af7c0baa4d853d3771d50460298 -->
 
 # Orpheo
 
@@ -8,7 +8,7 @@ It is written in [Goose](https://github.com/aardappel/goose) on [Loon](https://g
 
 ## Status
 
-Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The only engine is a built-in **null engine**: it makes no sound, logs what it is asked to evaluate and draws a synthetic signal from the evaluated text, so every key and every view works end to end without a real engine installed. The layouts and key bindings may still change.
+Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The only engine is a built-in **null engine**: it makes no sound, logs what it is asked to evaluate and draws a synthetic signal from the evaluated text, so every key and every view works end to end without a real engine installed. Like Strudel, it takes its tempo from a `setcps(x)` or `setcpm(x)` call with a plain number in the evaluated text (cycles per second or per minute); Orpheo counts four beats to a cycle, so `setcps(0.5)` is 120 bpm. The layouts and key bindings may still change.
 
 ## Build and run from source
 
@@ -30,19 +30,25 @@ orpheo --help      Show the help
 orpheo --version   Show the version
 ```
 
-A workspace is a folder of pattern files: the plain files directly inside it. Hidden files and subfolders are not listed. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file.
+A workspace is a folder of pattern files: the plain files directly inside it. Hidden files and subfolders are not listed. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file. A file is saved byte for byte as you left it: Windows line endings (CRLF) and tabs are kept.
+
+## The editor
+
+Each open file has its own editor, with undo and redo, selection with Shift and the mouse, word motion, indenting, comment toggling in the language's comment style, find, bracket matching and pasting. A gutter shows line numbers and marks each pattern's label line: active, muted or soloed. Code is coloured as you type, and the words that are sounding now are lit. Evaluating flashes the lines sent; an evaluation error marks its line and shows the message beside it until the next evaluation. At the Pattern level the editor shows only that pattern's lines, and edits there change the file.
+
+Copying writes to the system clipboard through the terminal (OSC 52) where the terminal allows it; Ctrl+V always pastes what was last copied in Orpheo, and your terminal's own paste works as well.
 
 ## Levels and layouts
 
 Orpheo has three levels, and Enter and Esc move between them:
 
-- **Workspace**: a tile per file, with its engine's state, its patterns and a small spectrum, beside a cycle radar, the tempo, loudness, engine health and the log of every file.
+- **Workspace**: a grid of tiles, one per file, with its state, engine, tempo, a live spectrum, its patterns with their mute and solo state, and its last log line, beside a cycle radar, the tempo, loudness, engine health and the log of every file. A file not opened yet says how to open it.
 - **File**: one file, in the editor, with its patterns, tempo, beat, levels, spectrum, scope, piano roll and log.
 - **Pattern**: one pattern of the file, with the panels that fit it: a piano roll when it plays notes, a step grid when it plays named sounds, a curve per parameter that moves, its events and structure.
 
 Every file you open runs at once, each with its own engine, text and state; a file you have not opened costs nothing. A pattern is a section that starts with a label line: `$:`, or a name such as `bass:`. A label written `_$:` or `_bass:` is muted.
 
-F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space.
+F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space.
 
 ## Keys
 
@@ -57,15 +63,21 @@ F3 cycles the layouts of a level: **Mission control** and **Plain** for the work
 | F2 | Start or stop the engine |
 | F3 | Next layout of this level |
 | Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it |
-| Esc | In the editor: leave the editor. Elsewhere: zoom out a level |
+| Esc | In the editor: clear the selection, or leave the editor when there is none. Elsewhere: zoom out a level |
 | Left, Right (outside the editor), or Alt+Left, Alt+Right | Previous or next pattern |
 | M (outside the editor), or Alt+M | Mute or unmute the focused pattern: rewrites its `_` marker and evaluates again |
 | S (outside the editor), or Alt+S | Solo the focused pattern: the other patterns are muted in what is sent, never in your text |
 | Alt+1 to Alt+9 | Mute or unmute pattern 1 to 9 |
 | H, U | At the Pattern level: hide the focused panel for this pattern; show the hidden ones again |
-| Tab, Shift+Tab | Move the focus between the panels shown; the focused one is outlined |
-| Up, Down, Enter | Choose and open a file in the file tiles; choose a pattern in the pattern strips |
-| Up, Down, Page Up, Page Down, Home, End | Scroll the log |
+| Tab, Shift+Tab | Outside the editor: move the focus between the panels shown; the focused one is outlined. In the editor: indent or dedent |
+| Arrows, Home, End, Enter | Choose and open a file in the file tiles; choose a pattern in the pattern strips |
+| Up, Down, Page Up, Page Down, Home, End, mouse wheel | Scroll the log |
+| Ctrl+Z, Ctrl+Y | In the editor: undo, redo |
+| Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A | In the editor: copy, cut, paste, select all. Ctrl+C with nothing selected quits |
+| Ctrl+/ | In the editor: comment or uncomment the selected lines (Ctrl+_ in terminals that send that) |
+| Ctrl+F | Find in the file: Enter or Down for the next match, Shift+Enter or Up for the previous, Esc to close |
+| Shift+arrows, Ctrl+Left, Ctrl+Right | In the editor: select; move by word |
+| Mouse click, drag, wheel | Focus a panel; in the editor, place the caret, select and scroll |
 | Ctrl+Q, or Ctrl+C | Quit |
 
 Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are. Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.

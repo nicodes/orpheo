@@ -81,3 +81,21 @@ fn read(directory: const u8[:], name: const u8[:]) -> u8[>..] {
     assert(read_file(str(directory, "/", name), text));
     return text;
 }
+
+// The current file's text, and its caret as a byte offset into it.
+fn text(model: orpheo::Model&) -> u8[>..] {
+    var out: u8[>..] = [];
+    if orpheo::has_open_file(model) { orpheo::session_text(model, model.current, out); }
+    return out;
+}
+
+fn session_text(model: orpheo::Model&, session: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    orpheo::session_text(model, session, out);
+    return out;
+}
+
+fn caret(model: orpheo::Model&) -> i64 {
+    let whole = text(model);
+    return orpheo::offset_of(whole[..], orpheo::current_code(model).caret);
+}

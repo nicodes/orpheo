@@ -201,7 +201,7 @@ class Console(unittest.TestCase):
                 terminal.escape()
                 terminal.escape()
                 terminal.contains('[Files]')
-                terminal.send('\x1b[B\x1b[B\r')
+                terminal.send('\x1b[F\r')  # End: the last tile
                 terminal.contains('Code: patterns.strudel')
                 terminal.escape()
                 terminal.send(RIGHT + '\r')
@@ -209,7 +209,7 @@ class Console(unittest.TestCase):
                 terminal.escape()
                 terminal.escape()
                 terminal.contains('[Files]')
-                terminal.send('\x1b[A\x1b[A\r')
+                terminal.send('\x1b[H\r')  # Home: the first tile
                 terminal.contains('Code: a.strudel')
                 # Quitting with unsaved changes asks; n discards them.
                 terminal.send('y')

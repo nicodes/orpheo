@@ -53,6 +53,22 @@ fn null_engine_lifecycle() {
     assert(out.len == 1 && out[0].event == orpheo::EngineEvent.Log { orpheo::LogLevel.Error });
     clear();
 
+    // setcps and setcpm in the evaluated text set the tempo (four beats to a cycle); a commented call does not, and
+    // the last call wins.
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 },
+                        "setcps(1)\n// setcps(9)\nsetcpm( 30 ) s(\"bd\")", out, texts);
+    var tempo = 0.0;
+    for m in out { match m.event { Tempo t => { tempo = t.bpm; }, _ => {} } }
+    assert(tempo == 120.0);
+    clear();
+    // The same tempo again is not announced again; text with no call leaves it.
+    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 2 }, "setcps(0.5)\ns(\"bd\")",
+                        out, texts);
+    for m in out { match m.event { Tempo => { assert(false); }, _ => {} } }
+    clear();
+    let _bpm, found = orpheo::null_tempo("s(\"bd\")");
+    assert(!found);
+
     orpheo::engine_send(host, orpheo::EngineRequest.Stop, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Stopped });
 }
@@ -116,8 +132,14 @@ fn key_table() {
     assert(command(check::ctrl('q')) == orpheo::Command.Quit);
     assert(command(check::function(2)) == orpheo::Command.ToggleEngine);
     assert(command(check::function(3)) == orpheo::Command.CycleLayout);
-    assert(command(check::tab()) == orpheo::Command.FocusNext);
-    assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true)) == orpheo::Command.FocusPrevious);
+    assert(command(check::ctrl('f')) == orpheo::Command.Find);
+    // Tab and Shift+Tab indent and dedent in the editor, and move the focus outside it.
+    assert(command(check::tab()) == orpheo::Command.None);
+    assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true)) == orpheo::Command.None);
+    assert(command(check::tab(), false) == orpheo::Command.FocusNext);
+    assert(command(check::key(loon_terminal::KeyCode.Tab, 0, false, false, true), false) == orpheo::Command.FocusPrevious);
+    // The editor's own keys are never taken by the table: undo, redo, copy, cut, paste, select all, comment.
+    for c in ['z', 'y', 'c', 'x', 'v', 'a', '/', '_'] { assert(command(check::ctrl(c)) == orpheo::Command.None); }
     // While typing, plain keys belong to the editor, and Escape leaves it.
     assert(command(check::enter()) == orpheo::Command.None);
     assert(command(check::char('.')) == orpheo::Command.None);
@@ -139,9 +161,9 @@ fn key_table() {
     assert(command(check::char('S'), false) == orpheo::Command.Solo);
     assert(command(check::char('h'), false) == orpheo::Command.HidePanel);
     assert(command(check::char('u'), false) == orpheo::Command.ShowPanels);
-    // Every hint names a command some binding runs.
+    // Every hint names a command some binding runs, or is one of the editor's own keys (None).
     for help in orpheo::KEY_HELP {
-        var bound = false;
+        var bound = help.command == orpheo::Command.None;
         for b in orpheo::BINDINGS { if b.command == help.command { bound = true; } }
         assert(bound);
     }
