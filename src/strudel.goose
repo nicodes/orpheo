@@ -106,6 +106,8 @@ root struct StrudelBrowser {
     // been told to.
     closing_by: i64  = 0,
     ending:     bool = false,
+    // Whether the log has said that the browser could not read a message.
+    rejected_told: bool = false,
 }
 
 // The one browser of this program, and its protocol client. Globals, because Goose keeps a root struct out of another
@@ -125,6 +127,7 @@ fn strudel_reset() {
     b.launches = 0;
     b.closing_by = 0;
     b.ending = false;
+    b.rejected_told = false;
     let c .= strudel_client;
     cdp::reopen(c);
     cdp::clear_notes(c);
@@ -263,6 +266,7 @@ fn strudel_launched(b: StrudelBrowser&, ok: bool, why: const u8[:], messages: En
     b.launches += 1;
     b.closing_by = 0;
     b.ending = false;
+    b.rejected_told = false;
     cdp::reopen(strudel_client);
     b.initial.clear();
     b.product.clear();
@@ -647,7 +651,19 @@ fn detail_note(b: StrudelBrowser&, note: cdp::Note, method: const u8[:], body: c
                messages: EngineMessage[>..<]&, texts: u8[>..<]&) {
     match note.kind {
         Event => { detail_event(b, note.session, method, body, messages, texts); },
-        Malformed => {},
+        Malformed => {
+            // The browser could not read a message from Orpheo; which call it was cannot be told, so nothing fails here
+            // (that call meets its own deadline). Said once per browser.
+            if note.code == -32700 && !b.rejected_told {
+                b.rejected_told = true;
+                for i in b.pages.len {
+                    if detail_live(b.pages[i].phase) {
+                        detail_say(messages, texts, i, EngineEvent.Log { LogLevel.Error },
+                                   str("the browser rejected a message from Orpheo: ", body)[..]);
+                    }
+                }
+            }
+        },
         Oversized => {},
         _ => { detail_answer(b, note, method, body, messages, texts); },
     }
@@ -681,8 +697,7 @@ fn detail_answer(b: StrudelBrowser&, note: cdp::Note, method: const u8[:], body:
         match note.kind {
             Timeout => { format(why, "the page stopped answering (", method, " took longer than its deadline)"); },
             Error => {
-                if note.code == -32700 { format(why, "the browser rejected Orpheo's ", method, " message: ", body); }
-                else { format(why, method, " failed: ", body); }
+                format(why, method, " failed: ", body);
             },
             _ => { why.append(body); },
         }
@@ -908,7 +923,10 @@ fn detail_evaluated(b: StrudelBrowser&, page: i64, body: const u8[:], messages: 
 //
 // An event must never be shown against the wrong pattern, so a registration gets a line only on good evidence:
 //   - by position: every position of its events that lies in a pattern Orpheo found lies in the same one, whose label
-//     is its label, and no other registration claims that pattern that way;
+//     is its label, and no other registration claims that pattern that way; and that pattern is the same in order
+//     among the patterns found with that label as the registration is among the registrations with it (the n-th
+//     `$:` found for the n-th `$` registered), since a pattern built from a constant written inside another
+//     pattern's lines points there;
 //   - by order: when there is no such evidence, and the registrations match the patterns found one for one, in count
 //     and in every label.
 // When the two disagree it gets none. Code that registers patterns elsewhere (`.p()` on a constant, a label inside a
@@ -949,31 +967,50 @@ fn strudel_attribute(text: const u8[:], first_line: i64, names: const u8[:], cou
         if found < 0 { continue; }
         if claim[owner] == -1 { claim[owner] = found; } else if claim[owner] != found { claim[owner] = -2; }
     }
-    var refused: bool[..MAX_PATTERNS] = [];
+    var refused:     bool[..MAX_PATTERNS] = [];
+    var contradicts: bool[..MAX_PATTERNS] = [];
     for j in n {
         refused.push(false);
+        contradicts.push(false);
         if claim[j] < 0 { continue; }
         // Its label must be the pattern's own, and no other registration may claim the same pattern.
         var expected: u8[>..] = [];
         detail_label_name(spans[claim[j]], expected);
         var name: u8[>..] = [];
         var m = 0;
+        // Its index among the registrations with its label.
+        var among = 0;
         each_split(names, '\n') {
             if m == j { name.append(it); }
             m += 1;
         };
+        m = 0;
+        each_split(names, '\n') {
+            if m < j && it == name[..] { among += 1; }
+            m += 1;
+        };
+        // The claimed pattern's index among the patterns found with that label.
+        var found_among = 0;
+        for q in claim[j] {
+            var other: u8[>..] = [];
+            detail_label_name(spans[q], other);
+            if other[..] == expected[..] { found_among += 1; }
+        }
         var shared = false;
         for q in n { if q != j && claim[q] == claim[j] { shared = true; } }
-        refused[j] = expected[..] != name[..] || shared;
+        // A shared pattern is no evidence; a label or a place that does not fit contradicts the order.
+        contradicts[j] = expected[..] != name[..] || among != found_among;
+        refused[j] = contradicts[j] || shared;
     }
     for j in n { if refused[j] { claim[j] = -3; } }
-    // A refused claim (-3) or one pointing two ways (-2) is no evidence either way.
+    // A claim pointing two ways (-2) or shared with another registration is no evidence either way; one that
+    // contradicts its label or its place leaves no line.
     var unmatched = false;
     for j in n {
         var line: i64 = 0;
         if claim[j] >= 0 {
             if !by_order || claim[j] == j { line = spans[claim[j]].first_line; }
-        } else if by_order {
+        } else if by_order && !contradicts[j] {
             line = spans[j].first_line;
         }
         if line > 0 { labels.push((line + first_line - 1) as i32); } else {

@@ -607,7 +607,8 @@ fn attribution() {
     unmatched = orpheo::strudel_attribute(blocky, 1, "$\n$\n$\n", 3,
                                           [0, find(blocky, "bd"), 1, find(blocky, "hh"),
                                            2, find(blocky, "sd")], labels);
-    assert(unmatched && labels[0] == 0 && labels[1] == 0 && labels[2] == 5);
+    // (The third is the second `$:` found but the third `$` registered, so its position is not trusted either.)
+    assert(unmatched && labels[0] == 0 && labels[1] == 0 && labels[2] == 0);
     // Without positions: two labels found, three registered.
     unmatched = orpheo::strudel_attribute(blocky, 1, "$\n$\n$\n", 3, [], labels);
     assert(unmatched && labels[0] == 0 && labels[1] == 0 && labels[2] == 0);
@@ -624,6 +625,12 @@ fn attribution() {
     // A label that does not match the pattern its position points to.
     unmatched = orpheo::strudel_attribute(two, 1, "lead\n$\n", 2, [0, find(two, "bd")], labels);
     assert(unmatched && labels[0] == 0 && labels[1] == 0);
+    // A constant written inside the first pattern's lines and used by the second, with a label in a block after them,
+    // and only the constant's mini-notation carrying positions: no line rather than the first pattern's.
+    let reviewer = "$: note('c e g').s('sawtooth')\nconst lead = note(\"c4 e4 g4\")\n\n$: lead.s('square')\n\nif (true) {\n  $: s('hh*4')\n}\n";
+    let c4 = find(reviewer, "c4 e4 g4");
+    unmatched = orpheo::strudel_attribute(reviewer, 1, "$\n$\n$\n", 3, [1, c4, 1, c4 + 3, 1, c4 + 6], labels);
+    assert(unmatched && labels.len == 3 && labels[0] == 0 && labels[1] == 0 && labels[2] == 0);
     // Lines count from where the text starts in the document; numbers out of range are held in it (a position past
     // the end lies in no pattern, one before the start in the first), and can cost a line but never cause a wrong one.
     unmatched = orpheo::strudel_attribute(two, 10, "$\n$\n", 2, [-1, 3, 99, 3, 0, 9223372036854775807], labels);
@@ -675,12 +682,12 @@ fn invalid_text() {
     assert(messages[0].event == orpheo::EngineEvent.EvalError { 2, 2 });
     assert(!sent_has("orpheo.evaluate"));
     messages.clear();
-    // (Older calls are answered first: the browser's blank page was asked to close, and to report new targets.)
-    reply("Target.closeTarget", "{}");
-    reply("Target.setDiscoverTargets", "{}");
     send(0, orpheo::EngineRequest.Hush);
     feed("{\"error\":{\"code\":-32700,\"message\":\"JSON: invalid UTF-8 string at position 40\"}}");
-    assert(said_has("0 error Strudel stopped: the browser rejected Orpheo's Runtime.evaluate message"));
+    feed("{\"error\":{\"code\":-32700,\"message\":\"JSON: invalid UTF-8 string at position 40\"}}");
+    // Said once, and nothing fails: the call meets its own deadline.
+    assert(said()[..] == "0 error the browser rejected a message from Orpheo: the browser could not read a message (JSON: invalid UTF-8 string at position 40)\n");
+    assert(page_phase(0) == orpheo::PagePhase.Ready && waiting("Runtime.evaluate", SESSION) > 0);
 }
 
 // Sounding ranges are document lines even when the evaluated text starts further down.
