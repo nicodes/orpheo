@@ -278,7 +278,7 @@ fn detail_fail(b: StrudelBrowser&, page: i64, why: const u8[:], messages: Engine
     p.target.clear();
     detail_say(messages, texts, page, EngineEvent.Status { EngineStatus.Failed });
     detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Error },
-               str("the Strudel engine stopped: ", why, ". Press F2 to start it again."));
+               str("Strudel stopped: ", why, ". Press F2 to start it again."));
     detail_maybe_close(b);
 }
 
@@ -432,8 +432,8 @@ fn strudel_send(b: StrudelBrowser&, session: i64, request: EngineRequest, text: 
             }
         },
         SetTempo t => {
-            if !(t.bpm > 0.0) {
-                detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Error }, "the tempo must be positive");
+            if !(t.bpm > 0.0 && t.bpm < 1000.0) {
+                detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Error }, "tempo must be between 0 and 1000 bpm");
                 return;
             }
             if b.pages[page].phase != PagePhase.Ready {
@@ -605,6 +605,7 @@ fn detail_answer(b: StrudelBrowser&, note: cdp::Note, method: const u8[:], body:
             var r = json::reader(cdp::member_text(value, "cps"));
             let cps = json::read_number(r);
             detail_say(messages, texts, page, EngineEvent.Tempo { cps * 240.0 });
+            detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Info }, str("tempo ", cps * 240.0, " bpm")[..]);
         },
         detail_DO_FRAME => {
             var problem: u8[>..] = [];
@@ -808,8 +809,8 @@ fn detail_glue_event(b: StrudelBrowser&, page: i64, payload: const u8[:], messag
     if kind[..] == "glue" {
         if b.pages[page].phase != PagePhase.Loading { return; }
         if !strudel {
-            detail_fail(b, page, str("the Strudel bundle could not be loaded from ", STRUDEL_BUNDLE, ". Orpheo fetches it ",
-                                     "from the CDN each time the engine starts: check the network connection")[..],
+            detail_fail(b, page, str("its bundle could not be loaded from cdn.jsdelivr.net, where Orpheo fetches it ",
+                                     "each time the engine starts (check the network; ", STRUDEL_BUNDLE, ")")[..],
                         messages, texts);
         } else if version != STRUDEL_GLUE_VERSION {
             detail_fail(b, page, str("the page's glue is version ", version, ", not ", STRUDEL_GLUE_VERSION)[..], messages,

@@ -326,9 +326,10 @@ fn controls_and_errors() {
     send(0, orpheo::EngineRequest.SetTempo { 240.0 });
     assert(sent_has("orpheo.setCps(1.0)"));
     reply("Runtime.evaluate", R_SET_CPS, SESSION);
-    assert(messages.len == 1 && messages[0].event == orpheo::EngineEvent.Tempo { 240.0 });
+    assert(messages.len == 2 && messages[0].event == orpheo::EngineEvent.Tempo { 240.0 });
+    assert(said_has("0 info tempo 240.0 bpm"));
     send(0, orpheo::EngineRequest.SetTempo { 0.0 });
-    assert(said_has("0 error the tempo must be positive"));
+    assert(said_has("0 error tempo must be between 0 and 1000 bpm"));
     messages.clear();
     send(0, orpheo::EngineRequest.Hush);
     reply("Runtime.evaluate", R_HUSH, SESSION);
@@ -354,8 +355,8 @@ fn bundle_failures() {
     messages.clear();
     clear_out();
     emit("{\"type\":\"glue\",\"version\":1,\"strudel\":false}");
-    assert(said_has("0 failed\n") && said_has("the Strudel bundle could not be loaded from https://cdn.jsdelivr.net/"));
-    assert(said_has("check the network connection") && said_has("Press F2 to start it again."));
+    assert(said_has("0 failed\n") && said_has("Strudel stopped: its bundle could not be loaded from cdn.jsdelivr.net"));
+    assert(said_has("check the network; https://cdn.jsdelivr.net/") && said_has("Press F2 to start it again."));
     assert(sent_has("\"method\":\"Target.closeTarget\"") && sent_has("\"method\":\"Browser.close\""));
 
     fresh();
@@ -396,7 +397,7 @@ fn bundle_failures() {
     fresh();
     send(0, orpheo::EngineRequest.Start);
     orpheo::strudel_launched(orpheo::strudel_browser, false, "no browser was found", messages, texts);
-    assert(said()[..] == "0 starting\n0 failed\n0 error the Strudel engine stopped: no browser was found. Press F2 to start it again.\n");
+    assert(said()[..] == "0 starting\n0 failed\n0 error Strudel stopped: no browser was found. Press F2 to start it again.\n");
 }
 
 fn page_failures() {
@@ -411,19 +412,19 @@ fn page_failures() {
         clear_out();
         if which == 0 {
             event("Inspector.targetCrashed", "{}");
-            assert(said_has("0 error the Strudel engine stopped: the page crashed."));
+            assert(said_has("0 error Strudel stopped: the page crashed."));
         } else if which == 1 {
             send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 1 }, "while(true){}");
             now += 31 * SECOND;
             pump();
-            assert(said_has("0 error the Strudel engine stopped: the page stopped answering (Runtime.evaluate took longer than its deadline)."));
+            assert(said_has("0 error Strudel stopped: the page stopped answering (Runtime.evaluate took longer than its deadline)."));
         } else if which == 2 {
             event("Runtime.executionContextsCleared", "{}");
             assert(said_has("the page was reloaded"));
         } else {
             feed(str("{\"method\":\"Target.detachedFromTarget\",\"params\":{\"sessionId\":\"", SESSION,
                      "\",\"targetId\":\"T1\"}}")[..]);
-            assert(said_has("0 error the Strudel engine stopped: the page was closed."));
+            assert(said_has("0 error Strudel stopped: the page was closed."));
         }
         assert(said_has("0 failed\n") && !said_has("1 failed"));
         if which != 3 { assert(sent_has("\"targetId\":\"T1\"")); }
@@ -446,8 +447,8 @@ fn browser_failures() {
     ready(1, OTHER, "T2");
     messages.clear();
     orpheo::strudel_exited(orpheo::strudel_browser, "the browser exited with status 1", messages, texts);
-    assert(said_has("0 error the Strudel engine stopped: the browser exited with status 1."));
-    assert(said_has("1 error the Strudel engine stopped: the browser exited with status 1."));
+    assert(said_has("0 error Strudel stopped: the browser exited with status 1."));
+    assert(said_has("1 error Strudel stopped: the browser exited with status 1."));
     assert(!orpheo::strudel_launch_wanted(orpheo::strudel_browser));
     // Starting again starts a new browser.
     ready(0, SESSION, "T1");
@@ -459,7 +460,7 @@ fn browser_failures() {
     orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
     now += 11 * SECOND;
     pump();
-    assert(said_has("0 error the Strudel engine stopped: the browser did not answer on its DevTools pipe"));
+    assert(said_has("0 error Strudel stopped: the browser did not answer on its DevTools pipe"));
     assert(orpheo::strudel_closing(orpheo::strudel_browser));
 
     // Making the page fails.
@@ -468,7 +469,7 @@ fn browser_failures() {
     orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
     reply("Browser.getVersion", "{\"product\":\"Chrome/146.0\"}");
     fail_call("Target.createTarget");
-    assert(said_has("0 error the Strudel engine stopped: Target.createTarget failed"));
+    assert(said_has("0 error Strudel stopped: Target.createTarget failed"));
 
     // Stopping while the page is being made closes it once it exists.
     fresh();
