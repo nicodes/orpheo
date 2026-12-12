@@ -166,7 +166,7 @@ class Console(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='orpheo-conpty-') as folder:
             path = Path(folder)
             workspace(path)
-            terminal = ConPty(f'"{BINARY}" "{folder}"', 100, 30, dict(os.environ))
+            terminal = ConPty(f'"{BINARY}" --engine null "{folder}"', 100, 30, dict(os.environ))
             try:
                 terminal.contains('a.strudel')
                 terminal.contains('b.strudel')

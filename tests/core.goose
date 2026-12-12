@@ -127,14 +127,14 @@ fn mute_and_solo_text() {
 }
 
 fn telemetry_at(host: orpheo::EngineHost&, seconds: f64, frame: orpheo::TelemetryFrame&) -> bool {
-    return orpheo::engine_telemetry(host, (seconds * 1000000000.0) as! i64, frame);
+    return orpheo::engine_telemetry(host, 0, (seconds * 1000000000.0) as! i64, frame);
 }
 
 fn evaluate(host: orpheo::EngineHost&, text: const u8[:]) {
     var out:   orpheo::EngineMessage[>..<] = [];
     var texts: u8[>..<]                    = [];
     let whole = orpheo::whole_document(text);
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, whole.first_line, whole.last_line },
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, whole.first_line, whole.last_line },
                         text, out, texts);
 }
 
@@ -148,8 +148,8 @@ fn null_engine_signal() {
     assert(!telemetry_at(a, 0.0, frame));
     var out:   orpheo::EngineMessage[>..<] = [];
     var texts: u8[>..<]                    = [];
-    orpheo::engine_send(a, orpheo::EngineRequest.Start, "", out, texts);
-    orpheo::engine_send(b, orpheo::EngineRequest.Start, "", out, texts);
+    orpheo::engine_send(a, 0, orpheo::EngineRequest.Start, "", out, texts);
+    orpheo::engine_send(b, 0, orpheo::EngineRequest.Start, "", out, texts);
     // Running but nothing evaluated: a frame, silent.
     assert(telemetry_at(a, 0.0, frame) && !frame.running && frame.events.len == 0 && frame.peak[0] == 0.0);
     telemetry_at(b, 0.0, frame);
@@ -205,7 +205,7 @@ fn null_engine_signal() {
     // A later time moves the clock; the cycle follows the tempo.
     assert(telemetry_at(a, 3.3, frame) && abs(frame.cycle - 1.65) < 0.000001);
     // Hush silences until the next evaluation.
-    orpheo::engine_send(a, orpheo::EngineRequest.Hush, "", out, texts);
+    orpheo::engine_send(a, 0, orpheo::EngineRequest.Hush, "", out, texts);
     assert(telemetry_at(a, 3.4, frame) && !frame.running && frame.events.len == 0 && frame.rms[0] == 0.0);
     evaluate(a, text);
     assert(telemetry_at(a, 3.5, frame) && frame.running);
@@ -216,7 +216,7 @@ fn null_engine_signal() {
     evaluate(a, "note(\"c e g\")\n");
     assert(telemetry_at(a, 3.7, frame) && frame.running && frame.events.len == 6);
     // Stopping ends the frames.
-    orpheo::engine_send(a, orpheo::EngineRequest.Stop, "", out, texts);
+    orpheo::engine_send(a, 0, orpheo::EngineRequest.Stop, "", out, texts);
     assert(!telemetry_at(a, 3.8, frame));
 }
 

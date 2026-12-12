@@ -67,6 +67,7 @@ run = [
   "python tools/check_readme.py",
   "goose check --offline app/main.goose",
   "goose check --offline tests/cdp.goose",
+  "goose check --offline tests/strudel.goose",
   "goose check --offline tests/engine.goose",
   "goose check --offline tests/core.goose",
   "goose check --offline tests/reducer.goose",
@@ -79,9 +80,10 @@ run = [
 ]
 
 [tasks."test:unit"]
-description = "Run the DevTools Protocol client, the engine seam, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
+description = "Run the DevTools Protocol client, the Strudel engine against a scripted browser, the engine seam, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
 run = [
   "goose run --offline --debug tests/cdp.goose",
+  "goose run --offline --debug tests/strudel.goose",
   "goose run --offline --debug tests/engine.goose",
   "goose run --offline --debug tests/core.goose",
   "goose run --offline --debug tests/reducer.goose",
@@ -94,6 +96,10 @@ run = [
 [tasks."test:security"]
 description = "Check that file access stays inside the workspace and never overwrites when creating"
 run = "goose run --offline --debug tests/security.goose"
+
+[tasks."test:integration"]
+description = "Play Strudel for real in a Chromium-family browser through the built executable: start, evaluate, levels (also with reverb), clock, tempo, errors, hush, a crashed page and restart, a label inside a block, quitting and being killed; these need a browser and the network and skip with the reason without them. Also, with a stand-in browser: a browser that never answers is ended, and profiles planted in the cache folder (writable, read-only, or named by a relative XDG_CACHE_HOME) are never touched"
+run = "python tests/test_strudel.py"
 
 [tasks."test:e2e"]
 description = "Drive the built executable: the command line, then journeys in a pseudo-terminal on POSIX and ConPTY on Windows"

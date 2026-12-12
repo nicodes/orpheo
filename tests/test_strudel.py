@@ -1,0 +1,412 @@
+"""The Strudel engine for real: Orpheo starts a Chromium-family browser, which loads Strudel from the CDN.
+
+Needs a browser (found as Orpheo finds one, or named by ORPHEO_BROWSER) and the network; without either, the tests
+are skipped and say why. Run with `mise run test:integration` after `mise run build`.
+"""
+
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+from harness import CTRL_DOT, CTRL_ENTER, CTRL_Q, CTRL_T, DOWN, ESCAPE, F2, F3, F5, LEFT, run_cli
+
+BUNDLE = 'https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js'
+
+LIVE = ('setcps(0.5)\n\n$: s("sawtooth*4").note("c3 e3").pan(0.2).gain(0.6)\n\n'
+        'bass: note("c2 e2").s("square").lpf(400).gain(0.5)\n')
+# With reverb: Strudel renders its impulse response in an offline audio context, which must not take the meter over.
+REVERB = '$: s("sawtooth*4").note("c3").room(0.4)\n'
+# A label inside a block, which Orpheo's scan does not count as a pattern of its own.
+BLOCK = '$: s("sawtooth*2").note("c3")\n{\n  $: s("square*2").note("e3")\n}\n'
+UNMATCHED = 'some patterns could not be matched to their lines' 
+# The evaluation error is on line 4 of the file.
+BROKEN = '$: s("bd")\n\n$: note("c e g")\n$: s("hh*4"))\n'
+
+
+def network_problem():
+    """Why the bundle cannot be fetched, or None. A few tries, since a runner's resolver can be slow to start."""
+    problem = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(BUNDLE, method='HEAD'), timeout=15) as reply:
+                if reply.status == 200:
+                    return None
+                problem = f'the Strudel bundle answered {reply.status}'
+        except OSError as error:
+            problem = f'the Strudel bundle cannot be fetched ({error})'
+        time.sleep(5)
+    return problem
+
+
+def browser_problem():
+    """Orpheo's own search, through its command line: --help needs no browser, so ask for the engine on a missing
+    folder, which fails after the browser search."""
+    done = run_cli('--engine', 'strudel', str(Path(tempfile.gettempdir(), 'orpheo-no-such-folder')))
+    if 'needs a browser' in done.stderr:
+        return done.stderr.strip()
+    return None
+
+
+def processes_mentioning(text):
+    """Process ids whose command line contains `text` (Linux and macOS)."""
+    done = subprocess.run(['pgrep', '-f', text], capture_output=True, text=True)
+    return [int(pid) for pid in done.stdout.split()]
+
+
+def descendants(pid):
+    found = []
+    todo = [pid]
+    while todo:
+        done = subprocess.run(['pgrep', '-P', str(todo.pop())], capture_output=True, text=True)
+        for child in map(int, done.stdout.split()):
+            found.append(child)
+            todo.append(child)
+    return found
+
+
+def command_line(pid):
+    done = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def level_db(display):
+    """The left channel's peak from the Level panel, in dB (None when not shown)."""
+    match = re.search(r'L [^\n]*?(-?\d+) dB', display)
+    return int(match[1]) if match else None
+
+
+def cycle(display):
+    match = re.search(r'cycle (\d+)', display)
+    return int(match[1]) if match else None
+
+
+class Journeys(unittest.TestCase):
+    """Orpheo in a pseudo-terminal, with the browser's per-user folder in a folder of the test's own."""
+
+    def setUp(self):
+        from test_tui import Terminal
+        self.Terminal = Terminal
+        self.folder = tempfile.TemporaryDirectory(prefix='orpheo-strudel-')
+        self.addCleanup(self.folder.cleanup)
+        self.path = Path(self.folder.name)
+        (self.path / 'live.strudel').write_text(LIVE, encoding='utf-8')
+        (self.path / 'broken.strudel').write_text(BROKEN, encoding='utf-8')
+        # Profiles go in $XDG_CACHE_HOME/orpheo, here a folder of the test's own, to see that nothing is left in it.
+        self.cache = self.path / 'cache'
+        self.cache.mkdir()
+        self.temp = self.cache / 'orpheo'
+        self.environment = {'XDG_CACHE_HOME': str(self.cache)}
+
+    def terminal(self):
+        saved = {name: os.environ.get(name) for name in self.environment}
+        os.environ.update(self.environment)
+        try:
+            return self.Terminal(str(self.path), cwd=self.path, columns=140, rows=40, engine='strudel')
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def browser_pids(self):
+        return processes_mentioning(str(self.temp))
+
+    def profiles(self):
+        return sorted(p.name for p in self.temp.iterdir()) if self.temp.exists() else []
+
+    def wait(self, terminal, test, seconds, what):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            terminal.pump()
+            value = test(terminal.display())
+            if value:
+                return value
+        raise AssertionError(f'{what} did not happen in {seconds} s:\n{terminal.display()}')
+
+    def assert_nothing_left(self):
+        end = time.monotonic() + 5
+        while time.monotonic() < end and (self.browser_pids() or self.profiles()):
+            time.sleep(0.1)
+        self.assertEqual(self.browser_pids(), [], 'a browser process is still running')
+        self.assertEqual(self.profiles(), [], 'the browser profile was left behind')
+
+
+@unittest.skipIf(os.name == 'nt', 'the Strudel journeys use a POSIX pseudo-terminal (Linux and macOS)')
+class Strudel(Journeys):
+    @classmethod
+    def setUpClass(cls):
+        problem = browser_problem() or network_problem()
+        if problem:
+            raise unittest.SkipTest(problem)
+
+    def test_play_tempo_errors_hush_crash_and_restart(self):
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            terminal.send(DOWN + '\r')
+            started = time.monotonic()
+            terminal.contains('engine strudel: running', 60)
+            print(f'\nstart to ready: {time.monotonic() - started:.2f} s', file=sys.stderr)
+            self.assertTrue(self.browser_pids(), 'no browser process uses the private profile')
+            # The profile is the browser's own making, private to the user.
+            names = self.profiles()
+            self.assertEqual(len(names), 1, names)
+            profile = self.temp / names[0]
+            self.assertRegex(names[0], r'^browser-[0-9a-f]{16}$')
+            self.assertEqual(stat.S_IMODE(profile.stat().st_mode) & 0o077, 0, oct(profile.stat().st_mode))
+
+            # Evaluate: the sound plays, the clock runs and the analyser hears it.
+            evaluated = time.monotonic()
+            terminal.send(CTRL_ENTER)
+            terminal.contains('[cyclist] start', 30)
+            terminal.contains('playing', 30)
+            print(f'evaluate to playing: {time.monotonic() - evaluated:.2f} s', file=sys.stderr)
+            loud = self.wait(terminal, lambda d: (level_db(d) or -99) > -40 and level_db(d), 15, 'a level above -40 dB')
+            first = self.wait(terminal, cycle, 5, 'a cycle number')
+            time.sleep(2.5)
+            later = self.wait(terminal, lambda d: (cycle(d) or 0) > first and cycle(d), 10, 'the clock advancing')
+            print(f'level {loud} dB, cycle {first} -> {later}', file=sys.stderr)
+            terminal.contains('0.500 cps')
+
+            # Tempo: 180 bpm is 0.75 cycles a second.
+            terminal.send(CTRL_T)
+            terminal.contains('Tempo (bpm):')
+            terminal.send('180\r')
+            terminal.contains('tempo 180.0 bpm', 15)
+            terminal.contains('0.750 cps', 15)
+
+            # Hush stops the sound but not the engine.
+            terminal.send(CTRL_DOT)
+            terminal.contains('[cyclist] stop', 15)
+            terminal.contains('engine strudel: running', 5)
+
+            # A second file plays in a page of its own; its error is reported on its line.
+            terminal.send(ESCAPE + ESCAPE)
+            terminal.contains('2 files · 1 open')
+            terminal.send(LEFT)
+            terminal.send('\r')
+            terminal.contains('opened broken.strudel')
+            terminal.contains('engine strudel: running', 60)
+            terminal.send(F5)
+            terminal.contains('broken.strudel:4:', 30)
+
+            # A crashed page: its session fails with a clear line, and F2 starts it again.
+            renderers = [pid for pid in self.descendants_of_browser() if '--type=renderer' in command_line(pid)]
+            self.assertTrue(renderers, 'no renderer process found')
+            for pid in renderers:
+                os.kill(pid, signal.SIGKILL)
+            terminal.contains('engine strudel: failed', 20)
+            terminal.contains('Strudel stopped: the page crashed', 5)
+            terminal.send(F2)
+            terminal.contains('engine strudel: running', 60)
+            terminal.send(F5)
+            terminal.contains('broken.strudel:4:', 30)
+
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assert_nothing_left()
+
+    def descendants_of_browser(self):
+        pids = self.browser_pids()
+        found = []
+        for pid in pids:
+            found.append(pid)
+            found.extend(descendants(pid))
+        return sorted(set(found))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Chromium reads a proxy from the environment on Linux only')
+    def test_bundle_that_cannot_be_loaded_says_so(self):
+        # A proxy that refuses every connection: the bundle cannot be fetched.
+        self.environment.update({'all_proxy': 'http://127.0.0.1:9', 'https_proxy': 'http://127.0.0.1:9'})
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            terminal.send(DOWN + '\r')
+            terminal.contains('engine strudel: failed', 60)
+            # The plain layout has the widest log.
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains('Strudel stopped: its bundle could not be', 10)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assert_nothing_left()
+
+    def test_reverb_leaves_the_meter_working(self):
+        (self.path / 'reverb.strudel').write_text(REVERB, encoding='utf-8')
+        with self.terminal() as terminal:
+            terminal.contains('reverb.strudel')
+            terminal.send(DOWN + DOWN + '\r')
+            terminal.contains('opened reverb.strudel')
+            terminal.contains('engine strudel: running', 60)
+            terminal.send(CTRL_ENTER)
+            terminal.contains('playing', 30)
+            started = time.monotonic()
+            self.wait(terminal, lambda d: (level_db(d) or -99) > -40, 15, 'a level above -40 dB')
+            time.sleep(4)
+            loud = self.wait(terminal, lambda d: (level_db(d) or -99) > -40 and level_db(d), 5,
+                             'a level above -40 dB several seconds after the reverb started')
+            print(f'\nwith reverb: {loud} dB after {time.monotonic() - started:.1f} s', file=sys.stderr)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assert_nothing_left()
+
+    def test_a_label_inside_a_block(self):
+        # How Strudel 1.4.0 registers a label inside a block: as a pattern of its own, which Orpheo's scan does not
+        # count, so the patterns cannot all be matched to lines and the log says so, once.
+        (self.path / 'zz-block.strudel').write_text(BLOCK, encoding='utf-8')
+        with self.terminal() as terminal:
+            terminal.contains('zz-block.strudel')
+            terminal.send(DOWN + DOWN + '\r')
+            terminal.contains('opened zz-block.strudel')
+            terminal.contains('engine strudel: running', 60)
+            terminal.send(F5)
+            terminal.contains('playing', 30)
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains(UNMATCHED, 15)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assert_nothing_left()
+
+    def test_killed_orpheo_leaves_no_browser_running(self):
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            terminal.send(DOWN + '\r')
+            terminal.contains('engine strudel: running', 60)
+            browser = self.browser_pids()
+            self.assertTrue(browser)
+            os.kill(terminal.child, signal.SIGKILL)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and self.browser_pids():
+                time.sleep(0.1)
+            left = self.browser_pids()
+            print(f'\nafter killing Orpheo: browser processes left {left}, profile left {self.profiles()}',
+                  file=sys.stderr)
+            self.assertEqual(left, [], 'the browser outlived a killed Orpheo')
+            # Let the pseudo-terminal's session end as it does after a quit: it reports the exit, then waits to be released.
+            terminal.wait_for_report()
+            terminal.wait_for_report()
+            os.write(terminal.release, b'1')
+            # Keep reading the terminal: macOS holds the session's exit until its output has been read.
+            end = time.monotonic() + 10
+            while terminal.process.poll() is None and time.monotonic() < end:
+                terminal.pump()
+
+
+@unittest.skipIf(os.name == 'nt', 'the journeys use a POSIX pseudo-terminal (Linux and macOS)')
+class Profiles(Journeys):
+    """No browser or network needed: a stand-in browser that never answers."""
+
+    def stand_in(self, name, script):
+        program = self.path / name
+        program.write_text('#!/bin/sh\n' + script, encoding='utf-8')
+        program.chmod(0o755)
+        return program
+
+    def planted(self, cache):
+        """A stale-looking profile in `cache`/orpheo that is a link to another folder (here a scratch one), as someone
+        who could write there might plant it; returns the victim folder and a listing of it."""
+        victim = self.path / ('victim-' + cache.name)
+        (victim / 'sub').mkdir(parents=True)
+        (victim / 'precious.txt').write_text('keep me')
+        (victim / 'sub' / 'deep.txt').write_text('keep me too')
+        (cache / 'orpheo').mkdir(parents=True, exist_ok=True)
+        os.symlink(victim, cache / 'orpheo' / 'browser-0123456789abcdef')
+        (cache / 'orpheo' / 'browser-0123456789abcdef.beat').write_text('1')
+        return victim, sorted(str(p.relative_to(victim)) for p in victim.rglob('*'))
+
+    def start_and_quit(self, failed_line):
+        # A browser that exits at once: Orpheo goes through finding the folder and starting the browser.
+        self.environment['ORPHEO_BROWSER'] = str(self.stand_in('browser', 'exit 1\n'))
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            terminal.send(DOWN + '\r')
+            terminal.contains('engine strudel: failed', 30)
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains(failed_line, 5)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def assert_untouched(self, cache, victim, before):
+        self.assertEqual(sorted(str(p.relative_to(victim)) for p in victim.rglob('*')), before)
+        self.assertEqual((victim / 'precious.txt').read_text(), 'keep me')
+        self.assertTrue((cache / 'orpheo' / 'browser-0123456789abcdef').is_symlink())
+        self.assertEqual((cache / 'orpheo' / 'browser-0123456789abcdef.beat').read_text(), '1')
+
+    def test_planted_profiles_are_never_touched(self):
+        # Orpheo removes only the profile it made in this run; it sweeps nothing.
+        victim, before = self.planted(self.cache)
+        self.start_and_quit('the browser exited with status 1')
+        self.assert_untouched(self.cache, victim, before)
+        self.assertEqual(self.profiles(), ['browser-0123456789abcdef', 'browser-0123456789abcdef.beat'])
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can write in any folder')
+    def test_a_cache_orpheo_cannot_write_is_refused(self):
+        victim, before = self.planted(self.cache)
+        (self.cache / 'orpheo').chmod(0o555)
+        self.addCleanup((self.cache / 'orpheo').chmod, 0o755)
+        self.start_and_quit('Orpheo cannot write in')
+        self.assert_untouched(self.cache, victim, before)
+
+    def test_a_relative_cache_folder_is_ignored(self):
+        # A relative XDG_CACHE_HOME is ignored, as the XDG specification requires: the profile goes under HOME.
+        relative = self.path / 'relative'
+        victim, before = self.planted(relative)
+        home = self.path / 'home'
+        home.mkdir()
+        self.environment.update({'XDG_CACHE_HOME': 'relative', 'HOME': str(home)})
+        self.start_and_quit('the browser exited with status 1')
+        self.assert_untouched(relative, victim, before)
+        self.assertEqual(sorted(p.name for p in (home / '.cache' / 'orpheo').iterdir()), [])
+
+    def test_a_browser_that_never_answers_is_ended(self):
+        # As a launcher script that does not pass the pipe on would: it runs, and never says anything.
+        started = self.path / 'started'
+        self.environment['ORPHEO_BROWSER'] = str(self.stand_in('browser', f'echo $$ >> "{started}"\nexec sleep 600\n'))
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            terminal.send(DOWN + '\r')
+            terminal.contains('engine strudel: starting', 10)
+            terminal.contains('engine strudel: failed', 45)
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains('did not answer on its DevTools pipe within 30 seconds', 5)
+            first = int(started.read_text().split()[0])
+            end = time.monotonic() + 10
+            while time.monotonic() < end and alive(first):
+                terminal.pump()
+            self.assertFalse(alive(first), 'the browser that never answered is still running')
+            # F2 starts the engine again, with a new browser.
+            terminal.send(F2)
+            end = time.monotonic() + 15
+            while time.monotonic() < end and len(started.read_text().split()) < 2:
+                terminal.pump()
+            pids = [int(pid) for pid in started.read_text().split()]
+            self.assertEqual(len(pids), 2, 'F2 did not start a new browser')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        end = time.monotonic() + 5
+        while time.monotonic() < end and alive(pids[1]):
+            time.sleep(0.1)
+        self.assertFalse(alive(pids[1]), 'the second browser outlived Orpheo')
+        self.assertEqual(self.profiles(), [])
+
+
+def alive(pid):
+    """True while process `pid` runs (a zombie, ended but not yet reaped by its parent, counts as ended)."""
+    done = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True)
+    state = done.stdout.strip()
+    return bool(state) and not state.startswith('Z')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
