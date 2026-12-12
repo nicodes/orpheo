@@ -24,7 +24,10 @@ enum BrowserPhase { Down, Wanted, Connecting, Up, Closing }
 
 enum PagePhase { Off, Waiting, Creating, Attaching, Loading, Starting, Ready, Failed }
 
-// What a call was for, kept in its tag beside the page it belongs to: tag = (page + 1) * 64 + purpose.
+// What a call was for, kept in its tag beside the page it belongs to and that page's generation:
+// tag = ((page + 1) * detail_GENERATIONS + generation % detail_GENERATIONS) * 64 + purpose. A page's generation
+// changes whenever it starts, stops or fails, so a reply to a call made for an earlier attempt is told apart from one
+// for the current attempt and ignored.
 let detail_DO_VERSION = 1;
 let detail_DO_TARGETS = 2;
 let detail_DO_CREATE = 3;
@@ -38,6 +41,7 @@ let detail_DO_TEMPO = 10;
 let detail_DO_FRAME = 11;
 let detail_DO_CLOSE = 12;
 let detail_DO_BROWSER = 13;
+let detail_GENERATIONS: i64 = 1048576;
 
 // Deadlines, in nanoseconds.
 let detail_SECOND:        i64 = 1000000000;
@@ -45,15 +49,18 @@ let STRUDEL_CALL_TIMEOUT: i64 = 10 * 1000000000;
 // Loading the bundle from the CDN, and starting Strudel with its sample maps, need the network.
 let STRUDEL_LOAD_TIMEOUT:  i64 = 30 * 1000000000;
 let STRUDEL_FRAME_TIMEOUT: i64 = 5 * 1000000000;
+// How long a browser asked to close may take to exit before the application ends it.
+let STRUDEL_CLOSE_GRACE: i64 = 3 * 1000000000;
 
 let detail_SETUP_CALLS = 5;
 
 type TargetId = u8[..64];
 
 struct StrudelPage {
-    phase:  PagePhase = PagePhase.Off,
-    target: TargetId  = [],
-    slot:   i64       = -1,
+    phase:      PagePhase = PagePhase.Off,
+    target:     TargetId  = [],
+    slot:       i64       = -1,
+    generation: i64       = 0,
     // Setup replies still due, and when the glue must have said hello by.
     setup:     i64 = 0,
     loaded_by: i64 = 0,
@@ -75,6 +82,8 @@ struct StrudelPage {
     queued_first:  i64  = 1,
     // The document line of each pattern Strudel registered, in its order (0 when it could not be matched).
     labels: i32[..MAX_PATTERNS] = [],
+    // Whether the log has said that some patterns could not be matched to their lines.
+    unmatched_told: bool = false,
 }
 
 root struct StrudelBrowser {
@@ -89,6 +98,10 @@ root struct StrudelBrowser {
     now_ns: i64 = 0,
     // How many browsers were started.
     launches: i64 = 0,
+    // While closing: when the application must end the browser if it has not exited by itself, and whether it has
+    // been told to.
+    closing_by: i64  = 0,
+    ending:     bool = false,
 }
 
 // The one browser of this program, and its protocol client. Globals, because Goose keeps a root struct out of another
@@ -106,6 +119,8 @@ fn strudel_reset() {
     b.initial.clear();
     b.now_ns = 0;
     b.launches = 0;
+    b.closing_by = 0;
+    b.ending = false;
     let c .= strudel_client;
     cdp::reopen(c);
     cdp::clear_notes(c);
@@ -127,7 +142,17 @@ fn strudel_caps() -> EngineCaps {
 
 // ---- small helpers ----
 
-fn detail_tag(page: i64, purpose: i64) -> i64 { return (page + 1) * 64 + purpose; }
+fn detail_tag(b: const StrudelBrowser&, page: i64, purpose: i64) -> i64 {
+    let generation = if page >= 0 { b.pages[page].generation % detail_GENERATIONS } else { 0 };
+    return ((page + 1) * detail_GENERATIONS + generation) * 64 + purpose;
+}
+
+// A new attempt for the page: replies to calls made before are ignored from now on.
+fn detail_next_generation(b: StrudelBrowser&, page: i64) { b.pages[page].generation += 1; }
+
+// A number the page reported, kept within `[low, high]`. Page code can replace the glue, so nothing it says is
+// trusted to be in range.
+fn detail_clamp(v: i64, low: i64, high: i64) -> i64 { return max(low, min(high, v)); }
 
 fn detail_say(messages: EngineMessage[>..<]&, texts: u8[>..<]&, session: i64, event: EngineEvent,
               text: const u8[:] = "") {
@@ -179,7 +204,7 @@ fn detail_call(b: StrudelBrowser&, page: i64, purpose: i64, method: const u8[:],
     let slot = if page >= 0 && purpose != detail_DO_CREATE && purpose != detail_DO_ATTACH && purpose != detail_DO_CLOSE {
         b.pages[page].slot
     } else { -1 };
-    return cdp::call(strudel_client, method, params, slot, detail_tag(page, purpose), b.now_ns, timeout);
+    return cdp::call(strudel_client, method, params, slot, detail_tag(b, page, purpose), b.now_ns, timeout);
 }
 
 // A Runtime.evaluate of `expression` on a page, its value returned as JSON, awaited when it is a promise.
@@ -204,6 +229,26 @@ fn strudel_running(b: const StrudelBrowser&) -> bool {
 // True once every page is gone and the browser was asked to close: the application waits for it to exit.
 fn strudel_closing(b: const StrudelBrowser&) -> bool { return b.phase == BrowserPhase.Closing; }
 
+// True when the application must end the browser now: it was asked to close and has not exited in time, or it never
+// answered at all. Every way into `Closing` ends here unless the browser exits first.
+fn strudel_kill_wanted(b: const StrudelBrowser&) -> bool {
+    return b.phase == BrowserPhase.Closing && !b.ending && b.now_ns >= b.closing_by;
+}
+
+// The application has ended the browser (or begun to): it reports the exit with `strudel_exited`.
+fn strudel_ending(b: StrudelBrowser&) { b.ending = true; }
+
+// Starts closing the browser: it is asked to close, and ended `grace` nanoseconds later if it has not exited.
+fn detail_closing(b: StrudelBrowser&, grace: i64) {
+    if b.phase == BrowserPhase.Closing {
+        b.closing_by = min(b.closing_by, b.now_ns + grace);
+        return;
+    }
+    b.phase = BrowserPhase.Closing;
+    b.closing_by = b.now_ns + grace;
+    if grace > 0 { detail_call(b, -1, detail_DO_BROWSER, "Browser.close", "", grace); }
+}
+
 // The application started the browser (or could not: `ok` false, and `why` says why).
 fn strudel_launched(b: StrudelBrowser&, ok: bool, why: const u8[:], messages: EngineMessage[>..<]&, texts: u8[>..<]&) {
     if !ok {
@@ -212,12 +257,15 @@ fn strudel_launched(b: StrudelBrowser&, ok: bool, why: const u8[:], messages: En
         return;
     }
     b.launches += 1;
+    b.closing_by = 0;
+    b.ending = false;
     cdp::reopen(strudel_client);
     b.initial.clear();
     b.product.clear();
     b.phase = BrowserPhase.Connecting;
     // The first reply is the sign that the browser reads its pipe.
-    detail_call(b, -1, detail_DO_VERSION, "Browser.getVersion", "", STRUDEL_CALL_TIMEOUT);
+    // A cold start of a full browser on a busy machine can take many seconds.
+    detail_call(b, -1, detail_DO_VERSION, "Browser.getVersion", "", STRUDEL_LOAD_TIMEOUT);
     detail_call(b, -1, detail_DO_TARGETS, "Target.getTargets", "", STRUDEL_CALL_TIMEOUT);
 }
 
@@ -232,6 +280,8 @@ fn strudel_exited(b: StrudelBrowser&, why: const u8[:], messages: EngineMessage[
     let expected = b.phase == BrowserPhase.Closing;
     cdp::shut(strudel_client, why);
     b.phase = BrowserPhase.Down;
+    b.closing_by = 0;
+    b.ending = false;
     if !expected { detail_fail_all(b, why, messages, texts); }
     // Pages that were waiting for a browser start a new one.
     for p in b.pages { if p.phase == PagePhase.Waiting { b.phase = BrowserPhase.Wanted; } }
@@ -239,10 +289,14 @@ fn strudel_exited(b: StrudelBrowser&, why: const u8[:], messages: EngineMessage[
 
 // Asks the browser to close (Orpheo quits). The application waits for it to exit, and ends it after a grace period.
 fn strudel_quit(b: StrudelBrowser&) {
-    for &p in b.pages { if detail_live(p.phase) { p.phase = PagePhase.Off; } }
+    for i in b.pages.len {
+        if detail_live(b.pages[i].phase) {
+            b.pages[i].phase = PagePhase.Off;
+            detail_next_generation(b, i);
+        }
+    }
     if b.phase == BrowserPhase.Connecting || b.phase == BrowserPhase.Up {
-        detail_call(b, -1, detail_DO_BROWSER, "Browser.close", "", STRUDEL_CALL_TIMEOUT);
-        b.phase = BrowserPhase.Closing;
+        detail_closing(b, STRUDEL_CLOSE_GRACE);
     } else if b.phase == BrowserPhase.Wanted {
         b.phase = BrowserPhase.Down;
     }
@@ -256,8 +310,7 @@ fn detail_fail_all(b: StrudelBrowser&, why: const u8[:], messages: EngineMessage
 fn detail_maybe_close(b: StrudelBrowser&) {
     if b.phase != BrowserPhase.Up && b.phase != BrowserPhase.Connecting { return; }
     for p in b.pages { if detail_live(p.phase) { return; } }
-    detail_call(b, -1, detail_DO_BROWSER, "Browser.close", "", STRUDEL_CALL_TIMEOUT);
-    b.phase = BrowserPhase.Closing;
+    detail_closing(b, STRUDEL_CLOSE_GRACE);
 }
 
 // ---- pages ----
@@ -267,6 +320,7 @@ fn detail_fail(b: StrudelBrowser&, page: i64, why: const u8[:], messages: Engine
     let p .= b.pages[page];
     if !detail_live(p.phase) { return; }
     p.phase = PagePhase.Failed;
+    p.generation += 1;
     p.queued = false;
     p.frame_call = 0;
     p.fresh = false;
@@ -283,11 +337,18 @@ fn detail_fail(b: StrudelBrowser&, page: i64, why: const u8[:], messages: Engine
 }
 
 fn detail_close_target(b: StrudelBrowser&, page: i64) {
+    var target: TargetId = [];
+    target.append(b.pages[page].target[..]);
+    detail_close_target_id(b, target[..]);
+}
+
+// Closes a target; the reply is not needed.
+fn detail_close_target_id(b: StrudelBrowser&, target: const u8[:]) {
     var params: u8[>..] = [];
     params.append("{\"targetId\":");
-    cdp::string(params, b.pages[page].target[..]);
+    cdp::string(params, target);
     params.push('}');
-    cdp::call(strudel_client, "Target.closeTarget", params[..], -1, detail_tag(page, detail_DO_CLOSE), b.now_ns,
+    cdp::call(strudel_client, "Target.closeTarget", params[..], -1, detail_tag(b, -1, detail_DO_CLOSE), b.now_ns,
               STRUDEL_CALL_TIMEOUT);
 }
 
@@ -300,6 +361,8 @@ fn detail_start(b: StrudelBrowser&, page: i64, messages: EngineMessage[>..<]&, t
     let p .= b.pages[page];
     if detail_live(p.phase) { return; }
     p.phase = PagePhase.Waiting;
+    p.generation += 1;
+    p.unmatched_told = false;
     p.target.clear();
     p.slot = -1;
     p.labels.clear();
@@ -323,8 +386,9 @@ fn detail_stop(b: StrudelBrowser&, page: i64, messages: EngineMessage[>..<]&, te
         return;
     }
     if p.slot >= 0 { cdp::forget(strudel_client, p.slot, "the page was stopped"); }
-    if p.target.len > 0 && strudel_running(b) { detail_close_target(b, page); }
+    if p.target.len > 0 && strudel_running(b) && b.phase != BrowserPhase.Closing { detail_close_target(b, page); }
     p.phase = PagePhase.Off;
+    p.generation += 1;
     p.slot = -1;
     p.target.clear();
     p.queued = false;
@@ -396,6 +460,36 @@ fn detail_send_evaluate(b: StrudelBrowser&, page: i64, text: const u8[:], first_
     detail_evaluate(b, page, detail_DO_EVALUATE, expression[..], STRUDEL_LOAD_TIMEOUT);
 }
 
+// The index of the first byte of `text` that is not part of valid UTF-8 (no overlong forms, surrogates or values
+// past U+10FFFF), or -1 when it is all valid.
+fn strudel_bad_utf8(text: const u8[:]) -> i64 {
+    var i = 0;
+    while i < text.len {
+        let c = text[i];
+        if c < 0x80 { i += 1; continue; }
+        var size = 0;
+        var low:  u8 = 0x80;
+        var high: u8 = 0xbf;
+        if c >= 0xc2 && c <= 0xdf { size = 2; }
+        else if c == 0xe0 { size = 3; low = 0xa0; }
+        else if c == 0xed { size = 3; high = 0x9f; }
+        else if c >= 0xe1 && c <= 0xef { size = 3; }
+        else if c == 0xf0 { size = 4; low = 0x90; }
+        else if c >= 0xf1 && c <= 0xf3 { size = 4; }
+        else if c == 0xf4 { size = 4; high = 0x8f; }
+        else { return i; }
+        if i + size > text.len { return i; }
+        if text[i + 1] < low || text[i + 1] > high { return i; }
+        var k = 2;
+        while k < size {
+            if text[i + k] < 0x80 || text[i + k] > 0xbf { return i; }
+            k += 1;
+        }
+        i += size;
+    }
+    return -1;
+}
+
 // ---- the seam ----
 
 // Hands a request to the page of `session`. What the engine reports comes back through `strudel_pump`.
@@ -406,6 +500,15 @@ fn strudel_send(b: StrudelBrowser&, session: i64, request: EngineRequest, text: 
         Start => { detail_start(b, page, messages, texts); },
         Stop => { detail_stop(b, page, messages, texts); },
         Evaluate e => {
+            // The browser cannot read a message that is not UTF-8 and answers without saying which call it was.
+            let bad = strudel_bad_utf8(text);
+            if bad >= 0 {
+                var line = e.first_line;
+                for i in bad { if text[i] == '\n' { line += 1; } }
+                detail_say(messages, texts, page, EngineEvent.EvalError { line, line },
+                           "this file is not valid UTF-8 here, so it was not sent to Strudel");
+                return;
+            }
             let phase = b.pages[page].phase;
             if phase == PagePhase.Ready {
                 detail_send_evaluate(b, page, text, e.first_line);
@@ -481,6 +584,7 @@ fn strudel_deadline(b: const StrudelBrowser&) -> i64 {
     for p in b.pages {
         if p.phase == PagePhase.Loading && (soonest == 0 || p.loaded_by < soonest) { soonest = p.loaded_by; }
     }
+    if b.phase == BrowserPhase.Closing && !b.ending && (soonest == 0 || b.closing_by < soonest) { soonest = b.closing_by; }
     return soonest;
 }
 
@@ -511,8 +615,13 @@ fn strudel_pump(b: StrudelBrowser&, now_ns: i64, messages: EngineMessage[>..<]&,
 }
 
 fn detail_page_of_tag(b: const StrudelBrowser&, tag: i64) -> i64 {
-    let page = tag / 64 - 1;
+    let page = tag / 64 / detail_GENERATIONS - 1;
     return if page < b.pages.len { page } else { -1 };
+}
+
+// True when a reply's tag belongs to the page's current attempt.
+fn detail_current(b: const StrudelBrowser&, page: i64, tag: i64) -> bool {
+    return (tag / 64) % detail_GENERATIONS == b.pages[page].generation % detail_GENERATIONS;
 }
 
 fn detail_page_of_slot(b: const StrudelBrowser&, slot: i64) -> i64 {
@@ -544,13 +653,13 @@ fn detail_answer(b: StrudelBrowser&, note: cdp::Note, method: const u8[:], body:
     let phase = b.pages[page].phase;
     if purpose == detail_DO_CLOSE { return; }
     if purpose == detail_DO_FRAME && b.pages[page].frame_call == note.id { b.pages[page].frame_call = 0; }
-    if purpose == detail_DO_CREATE && ok && phase != PagePhase.Creating {
-        // Stopped while it was being made: close what was made.
-        let target = cdp::string_member(body, "targetId");
-        b.pages[page].target.clear();
-        b.pages[page].target.append(target[..min(target.len, 64)]);
-        detail_close_target(b, page);
-        b.pages[page].target.clear();
+    if !detail_current(b, page, note.tag) {
+        // A reply for an earlier attempt of this page (it was stopped, or failed, while the call was out). A page made
+        // for it is closed; anything else it says is ignored.
+        if purpose == detail_DO_CREATE && ok {
+            let target = cdp::string_member(body, "targetId");
+            if target.len > 0 && target.len <= 64 { detail_close_target_id(b, target); }
+        }
         return;
     }
     if !detail_live(phase) { return; }
@@ -558,7 +667,10 @@ fn detail_answer(b: StrudelBrowser&, note: cdp::Note, method: const u8[:], body:
         var why: u8[>..] = [];
         match note.kind {
             Timeout => { format(why, "the page stopped answering (", method, " took longer than its deadline)"); },
-            Error => { format(why, method, " failed: ", body); },
+            Error => {
+                if note.code == -32700 { format(why, "the browser rejected Orpheo's ", method, " message: ", body); }
+                else { format(why, method, " failed: ", body); }
+            },
             _ => { why.append(body); },
         }
         detail_fail(b, page, why[..], messages, texts);
@@ -576,15 +688,9 @@ fn detail_answer(b: StrudelBrowser&, note: cdp::Note, method: const u8[:], body:
             params.append(",\"flatten\":true}");
             detail_call(b, page, detail_DO_ATTACH, "Target.attachToTarget", params[..], STRUDEL_CALL_TIMEOUT);
             // The browser's own first page is not needed once one of Orpheo's exists.
-            for t in b.initial {
-                var close: u8[>..] = [];
-                close.append("{\"targetId\":");
-                cdp::string(close, t[..]);
-                close.push('}');
-                cdp::call(strudel_client, "Target.closeTarget", close[..], -1, detail_tag(-1, detail_DO_CLOSE), b.now_ns,
-                          STRUDEL_CALL_TIMEOUT);
-            }
+            var initial: TargetId[..8] = b.initial;
             b.initial.clear();
+            for t in initial { detail_close_target_id(b, t[..]); }
         },
         detail_DO_ATTACH => {
             b.pages[page].slot = cdp::adopt(strudel_client, cdp::string_member(body, "sessionId"));
@@ -622,8 +728,17 @@ fn detail_browser_answer(b: StrudelBrowser&, purpose: i64, ok: bool, kind: cdp::
     if purpose == detail_DO_VERSION {
         if !ok {
             if b.phase == BrowserPhase.Connecting {
-                b.phase = BrowserPhase.Closing;
-                detail_fail_all(b, str("the browser did not answer on its DevTools pipe (", body, ")")[..], messages, texts);
+                // It will not answer `Browser.close` either: it is ended at once.
+                detail_closing(b, 0);
+                var why: u8[>..] = [];
+                if kind == cdp::Kind.Timeout {
+                    format(why, "the browser did not answer on its DevTools pipe within ", STRUDEL_LOAD_TIMEOUT / detail_SECOND,
+                           " seconds. A launcher script or a snap wrapper may not pass the pipe on: name the browser's ",
+                           "own program with --browser or ORPHEO_BROWSER");
+                } else {
+                    format(why, "the browser did not answer on its DevTools pipe (", body, ")");
+                }
+                detail_fail_all(b, why[..], messages, texts);
             }
             return;
         }
@@ -632,6 +747,9 @@ fn detail_browser_answer(b: StrudelBrowser&, purpose: i64, ok: bool, kind: cdp::
         b.phase = BrowserPhase.Up;
         for i in b.pages.len { if b.pages[i].phase == PagePhase.Waiting { detail_create(b, i); } }
         detail_maybe_close(b);
+    } else if purpose == detail_DO_BROWSER && !ok {
+        // `Browser.close` got no answer: the browser is ended now rather than at the end of its grace.
+        if b.phase == BrowserPhase.Closing { b.closing_by = b.now_ns; }
     } else if purpose == detail_DO_TARGETS && ok {
         // The page the browser opened by itself.
         var r = json::reader(cdp::member_text(body, "targetInfos"));
@@ -703,6 +821,8 @@ fn detail_evaluated(b: StrudelBrowser&, page: i64, body: const u8[:], messages: 
     var line:    i64     = 0;
     var names:   u8[>..] = [];
     var count:   i64     = 0;
+    // The source positions (UTF-16 units) of each registered pattern's events, as `[pattern, unit]` pairs.
+    var locations: i64[>..] = [];
     json::each_member(r) { key =>
         if key == "ok" { ok = json::read_bool(r); }
         else if key == "labels" {
@@ -710,6 +830,20 @@ fn detail_evaluated(b: StrudelBrowser&, page: i64, body: const u8[:], messages: 
                 names.append(json::read_string(r, scratch));
                 names.push('\n');
                 count += 1;
+            };
+        } else if key == "locs" {
+            var k: i64 = 0;
+            json::each_element(r) {
+                var n = 0;
+                json::each_element(r) {
+                    let unit = json::read_int(r);
+                    if n < 16 && k < MAX_PATTERNS {
+                        locations.push(k);
+                        locations.push(unit);
+                    }
+                    n += 1;
+                };
+                k += 1;
             };
         } else if key == "error" {
             json::each_member(r) { inner =>
@@ -719,10 +853,17 @@ fn detail_evaluated(b: StrudelBrowser&, page: i64, body: const u8[:], messages: 
             };
         } else { json::skip(r); }
     };
+    if !json::finish(r) {
+        detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Error }, "the engine's answer could not be read");
+        return;
+    }
     let p = b.pages[page];
+    let pending = detail_text(b, p.pending_at, p.pending_len);
     if !ok {
-        // The pattern that played before goes on playing, as in Strudel.
-        if line > 0 {
+        // The pattern that played before goes on playing, as in Strudel, and keeps its labels.
+        var lines: i64 = 1;
+        for c in pending { if c == '\n' { lines += 1; } }
+        if line > 0 && line <= lines {
             let at = line + p.pending_first - 1;
             detail_say(messages, texts, page, EngineEvent.EvalError { at, at }, message[..]);
         } else {
@@ -735,20 +876,97 @@ fn detail_evaluated(b: StrudelBrowser&, page: i64, body: const u8[:], messages: 
     b.pages[page].current_len = p.pending_len;
     b.pages[page].current_first = p.pending_first;
     b.pages[page].pending_len = 0;
-    var spans: PatternSpan[..MAX_PATTERNS] = [];
-    let text = detail_text(b, p.pending_at, p.pending_len);
-    scan_patterns(Dialect.Strudel, text, spans);
     var labels: i32[..MAX_PATTERNS] = [];
-    var k = 0;
-    each_split(names[..], '\n') {
-        if k < count && labels.len < MAX_PATTERNS {
+    let unmatched = strudel_attribute(pending, p.pending_first, names[..], count, locations[..], labels);
+    b.pages[page].labels = labels;
+    if unmatched && !b.pages[page].unmatched_told {
+        b.pages[page].unmatched_told = true;
+        detail_say(messages, texts, page, EngineEvent.Log { LogLevel.Info },
+                   "some patterns could not be matched to their lines, so their events and levels are not shown against a pattern");
+    }
+}
+
+// Which document line made each pattern Strudel registered: `labels[k]` for the `k`-th registration, 0 when it cannot
+// be told for sure. `names` holds each registration's label, one per line; `locations` holds `[k, unit]` pairs, the
+// source positions (UTF-16 units into `text`) of pattern `k`'s events. Returns true when some registration was left
+// without a line.
+//
+// An event must never be shown against the wrong pattern, so a registration gets a line only on good evidence:
+//   - by position: every position of its events that lies in a pattern Orpheo found lies in the same one, whose label
+//     is its label, and no other registration claims that pattern that way;
+//   - by order: when there is no such evidence, and the registrations match the patterns found one for one, in count
+//     and in every label.
+// When the two disagree it gets none. Code that registers patterns elsewhere (`.p()` on a constant, a label inside a
+// block or a loop) shifts the order, which the count or a label then gives away.
+fn strudel_attribute(text: const u8[:], first_line: i64, names: const u8[:], count: i64, locations: const i64[:],
+                     labels: i32[..MAX_PATTERNS]&) -> bool {
+    labels.clear();
+    var spans: PatternSpan[..MAX_PATTERNS] = [];
+    let total = scan_patterns(Dialect.Strudel, text, spans);
+    let n = min(count, MAX_PATTERNS);
+    // Each registration's label, and whether the order matches the scan one for one.
+    var by_order = count == total && total <= MAX_PATTERNS;
+    var k:       i64                  = 0;
+    var matches: bool[..MAX_PATTERNS] = [];
+    each_split(names, '\n') {
+        if k < n {
             var expected: u8[>..] = [];
             if k < spans.len { detail_label_name(spans[k], expected); }
-            labels.push(if k < spans.len && expected[..] == it { (spans[k].first_line + p.pending_first - 1) as i32 } else { 0 });
+            let same = k < spans.len && expected[..] == it;
+            matches.push(same);
+            if !same { by_order = false; }
         }
         k += 1;
     };
-    b.pages[page].labels = labels;
+    while matches.len < n { matches.push(false); by_order = false; }
+    // By position: -1 for no evidence, -2 for evidence that points two ways, else the pattern's index.
+    var claim: i64[..MAX_PATTERNS] = [];
+    for i in n { claim.push(-1); }
+    var i = 0;
+    while i + 1 < locations.len {
+        let owner = locations[i];
+        let unit = detail_clamp(locations[i + 1], 0, text.len * 2);
+        i += 2;
+        if owner < 0 || owner >= n || claim[owner] == -2 { continue; }
+        let at = strudel_byte(text, unit);
+        var found = -1;
+        for s in spans.len { if at >= spans[s].start && at < spans[s].end { found = s; } }
+        if found < 0 { continue; }
+        if claim[owner] == -1 { claim[owner] = found; } else if claim[owner] != found { claim[owner] = -2; }
+    }
+    var refused: bool[..MAX_PATTERNS] = [];
+    for j in n {
+        refused.push(false);
+        if claim[j] < 0 { continue; }
+        // Its label must be the pattern's own, and no other registration may claim the same pattern.
+        var expected: u8[>..] = [];
+        detail_label_name(spans[claim[j]], expected);
+        var name: u8[>..] = [];
+        var m = 0;
+        each_split(names, '\n') {
+            if m == j { name.append(it); }
+            m += 1;
+        };
+        var shared = false;
+        for q in n { if q != j && claim[q] == claim[j] { shared = true; } }
+        refused[j] = expected[..] != name[..] || shared;
+    }
+    for j in n { if refused[j] { claim[j] = -3; } }
+    // A refused claim (-3) or one pointing two ways (-2) is no evidence either way.
+    var unmatched = false;
+    for j in n {
+        var line: i64 = 0;
+        if claim[j] >= 0 {
+            if !by_order || claim[j] == j { line = spans[claim[j]].first_line; }
+        } else if by_order {
+            line = spans[j].first_line;
+        }
+        if line > 0 { labels.push((line + first_line - 1) as i32); } else {
+            labels.push(0);
+            unmatched = true;
+        }
+    }
+    return unmatched;
 }
 
 // ---- events ----
@@ -848,6 +1066,19 @@ fn strudel_position(text: const u8[:], unit: i64) -> i64, i64 {
     return line, i - line_start;
 }
 
+// The byte of `text` at `unit` UTF-16 units: where the character there starts.
+fn strudel_byte(text: const u8[:], unit: i64) -> i64 {
+    var units = 0;
+    var i = 0;
+    while i < text.len && units < unit {
+        let c = text[i];
+        let size = if c < 0x80 { 1 } else if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 };
+        units += if size == 4 { 2 } else { 1 };
+        i = min(text.len, i + size);
+    }
+    return i;
+}
+
 fn detail_label_line(p: const StrudelPage&, k: i64) -> i32 {
     return if k >= 0 && k < p.labels.len { p.labels[k] } else { 0 };
 }
@@ -897,7 +1128,7 @@ fn detail_read_frame(b: StrudelBrowser&, page: i64, value: const u8[:], rtt_ns: 
                 if v.len == 3 && f.ranges.len < MAX_RANGES {
                     let line, start = strudel_position(text, v[0]);
                     let end_line, end = strudel_position(text, v[1]);
-                    f.ranges.push(SoundingRange { line: line as i32, start: start as i32,
+                    f.ranges.push(SoundingRange { line: (line + p.current_first - 1) as i32, start: start as i32,
                                                   end: (if end_line == line { end } else { start + 1 }) as i32,
                                                   pattern_line: detail_label_line(p, v[2]) });
                 }

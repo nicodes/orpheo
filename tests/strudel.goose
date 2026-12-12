@@ -2,15 +2,15 @@
 // chrome-headless-shell sent while running Orpheo's glue with @strudel/web (captured once; nothing here needs a browser
 // or the network).
 import orpheo from "..";
-import loon from "nicodes/loon@v0.5.0";
+import loon from "nicodes/loon@v0.6.0";
 import std;
 
 // Results of Runtime.evaluate on the glue, as the browser sent them.
 let R_INIT = """
-    {"result":{"type":"object","value":{"version":1,"rate":44100,"state":"running","failed":[]}}}
+    {"result":{"type":"object","value":{"version":2,"rate":44100,"state":"running","failed":[]}}}
     """;
 let R_EVALUATE_OK = """
-    {"result":{"type":"object","value":{"ok":true,"labels":["$","bass","_$","$"]}}}
+    {"result":{"type":"object","value":{"ok":true,"labels":["$","bass","_$","$"],"locs":[[18,37],[66,77],[112],[128,141]]}}}
     """;
 let R_EVALUATE_SYNTAX_ERROR = """
     {"result":{"type":"object","value":{"ok":false,"error":{"message":"Unexpected token (3:0)","line":3,"column":0}}}}
@@ -45,7 +45,7 @@ let OTHER = "9A1C9C1E0F3B4F0B8D33A0D1E7B1C2D3";
 let THIRD = "5E55105E55105E55105E55105E551050";
 let SECOND: i64 = 1000000000;
 let GLUE_HELLO = """
-    {"type":"glue","version":1,"strudel":true}
+    {"type":"glue","version":2,"strudel":true}
     """;
 let VERSION = """
     {"protocolVersion":"1.3","product":"HeadlessChrome/146.0.7680.31","revision":"@1","userAgent":"x","jsVersion":"14.6"}
@@ -63,7 +63,7 @@ let INIT_THREW = """
     {"result":{"type":"object","subtype":"error","className":"Error","description":"Error: no audio"},"exceptionDetails":{"exceptionId":1,"text":"Uncaught (in promise)","lineNumber":0,"columnNumber":0,"exception":{"type":"object","subtype":"error","className":"Error","description":"Error: no audio"}}}
     """;
 let INIT_PARTLY = """
-    {"result":{"type":"object","value":{"version":1,"rate":48000,"state":"running","failed":["github:tidalcycles/dirt-samples"]}}}
+    {"result":{"type":"object","value":{"version":2,"rate":48000,"state":"running","failed":["github:tidalcycles/dirt-samples"]}}}
     """;
 
 var messages: orpheo::EngineMessage[>..<] = [];
@@ -114,6 +114,9 @@ fn reply(method: const u8[:], result: const u8[:], session: const u8[:] = "") {
     message.push('}');
     feed(message[..]);
 }
+
+// Replies to call `id` exactly.
+fn reply_id(id: i64, result: const u8[:]) { feed(str("{\"id\":", id, ",\"result\":", trim(result), "}")[..]); }
 
 fn fail_call(method: const u8[:]) {
     let id = waiting(method);
@@ -354,7 +357,7 @@ fn bundle_failures() {
     bring_up(0, SESSION, "T1");
     messages.clear();
     clear_out();
-    emit("{\"type\":\"glue\",\"version\":1,\"strudel\":false}");
+    emit("{\"type\":\"glue\",\"version\":2,\"strudel\":false}");
     assert(said_has("0 failed\n") && said_has("Strudel stopped: its bundle could not be loaded from cdn.jsdelivr.net"));
     assert(said_has("check the network; https://cdn.jsdelivr.net/") && said_has("Press F2 to start it again."));
     assert(sent_has("\"method\":\"Target.closeTarget\"") && sent_has("\"method\":\"Browser.close\""));
@@ -363,7 +366,7 @@ fn bundle_failures() {
     bring_up(0, SESSION, "T1");
     messages.clear();
     emit("{\"type\":\"glue\",\"version\":7,\"strudel\":true}");
-    assert(said_has("the page's glue is version 7, not 1"));
+    assert(said_has("the page's glue is version 7, not 2"));
 
     // No hello at all (the page never loaded): the load deadline.
     fresh();
@@ -458,10 +461,42 @@ fn browser_failures() {
     fresh();
     send(0, orpheo::EngineRequest.Start);
     orpheo::strudel_launched(orpheo::strudel_browser, true, "", messages, texts);
-    now += 11 * SECOND;
+    now += 29 * SECOND;
     pump();
-    assert(said_has("0 error Strudel stopped: the browser did not answer on its DevTools pipe"));
-    assert(orpheo::strudel_closing(orpheo::strudel_browser));
+    assert(said()[..] == "0 starting\n");
+    assert(!orpheo::strudel_kill_wanted(orpheo::strudel_browser));
+    now += 2 * SECOND;
+    pump();
+    assert(said_has("0 error Strudel stopped: the browser did not answer on its DevTools pipe within 30 seconds"));
+    assert(said_has("name the browser's own program with --browser or ORPHEO_BROWSER"));
+    // It will not answer Browser.close either: the application is told to end it now, and does.
+    assert(orpheo::strudel_closing(orpheo::strudel_browser) && orpheo::strudel_kill_wanted(orpheo::strudel_browser));
+    // Once the application has ended it, nothing more is due until it reports the exit.
+    orpheo::strudel_ending(orpheo::strudel_browser);
+    assert(!orpheo::strudel_kill_wanted(orpheo::strudel_browser) && orpheo::strudel_deadline(orpheo::strudel_browser) == 0);
+    // Starting again meanwhile waits for it to be gone, then starts a new one.
+    messages.clear();
+    send(0, orpheo::EngineRequest.Start);
+    assert(said()[..] == "0 starting\n" && !orpheo::strudel_launch_wanted(orpheo::strudel_browser));
+    orpheo::strudel_exited(orpheo::strudel_browser, "the browser was ended", messages, texts);
+    assert(orpheo::strudel_launch_wanted(orpheo::strudel_browser) && said()[..] == "0 starting\n");
+
+    // A browser that does not answer Browser.close is ended when that call times out, and never later than the grace.
+    fresh();
+    ready(0, SESSION, "T1");
+    send(0, orpheo::EngineRequest.Stop);
+    assert(orpheo::strudel_closing(orpheo::strudel_browser) && !orpheo::strudel_kill_wanted(orpheo::strudel_browser));
+    let by = orpheo::strudel_deadline(orpheo::strudel_browser);
+    assert(by > now && by <= now + orpheo::STRUDEL_CLOSE_GRACE);
+    now += orpheo::STRUDEL_CLOSE_GRACE;
+    pump();
+    assert(orpheo::strudel_kill_wanted(orpheo::strudel_browser));
+    // ... or at once when the call is lost (its pipe broke).
+    fresh();
+    ready(0, SESSION, "T1");
+    send(0, orpheo::EngineRequest.Stop);
+    feed(str("{\"id\":", waiting("Browser.close"), ",\"error\":{\"code\":-32000,\"message\":\"no\"}}")[..]);
+    assert(orpheo::strudel_kill_wanted(orpheo::strudel_browser));
 
     // Making the page fails.
     fresh();
@@ -489,6 +524,177 @@ fn browser_failures() {
     assert(sent_has("Browser.close") && orpheo::strudel_closing(orpheo::strudel_browser));
 }
 
+// Replies meant for an earlier attempt of a page (stopped, then started again, while a call was out) never drive the
+// new attempt: a page made for the old one is closed, and nothing else it says counts.
+fn generations() {
+    fresh();
+    // Another page keeps the browser up meanwhile.
+    ready(1, OTHER, "T2");
+    send(0, orpheo::EngineRequest.Start);
+    let first = waiting("Target.createTarget");
+    send(0, orpheo::EngineRequest.Stop);
+    send(0, orpheo::EngineRequest.Start);
+    let second = waiting("Target.createTarget");
+    assert(first > 0 && second > first);
+    clear_out();
+    messages.clear();
+    reply_id(first, "{\"targetId\":\"OLD\"}");
+    assert(sent_has("\"method\":\"Target.closeTarget\",\"params\":{\"targetId\":\"OLD\"}"));
+    assert(!sent_has("attachToTarget") && page_phase(0) == orpheo::PagePhase.Creating);
+    assert(orpheo::strudel_browser.pages[0].target.len == 0);
+    reply_id(second, "{\"targetId\":\"NEW\"}");
+    assert(page_phase(0) == orpheo::PagePhase.Attaching && orpheo::strudel_browser.pages[0].target[..] == "NEW");
+    assert(sent_has("\"targetId\":\"NEW\",\"flatten\":true"));
+
+    // A late attach reply: its session is not taken.
+    let attach = waiting("Target.attachToTarget");
+    send(0, orpheo::EngineRequest.Stop);
+    send(0, orpheo::EngineRequest.Start);
+    reply_id(attach, "{\"sessionId\":\"STALE\"}");
+    assert(page_phase(0) == orpheo::PagePhase.Creating && orpheo::strudel_browser.pages[0].slot == -1);
+    assert(cdp::session_slot(orpheo::strudel_client, "STALE") < 0);
+
+    // Setup, init and evaluation calls of the old attempt fail when it stops (its session is forgotten); those
+    // failures arrive after the new attempt has begun and must not fail it.
+    for stage in 3 {
+        fresh();
+        ready(1, OTHER, "T2");
+        if stage == 0 { bring_up(0, SESSION, "T1"); }
+        else {
+            ready(0, SESSION, "T1");
+            if stage == 2 {
+                send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 1 }, "$: s(\"bd\")");
+            }
+        }
+        if stage == 1 {
+            // A page restarted while Strudel starts: hold it in Starting.
+            fresh();
+            ready(1, OTHER, "T2");
+            bring_up(0, SESSION, "T1");
+            emit(GLUE_HELLO);
+            assert(page_phase(0) == orpheo::PagePhase.Starting);
+        }
+        messages.clear();
+        send(0, orpheo::EngineRequest.Stop);
+        send(0, orpheo::EngineRequest.Start);
+        pump();
+        assert(said()[..] == "0 stopped\n0 starting\n");
+        assert(page_phase(0) == orpheo::PagePhase.Creating);
+        // The new attempt runs to the end.
+        reply("Target.createTarget", "{\"targetId\":\"T3\"}");
+        reply("Target.attachToTarget", str("{\"sessionId\":\"", THIRD, "\"}")[..]);
+        assert(page_phase(0) == orpheo::PagePhase.Loading);
+    }
+}
+
+// Which line made each pattern: by position, by order when that matches exactly, otherwise none, never a wrong one.
+fn attribution() {
+    var labels: i32[..orpheo::MAX_PATTERNS] = [];
+    // A `.p()` on a constant registers before the labels.
+    let constant = "const drums = s(\"bd sd\").p('x')\n$: s(\"hh*4\")\n$: note(\"c e\").s(\"sine\")\n";
+    let bd = find(constant, "bd sd");
+    let hh = find(constant, "hh*4");
+    let ce = find(constant, "c e");
+    var unmatched = orpheo::strudel_attribute(constant, 1, "x\n$\n$\n", 3, [0, bd, 1, hh, 2, ce], labels);
+    assert(unmatched && labels.len == 3 && labels[0] == 0 && labels[1] == 2 && labels[2] == 3);
+    // Without positions nothing can be told: the order is off by one.
+    unmatched = orpheo::strudel_attribute(constant, 1, "x\n$\n$\n", 3, [], labels);
+    assert(unmatched && labels[0] == 0 && labels[1] == 0 && labels[2] == 0);
+    // A label inside a block lies within the span of the pattern before it: neither is attributed by position, and the
+    // order does not match.
+    let blocky = "$: s(\"bd\")\n{\n  $: s(\"hh\")\n}\n$: s(\"sd\")\n";
+    unmatched = orpheo::strudel_attribute(blocky, 1, "$\n$\n$\n", 3,
+                                          [0, find(blocky, "bd"), 1, find(blocky, "hh"),
+                                           2, find(blocky, "sd")], labels);
+    assert(unmatched && labels[0] == 0 && labels[1] == 0 && labels[2] == 5);
+    // Without positions: two labels found, three registered.
+    unmatched = orpheo::strudel_attribute(blocky, 1, "$\n$\n$\n", 3, [], labels);
+    assert(unmatched && labels[0] == 0 && labels[1] == 0 && labels[2] == 0);
+    // A constant shared across patterns: positions point two ways, and the exact order decides.
+    let shared = "$: s(\"bd\")\nconst lead = note(\"c e\")\n$: lead.s(\"saw\")\n";
+    unmatched = orpheo::strudel_attribute(shared, 1, "$\n$\n", 2,
+                                          [0, find(shared, "bd"), 1, find(shared, "c e"),
+                                           1, find(shared, "saw")], labels);
+    assert(!unmatched && labels[0] == 1 && labels[1] == 3);
+    // Position and order disagree: no line.
+    let two = "$: s(\"bd\")\n$: s(\"hh\")\n";
+    unmatched = orpheo::strudel_attribute(two, 1, "$\n$\n", 2, [0, find(two, "hh")], labels);
+    assert(unmatched && labels[0] == 0 && labels[1] == 2);
+    // A label that does not match the pattern its position points to.
+    unmatched = orpheo::strudel_attribute(two, 1, "lead\n$\n", 2, [0, find(two, "bd")], labels);
+    assert(unmatched && labels[0] == 0 && labels[1] == 0);
+    // Lines count from where the text starts in the document; numbers out of range are held in it (a position past
+    // the end lies in no pattern, one before the start in the first), and can cost a line but never cause a wrong one.
+    unmatched = orpheo::strudel_attribute(two, 10, "$\n$\n", 2, [-1, 3, 99, 3, 0, 9223372036854775807], labels);
+    assert(!unmatched && labels[0] == 10 && labels[1] == 11);
+    unmatched = orpheo::strudel_attribute(two, 10, "$\n$\n", 2, [1, -9223372036854775807], labels);
+    assert(unmatched && labels[0] == 10 && labels[1] == 0);
+}
+
+// Every number from the page is held within range before it is used; page code can replace the glue.
+fn hostile_numbers() {
+    starts_and_plays();
+    messages.clear();
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 3, 3 }, "$: s(\"bd\"\n");
+    reply("Runtime.evaluate",
+          "{\"result\":{\"type\":\"object\",\"value\":{\"ok\":false,\"error\":{\"message\":\"m\",\"line\":9223372036854775807,\"column\":-9223372036854775807}}}}",
+          SESSION);
+    assert(said()[..] == "0 error evaluation failed: m\n");
+    messages.clear();
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 1 }, "$: s(\"bd\")\n");
+    reply("Runtime.evaluate",
+          "{\"result\":{\"type\":\"object\",\"value\":{\"ok\":true,\"labels\":[\"$\"],\"locs\":[[9223372036854775807,-1]]}}}",
+          SESSION);
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    reply("Runtime.evaluate",
+          "{\"result\":{\"type\":\"object\",\"value\":{\"on\":true,\"cps\":1e308,\"c\":-1e308,\"e\":[[0,1,9223372036854775807,1e300,9223372036854775807,[\"gain\",1e300]],[0,1,-9223372036854775807,null,-9223372036854775807,[]]],\"s\":[],\"r\":[[9223372036854775807,-9223372036854775807,9223372036854775807],[-1,-1,-1]],\"p\":[[9223372036854775807,1,1,\"\"],[-9223372036854775807,1,1,\"\"]]}}}",
+          SESSION);
+    var frame = orpheo::TelemetryFrame { .. };
+    assert(orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    assert(frame.events.len == 2 && frame.events[0].pattern_line == 0 && frame.events[0].sound.len == 0);
+    assert(frame.ranges.len == 2 && frame.taps.len == 0);
+    for range in frame.ranges { assert(range.line >= 1 && range.start >= 0 && range.end >= range.start); }
+}
+
+// Text that is not UTF-8 is never sent (the browser could not read the message and would not say which call it was);
+// a message the browser could not read fails the call it was taken for, at once.
+fn invalid_text() {
+    assert(orpheo::strudel_bad_utf8("plain \xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80") == -1);
+    assert(orpheo::strudel_bad_utf8("ab\xe9") == 2);
+    assert(orpheo::strudel_bad_utf8("\xc0\x80") == 0);
+    assert(orpheo::strudel_bad_utf8("x\xed\xa0\x80") == 1);
+    assert(orpheo::strudel_bad_utf8("\xf4\x90\x80\x80") == 0);
+    assert(orpheo::strudel_bad_utf8("\xe2\x82") == 0);
+    assert(orpheo::strudel_bad_utf8("\xf0\x9f\x98\x80\x80") == 4);
+    starts_and_plays();
+    messages.clear();
+    clear_out();
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 }, "$: s(\"bd\")\n$: s(\"caf\xe9\")\n");
+    assert(said()[..] == "0 eval-error this file is not valid UTF-8 here, so it was not sent to Strudel\n");
+    assert(messages[0].event == orpheo::EngineEvent.EvalError { 2, 2 });
+    assert(!sent_has("orpheo.evaluate"));
+    messages.clear();
+    // (The browser's blank page was asked to close; that call is answered first.)
+    reply("Target.closeTarget", "{}");
+    send(0, orpheo::EngineRequest.Hush);
+    feed("{\"error\":{\"code\":-32700,\"message\":\"JSON: invalid UTF-8 string at position 40\"}}");
+    assert(said_has("0 error Strudel stopped: the browser rejected Orpheo's Runtime.evaluate message"));
+}
+
+// Sounding ranges are document lines even when the evaluated text starts further down.
+fn range_lines() {
+    starts_and_plays();
+    send(0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 10, 14 }, DOCUMENT);
+    reply("Runtime.evaluate", R_EVALUATE_OK, SESSION);
+    let labels = orpheo::strudel_browser.pages[0].labels;
+    assert(labels[0] == 11 && labels[1] == 12 && labels[3] == 14);
+    orpheo::strudel_poll(orpheo::strudel_browser, 0);
+    reply("Runtime.evaluate", R_FRAME, SESSION);
+    var frame = orpheo::TelemetryFrame { .. };
+    assert(orpheo::strudel_take(orpheo::strudel_browser, 0, frame));
+    assert(frame.ranges[0].line == 11 && frame.ranges[0].pattern_line == 11 && frame.ranges[5].line == 14);
+}
+
 fn positions() {
     // Strudel counts UTF-16 units; Orpheo counts bytes.
     let text = "a\xc3\xa9\xf0\x9f\x98\x80b\nxy";
@@ -512,5 +718,10 @@ fn main() {
     page_failures();
     browser_failures();
     positions();
+    generations();
+    attribution();
+    hostile_numbers();
+    invalid_text();
+    range_lines();
     print("strudel: ok\n");
 }

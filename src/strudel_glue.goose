@@ -9,7 +9,7 @@ namespace orpheo;
 // The adapter (strudel.goose) checks `STRUDEL_GLUE_VERSION` against what the glue reports, so a change to the glue's
 // methods or replies must bump both.
 
-let STRUDEL_GLUE_VERSION = 1;
+let STRUDEL_GLUE_VERSION = 2;
 
 // The Strudel release Orpheo plays, its bundle on jsDelivr, and that file's Subresource Integrity hash (SHA-384).
 let STRUDEL_VERSION = "1.4.0";
@@ -45,23 +45,25 @@ fn strudel_host_page(out: u8[>..]&) {
 }
 
 let STRUDEL_GLUE = """
-    // Orpheo's glue for Strudel, version 1. This is Orpheo's own code (MIT), not Strudel's: it runs in the host page
+    // Orpheo's glue for Strudel, version 2. This is Orpheo's own code (MIT), not Strudel's: it runs in the host page
     // after the @strudel/web bundle and drives it only through what that bundle exposes. Orpheo calls the methods of
     // `window.orpheo` with Runtime.evaluate (JSON in, JSON out); what happens later (log lines, play and stop) comes back
     // through the `orpheoEmit` binding as one JSON object per call.
     (() => {
-      const VERSION = 1;
+      const VERSION = 2;
       const emit = (type, data) => {
         if (typeof window.orpheoEmit === 'function') window.orpheoEmit(JSON.stringify({ type, ...data }));
       };
       const round = (x) => Math.round(x * 10000) / 10000;
 
       // The output tap: everything that reaches the speakers also feeds a left and a right analyser. A parallel branch,
-      // so the sound is unchanged.
+      // so the sound is unchanged. Only the live context is tapped: Strudel also renders in offline contexts (the
+      // reverb's impulse response, for one), whose destinations are not the speakers.
       let tap = null;
+      let live = null;
       const connect = AudioNode.prototype.connect;
       const tapFor = (ctx) => {
-        if (tap && tap.ctx === ctx) return tap;
+        if (tap) return tap;
         const input = ctx.createGain();
         input.channelCount = 2;
         input.channelCountMode = 'explicit';
@@ -77,19 +79,36 @@ let STRUDEL_GLUE = """
       };
       AudioNode.prototype.connect = function (dest, ...rest) {
         const result = connect.call(this, dest, ...rest);
-        if (dest instanceof AudioDestinationNode) connect.call(this, tapFor(dest.context).input);
+        if (live && dest instanceof AudioDestinationNode && dest.context === live) connect.call(this, tapFor(live).input);
         return result;
       };
 
-      // Pattern tags. Strudel registers each labelled pattern (`$:`, `name:`, muted or not) through Pattern.prototype.p,
-      // in source order. Wrapping it numbers them, so every event says which label made it, and gives each pattern its
-      // own analyser through Strudel's `analyze` control (left alone where the code sets one itself).
+      // Pattern tags. Strudel registers each labelled pattern (`$:`, `name:`, muted or not) through Pattern.prototype.p.
+      // Wrapping it numbers them, so every event says which registration made it, and gives each pattern its own
+      // analyser through Strudel's `analyze` control (left alone where the code sets one itself). Each registration also
+      // reports where in the code its events come from (their source locations over the first cycles), which is how
+      // Orpheo matches it to a line. The labels of the pattern playing change only when an evaluation succeeds.
       let ordinal = 0;
       let labels = [];
+      let nextLabels = [];
+      let nextLocs = [];
       let register = null;
+      const where = (pat) => {
+        const seen = [];
+        try {
+          const haps = pat.queryArc(0, 4, { _cps: 0.5 });
+          for (let i = 0; i < haps.length && i < 512 && seen.length < 16; i++) {
+            for (const loc of (haps[i].context && haps[i].context.locations) || []) {
+              if (typeof loc.start === 'number' && !seen.includes(loc.start) && seen.length < 16) seen.push(loc.start);
+            }
+          }
+        } catch (e) { /* a pattern that cannot be queried alone reports no locations */ }
+        return seen;
+      };
       const tagged = function (id) {
         const k = ordinal++;
-        labels.push(String(id));
+        nextLabels.push(String(id));
+        nextLocs.push(where(this));
         const pat = this.withContext((c) => ({ ...c, orpheo: k }))
           .fmap((v) => (v && typeof v === 'object' && v.analyze == null ? { ...v, analyze: 'orpheo' + k } : v));
         return register.call(pat, id);
@@ -159,9 +178,10 @@ let STRUDEL_GLUE = """
         async init(opts = {}) {
           if (typeof window.initStrudel !== 'function') throw new Error('the Strudel bundle is not loaded');
           const failed = [];
+          live = new AudioContext();
           repl = await window.initStrudel({
             // @strudel/web 1.4.0 closes its own default audio context at start; giving it one avoids that.
-            audioContext: new AudioContext(),
+            audioContext: live,
             prebake: async () => {
               const results = await Promise.allSettled((opts.samples || []).map((m) => window.samples(...[].concat(m))));
               results.forEach((r, i) => { if (r.status === 'rejected') failed.push(String([].concat(opts.samples[i])[0])); });
@@ -175,6 +195,7 @@ let STRUDEL_GLUE = """
           // What Strudel does on the first click: resume audio and load the worklet effects.
           await window.initAudio();
           const ctx = window.getAudioContext();
+          if (ctx !== live) { live = ctx; tap = null; }
           if (ctx.state !== 'running') await ctx.resume();
           register = Pattern.prototype.p;
           Object.defineProperty(Pattern.prototype, 'p', {
@@ -186,9 +207,12 @@ let STRUDEL_GLUE = """
         async evaluate(code) {
           evalError = null;
           ordinal = 0;
-          labels = [];
+          nextLabels = [];
+          nextLocs = [];
           await repl.evaluate(code, true);
-          return evalError ? { ok: false, error: evalError } : { ok: true, labels };
+          if (evalError) return { ok: false, error: evalError };
+          labels = nextLabels;
+          return { ok: true, labels, locs: nextLocs };
         },
         hush() { repl.stop(); return { ok: true }; },
         setCps(cps) { repl.setCps(cps); return { cps: repl.scheduler.cps }; },
