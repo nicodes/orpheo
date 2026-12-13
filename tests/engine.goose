@@ -20,56 +20,56 @@ fn null_engine_lifecycle() {
     var texts: u8[>..<]                    = [];
     fn clear() { out.clear(); texts.clear(); }
     // Evaluating before the start is refused with a warning, never silently dropped.
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 1, 1 }, "s(\"bd\")", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 1, 1 }, "s(\"bd\")", out, texts);
     assert(out.len == 1 && out[0].event == orpheo::EngineEvent.Log { orpheo::LogLevel.Warning });
     clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Start, "", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Start, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Starting });
     assert(out[1].event == orpheo::EngineEvent.Version && starts_with(orpheo::message_text(texts[..], out[1]), "null "));
     assert(out[2].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Running });
     clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 3, 4 }, "note(\"c\")\n.slow(2)", out,
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Block, 3, 4 }, "note(\"c\")\n.slow(2)", out,
                         texts);
     assert(out.len == 1);
     assert(orpheo::message_text(texts[..], out[0]) == "eval #1 block lines 3-4 (18 bytes): note(\"c\")");
     clear();
 
     // A line marked @error comes back as an evaluation error on its own source line.
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 }, "a\nb @error\nc", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 }, "a\nb @error\nc", out, texts);
     assert(out.len == 2);
     assert(out[1].event == orpheo::EngineEvent.EvalError { 2, 2 });
     clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Hush, "", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Hush, "", out, texts);
     assert(messages_have(out[..], texts[..], "hush"));
     clear();
 
-    orpheo::engine_send(host, orpheo::EngineRequest.SetTempo { 140.0 }, "", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.SetTempo { 140.0 }, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Tempo { 140.0 });
     clear();
-    orpheo::engine_send(host, orpheo::EngineRequest.SetTempo { -1.0 }, "", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.SetTempo { -1.0 }, "", out, texts);
     assert(out.len == 1 && out[0].event == orpheo::EngineEvent.Log { orpheo::LogLevel.Error });
     clear();
 
     // setcps and setcpm in the evaluated text set the tempo (four beats to a cycle); a commented call does not, and
     // the last call wins.
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 },
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 3 },
                         "setcps(1)\n// setcps(9)\nsetcpm( 30 ) s(\"bd\")", out, texts);
     var tempo = 0.0;
     for m in out { match m.event { Tempo t => { tempo = t.bpm; }, _ => {} } }
     assert(tempo == 120.0);
     clear();
     // The same tempo again is not announced again; text with no call leaves it.
-    orpheo::engine_send(host, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 2 }, "setcps(0.5)\ns(\"bd\")",
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 2 }, "setcps(0.5)\ns(\"bd\")",
                         out, texts);
     for m in out { match m.event { Tempo => { assert(false); }, _ => {} } }
     clear();
     let _bpm, found = orpheo::null_tempo("s(\"bd\")");
     assert(!found);
 
-    orpheo::engine_send(host, orpheo::EngineRequest.Stop, "", out, texts);
+    orpheo::engine_send(host, 0, orpheo::EngineRequest.Stop, "", out, texts);
     assert(out[0].event == orpheo::EngineEvent.Status { orpheo::EngineStatus.Stopped });
 }
 

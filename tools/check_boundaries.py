@@ -53,7 +53,7 @@ def main():
             problems.append(f'{relative.as_posix()} is not Goose; the product is Goose only')
     if problems:
         sys.exit('\n'.join(problems))
-    print('src/ (with src/panels/ and src/charts/) and tests/ are headless; Aukio and the live terminal appear only in '
+    print('src/ (with src/panels/, src/charts/ and src/cdp/) and tests/ are headless; Aukio and the live terminal appear only in '
           'app/, and only app/session.goose tells the operating systems apart.')
 
 
