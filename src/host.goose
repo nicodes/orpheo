@@ -57,6 +57,7 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
             let ok, problem = create_pattern(model.workspace[..], model.target[..]);
             update(model, Msg.Created { ok }, problem);
         },
+        ReadConfig r => { detail_read_config(model, r.forced); },
         Engine e => {
             var text: u8[>..] = [];
             text.append(model.effect_text[e.at..e.at + e.len]);
@@ -68,6 +69,26 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
         },
         Quit => { model.quit = true; },
     }
+}
+
+// Reads the user's configuration file and the workspace's, and hands both to the reducer when `forced` or when either
+// changed since they were last read.
+fn detail_read_config(model: Model&, forced: bool) {
+    var user:  u8[>..] = [];
+    var local: u8[>..] = [];
+    let user_found = model.config_path.len > 0 && file_exists(model.config_path[..]) && read_file(model.config_path[..], user);
+    let local_path = join_path(model.workspace[..], WORKSPACE_CONFIG_FILE);
+    let local_found = file_exists(local_path[..]) && read_file(local_path[..], local);
+    let both = hash(user[..]) ^ (hash(local[..]) * 31) ^ (if user_found { 1 } else { 0 }) ^ (if local_found { 2 } else { 0 });
+    if !forced && both == model.config_hash { return; }
+    update(model, Msg.ConfigFile { false, user_found, 0 }, user[..]);
+    update(model, Msg.ConfigFile { true, local_found, both }, local[..]);
+}
+
+// Reads the configuration files again if they changed. The application calls it about once a second.
+fn config_poll(model: Model&, host: Host&) {
+    detail_read_config(model, false);
+    settle(model, host);
 }
 
 // Runs every pending effect, and the ones their results ask for. Events an engine reports later are delivered by

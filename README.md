@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: bc85cd51550d2150d097157d5fedc6e05db904eac06e9e19e645b89f8c67174f -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 5511a3527d32ffdb81a597687ffe728062bdaa8515c150f82d1b1e54a7ff765e -->
 
 # Orpheo
 
@@ -33,6 +33,8 @@ orpheo --version          Show the version
 
 --engine strudel|null     The engine for the files you open. Default: strudel when a browser is found, else null
 --browser PATH            The browser that runs Strudel (or set ORPHEO_BROWSER=PATH)
+--config PATH             The configuration file to use instead of your own (see Configuration)
+--print-config            Write the built-in configuration as a commented file, and stop
 ```
 
 A workspace is a folder of pattern files: the plain files directly inside it. Hidden files and subfolders are not listed. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file. A file is saved byte for byte as you left it: Windows line endings (CRLF) and tabs are kept.
@@ -67,11 +69,63 @@ Orpheo has three levels, and Enter and Esc move between them:
 
 - **Workspace**: a grid of tiles, one per file, with its state, engine, tempo, a live spectrum, its patterns with their mute and solo state, and its last log line, beside a cycle radar, the tempo, loudness, engine health and the log of every file. A file not opened yet says how to open it.
 - **File**: one file, in the editor, with its patterns, tempo, beat, levels, spectrum, scope, piano roll and log.
-- **Pattern**: one pattern of the file, with the panels that fit it: a piano roll when it plays notes, a step grid when it plays named sounds, a curve per parameter that moves, its events and structure.
+- **Pattern**: one pattern of the file, with the panels that fit it: a piano roll when it plays notes, a step grid when it plays named sounds, a curve per parameter that moves, its events and structure. Its spectrum, scope, level and loudness show that pattern's own sound, not the mix (both engines report each pattern's sound); their titles say so, for example `Spectrum · pattern bass`, or `· whole mix` for an engine that cannot. A muted pattern, or one silenced by another's solo, says why it is quiet.
 
 Every file you open runs at once, each with its own engine, text and state; a file you have not opened costs nothing. A pattern is a section that starts with a label line: `$:`, or a name such as `bass:`. A label written `_$:` or `_bass:` is muted.
 
-F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space.
+F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space. Your own layouts, written in the configuration file, join these.
+
+## Configuration
+
+Orpheo reads a TOML file of your own, from the first of these places that applies, or the file named by `--config PATH`:
+
+1. `$XDG_CONFIG_HOME/orpheo/config.toml`
+2. `%APPDATA%\orpheo\config.toml`
+3. `$HOME/Library/Application Support/orpheo/config.toml`, when that folder exists
+4. `$HOME/.config/orpheo/config.toml`
+
+Then it reads `orpheo.toml` in the workspace folder, if there is one; its settings override yours, and a layout with the same id replaces yours. Orpheo reads both again when either changes, and Ctrl+R reads them at once. `orpheo --print-config` writes the built-in configuration, with comments, as a starting point.
+
+```toml
+# Start the File level in my own layout.
+[start]
+file = "mixing"
+
+[[layout]]
+id = "mixing"
+name = "Mixing"
+level = "file"
+root = { column = [
+  { panel = "tempo", cells = 3 },
+  { row = [
+    { panel = "editor", weight = 3 },
+    { column = [ { panel = "spectrum", weight = 2 }, { panel = "level-meters", cells = 4 } ], weight = 2 },
+  ], weight = 1 },
+  { panel = "log", option = "all", cells = 6 },
+] }
+
+# Never show the spectrogram.
+[panel.spectrogram]
+hidden = true
+
+# A pitched pattern also gets the step grid, and no events table.
+[[rule]]
+when = "pitched"
+show = ["step-grid"]
+hide = ["events-table"]
+
+[theme]
+accent = "#38bdf8"
+signal = ["#0b1d3a", "#1d4ed8", "#38bdf8", "#e0f2fe"]
+```
+
+- **`[start]`**: the layout each level (`workspace`, `file`, `pattern`) starts in, by id.
+- **`[[layout]]`**: a named layout for one level. `root` is a tree: `{ row = [...] }` places its parts side by side, `{ column = [...] }` stacks them, and `{ panel = "id" }` is a panel. Each part takes `weight = N`, a share of what fixed parts leave, or `cells = N`, a fixed number of columns in a row or rows in a column. A pattern layout may instead be `automatic = true`. A layout with the id of a built-in one replaces it; the others come after the built-in ones when F3 cycles. `orpheo --print-config` lists every panel id.
+- **`[panel.ID]`**: `hidden = true` leaves a panel out everywhere (not the code panel); `option` is what the panel's parts get when a layout gives them none: `"all"` makes the log show every file, and a parameter curve takes its parameter's name, such as `"lpf"`.
+- **`[[rule]]`**: for the Pattern level, when the focused pattern has a trait (`events`, `pitched`, `named` for named sounds, `varying` for a parameter that moves, or `always`), the panels in `show` are added where the engine can supply them and those in `hide` are taken away. A pattern's own H and U still apply after the rules.
+- **`[theme]`**: colours as `"#rrggbb"`: `ground`, `border`, `text`, `dim`, `accent`, `highlight`, `keyword`, `string`, `sounding-bg`, `sounding-fg`, `number`, `method`, `selection`, `flash`, `unlit`, and `signal`, the scale charts use from quiet to loud, as 2 to 7 colours.
+
+Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown key or a bad value is reported in the log with its file and line and skipped, and a file that is not valid TOML is reported and ignored, so the built-in configuration stays. The reader takes standard TOML except multi-line strings, dates and times, and integers in hexadecimal, octal or binary.
 
 ## Keys
 
@@ -85,6 +139,7 @@ F3 cycles the layouts of a level: **Mission control** and **Plain** for the work
 | Ctrl+T | Set the tempo, when the engine supports it |
 | F2 | Start or stop the engine |
 | F3 | Next layout of this level |
+| Ctrl+R | Read the configuration files again |
 | Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it |
 | Esc | In the editor: clear the selection, or leave the editor when there is none. Elsewhere: zoom out a level |
 | Left, Right (outside the editor), or Alt+Left, Alt+Right | Previous or next pattern |
@@ -114,7 +169,7 @@ Orpheo uses the colours the terminal reports: true colour, 256 colours, 16 colou
 ```sh
 mise run test           # every group below
 mise run test:lint      # formatting, layering, and a type-check of every program
-mise run test:unit      # the model, patterns, layouts, the engine seam, the Strudel engine against a scripted browser, the workspace and the charts, headlessly
+mise run test:unit      # the model, patterns, layouts, the configuration file, the engine seam, the Strudel engine against a scripted browser, the workspace and the charts, headlessly
 mise run test:security  # file access stays inside the workspace
 mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows)
 

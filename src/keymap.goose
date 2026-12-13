@@ -24,7 +24,7 @@ import loon;
 
 enum Command {
     None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,
-    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find,
+    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find, ReloadConfig,
 }
 
 enum KeyContext { Any, Editing, Browsing }
@@ -60,6 +60,7 @@ let BINDINGS = [
     Binding { command: Command.ToggleEngine, code: loon_terminal::KeyCode.Function, number: 2 },
     Binding { command: Command.CycleLayout, code: loon_terminal::KeyCode.Function, number: 3 },
     Binding { command: Command.Find, code: loon_terminal::KeyCode.Character, scalar: 'f', control: true },
+    Binding { command: Command.ReloadConfig, code: loon_terminal::KeyCode.Character, scalar: 'r', control: true },
     Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab, context: KeyContext.Browsing },
     Binding { command: Command.FocusPrevious, code: loon_terminal::KeyCode.Tab, shift: true, context: KeyContext.Browsing },
     Binding { command: Command.ZoomIn, code: loon_terminal::KeyCode.Enter, context: KeyContext.Browsing },

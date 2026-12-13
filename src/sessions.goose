@@ -179,13 +179,24 @@ fn view_panels(model: const Model&) -> u64 {
     let caps = view_caps(model).telemetry;
     let traits = focused_traits(model);
     var mask = applicable_panels(model.level, caps, traits);
+    // What the engine could show for any pattern: traits all present.
+    let possible = applicable_panels(model.level, caps, TraitSet { events: true, pitched: true, named: true,
+                                                                   varying: [true; PARAM_COUNT] });
     let p = focused_pattern(model);
+    // The configuration's rules by trait, then its hidden panels.
+    if model.level == Level.Pattern && p >= 0 {
+        for rule in model.config.rules {
+            let holds = match rule.when {
+                Always => true, Events => traits.events, Pitched => traits.pitched, Named => traits.named,
+                Varying => any_varying(traits),
+            };
+            if holds { mask = (mask | (rule.show & possible)) & ~rule.hide; }
+        }
+    }
+    for settings in model.config.panels { if settings.hidden { mask &= ~panel_bit(settings.kind); } }
     if model.level == Level.Pattern && p >= 0 {
         let s = model.sessions[model.current];
         let key = override_key(s.patterns[p].span);
-        // What the engine could show for any pattern: traits all present.
-        let possible = applicable_panels(Level.Pattern, caps, TraitSet { events: true, pitched: true, named: true,
-                                                                          varying: [true; PARAM_COUNT] });
         for o in s.overrides {
             if o.pattern_key != key { continue; }
             if o.pinned { mask |= panel_bit(o.panel) & possible; } else { mask &= ~panel_bit(o.panel); }
@@ -197,8 +208,11 @@ fn view_panels(model: const Model&) -> u64 {
 // The layout the current level shows.
 fn view_layout(model: const Model&) -> Layout {
     let index = model.layouts[match model.level { Workspace => 0, File => 1, Pattern => 2 }];
-    let layout = level_layout(model.level, index);
-    if !layout.automatic { return layout; }
+    var layout = config_layout(model.config, model.level, index);
+    if !layout.automatic {
+        detail_default_options(model, layout);
+        return layout;
+    }
     let p = focused_pattern(model);
     var lines = 3;
     var varying = TraitSet { .. }.varying;
@@ -214,7 +228,19 @@ fn view_layout(model: const Model&) -> Layout {
             }
         }
     }
-    return automatic_layout(view_panels(model), varying[..], lines);
+    var automatic = automatic_layout(view_panels(model), varying[..], lines);
+    detail_default_options(model, automatic);
+    return automatic;
+}
+
+// Leaves a layout gives no option get their panel's configured one.
+fn detail_default_options(model: const Model&, layout: Layout&) {
+    if model.config.panels.len == 0 { return; }
+    for &node in layout.nodes {
+        if !is_leaf(node) || node.option.len > 0 { continue; }
+        let settings = config_panel(model.config, leaf_panel(node));
+        node.option.append(settings.option[..]);
+    }
 }
 
 // The area panels get: the terminal less the breadcrumb line at the top and the key hint line at the bottom.

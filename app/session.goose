@@ -17,6 +17,9 @@ import std;
 // until input, a resize or a signal wakes it.
 const FRAME_NS: i64 = 33333333;
 
+// How often the configuration files are read again to see whether they changed.
+const CONFIG_NS: i64 = 1000000000;
+
 // The one place that tells the operating systems apart. LIBRARY GAP (Aukio): the terminal's input is a descriptor on
 // Linux and macOS (`aukio::watch_fd(0)`) and the console on Windows (`aukio::watch_console()`), and `aukio::signal`
 // stops the program on Windows, so an application must choose. Windows sets OS=Windows_NT for every process.
@@ -63,13 +66,20 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
     var next = loon::Frame { .. };
     var payload: u8[>..] = [];
     var redraw = true;
-    var frame_at: i64 = 0;
+    var frame_at:  i64 = 0;
+    var config_at: i64 = clock_ns() + CONFIG_NS;
     while true {
         if model.quit { return true; }
         // The browser's news, engine events that came in since the last turn, frames that arrived, then the animation's
         // frame when it is due.
         let now = clock_ns();
         if orpheo_browser::turn(host, now) { redraw = true; }
+        if now >= config_at {
+            let before = model.config_hash;
+            orpheo::config_poll(model, host);
+            if model.config_hash != before { redraw = true; }
+            config_at = now + CONFIG_NS;
+        }
         if orpheo::pump(model, host, now) { redraw = true; }
         if host.inbox.len > 0 {
             orpheo::deliver_engine(model, host);
@@ -103,7 +113,7 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         if event == loon_terminal::Event.Idle { event = loon_terminal::read_event(session, decoder, payload, 0); }
         if event == loon_terminal::Event.Idle {
             // A lone Escape waits for a possible sequence; its deadline is part of the decoder.
-            let wake = detail_sooner(detail_sooner(decoder.escape_deadline, frame_at),
+            let wake = detail_sooner(detail_sooner(detail_sooner(decoder.escape_deadline, frame_at), config_at),
                                      detail_sooner(max(0, orpheo::decoration_deadline(model)),
                                                    orpheo::engines_deadline()));
             let deadline = if wake == 0 { aukio::NO_DEADLINE } else { aukio::now() + max(0, wake - clock_ns()) };
@@ -130,7 +140,7 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
 
 // Opens the workspace in this terminal until the user quits, with new files on the engine `kind`; `note` is a line
 // for the log at start (empty for none). False when the terminal could not be used.
-fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:]) -> bool {
+fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], config: const u8[:]) -> bool {
     // Aukio takes the signals before anything else starts.
     detail_begin();
     // The code editors, one per open file (orpheo::MAX_EDITORS of them; Goose cannot keep root structs in an array).
@@ -155,6 +165,7 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:]) -> 
         model.editors.push(&e5);
         model.editors.push(&e6);
         model.editors.push(&e7);
+        model.config_path.append(config);
         orpheo::start(model, directory, orpheo::kind_caps(kind));
         if note.len > 0 { orpheo::log_add(model, orpheo::LogLevel.Warning, note); }
         orpheo::settle(model, host);

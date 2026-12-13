@@ -287,11 +287,12 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
         },
         CycleLayout => {
             let slot = detail_level_slot(model.level);
-            model.layouts[slot] = (model.layouts[slot] + 1) % level_layout_count(model.level);
-            let name = level_layout(model.level, model.layouts[slot]).name;
+            model.layouts[slot] = (model.layouts[slot] + 1) % config_layout_count(model.config, model.level);
+            let name = config_layout(model.config, model.level, model.layouts[slot]).name;
             log_add(model, LogLevel.Info, str("layout: ", name[..]));
             detail_fix_focus(model, model.focus);
         },
+        ReloadConfig => { model.effects.push(Effect.ReadConfig { true }); },
         NextPattern => { detail_step_pattern(model, 1); },
         PreviousPattern => { detail_step_pattern(model, -1); },
         Mute => { detail_mute(model, detail_current_pattern(model)); },
@@ -637,6 +638,46 @@ fn detail_created(model: Model&, ok: bool, text: const u8[:]) {
     model.effects.push(Effect.Load);
 }
 
+// A configuration file's text. The user's file starts a new configuration from the built-in one; the workspace's
+// is read over it, and then the result is put in use. A level keeps the layout it shows when that layout is still
+// there; at start, each level takes its configured start layout.
+fn detail_config_file(model: Model&, workspace: bool, found: bool, both: u64, text: const u8[:]) {
+    var notes: u8[>..] = [];
+    if !workspace {
+        model.config_next = Config { .. };
+        if found { config_read(model.config_next, text, model.config_path[..], notes); }
+    } else if found {
+        config_read(model.config_next, text, WORKSPACE_CONFIG_FILE, notes);
+    }
+    each_split(notes[..], '\n') { if it.len > 0 { log_add(model, LogLevel.Warning, it); } };
+    if !workspace { return; }
+    for level in [Level.Workspace, Level.File, Level.Pattern] {
+        let slot = detail_level_slot(level);
+        var at = -1;
+        if model.config_loaded {
+            let shown = config_layout(model.config, level, model.layouts[slot]);
+            at = config_layout_index(model.config_next, level, shown.id[..]);
+        }
+        if at < 0 {
+            let start = config_start(model.config_next, level);
+            at = if start.len > 0 { config_layout_index(model.config_next, level, start) } else { 0 };
+            if at < 0 {
+                log_add(model, LogLevel.Warning, str("the start layout '", start, "' is not a ", level_name(level),
+                                                     " layout; the first is used"));
+                at = 0;
+            }
+        }
+        model.layouts[slot] = at;
+    }
+    model.config = model.config_next;
+    model.theme = config_theme(model.config, model.theme.profile);
+    // Said on every reading after the first (Ctrl+R, or a file that changed); at start, only the notes are said.
+    if model.config_loaded { log_add(model, LogLevel.Info, "configuration read"); }
+    model.config_hash = both;
+    model.config_loaded = true;
+    detail_fix_focus(model, model.focus);
+}
+
 fn detail_engine(model: Model&, session: i64, event: EngineEvent, text: const u8[:]) {
     if session < 0 || session >= model.sessions.len { return; }
     match event {
@@ -662,5 +703,6 @@ fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
         Loaded l => { detail_loaded(model, l.ok, text); },
         Saved s => { detail_saved(model, s.session, s.ok, text); },
         Created c => { detail_created(model, c.ok, text); },
+        ConfigFile c => { detail_config_file(model, c.workspace, c.found, c.hash, text); },
     }
 }
