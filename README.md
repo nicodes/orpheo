@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 079a2bba75add1a1ba990124de432912cd8b11a53c9c676d2b70c48c18fab7f6 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 5004987c4541ea0b15d70bbbc6bad0cf48f1da13fbf10ecb0f2baddeb5266920 -->
 
 # Orpheo
 
@@ -53,13 +53,14 @@ orpheo [DIR] [OPTIONS]    Open the folder DIR (default: the current folder) as a
 orpheo --help             Show the help
 orpheo --version          Show the version
 
---engine strudel|null     The engine for the files you open. Default: strudel when a browser is found, else null
+--engine strudel|null     The engine that plays every file you open in this run. Default: strudel when a browser is found, else null
 --browser PATH            The browser that runs Strudel (or set ORPHEO_BROWSER=PATH)
 --config PATH             The configuration file to use instead of your own (see Configuration)
+--edit-config             Start in your configuration file (F6 opens it, and the workspace's, at any time)
 --print-config            Write the built-in configuration as a commented file, and stop
 ```
 
-A workspace is a folder of pattern files: the plain files directly inside it. Hidden files and subfolders are not listed. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file. A file is saved byte for byte as you left it: Windows line endings (CRLF) and tabs are kept.
+A workspace is a folder of pattern files: the plain files directly inside it whose extension is `.strudel`, `.str` or `.js`, the ones Strudel users save patterns as (`.strudel` is the language's own, `.str` its short form, and `.js` is how many keep Strudel code to get JavaScript colouring). `.mjs` (JavaScript modules: code, not patterns) and `.tidal` (Tidal Cycles, which no engine of Orpheo's plays) are left out. `[workspace]` in the configuration changes the list (see [Configuration](#configuration)). Hidden files, subfolders and `orpheo.toml` are never listed. Ctrl+N gives a new file named without an extension the first one, `.strudel` by default. Saving writes a new file beside the old one and renames it over it, so a failed save never leaves a half-written file. A file is saved byte for byte as you left it: Windows line endings (CRLF) and tabs are kept.
 
 ## The editor
 
@@ -91,7 +92,7 @@ Orpheo has three levels, and Enter and Esc move between them:
 
 - **Workspace**: a grid of tiles, one per file, with its state, engine, tempo, a live spectrum, its patterns with their mute and solo state, and its last log line, beside a cycle radar, the tempo, loudness, engine health and the log of every file. A file not opened yet says how to open it.
 - **File**: one file, in the editor, with its patterns, tempo, beat, levels, spectrum, scope, piano roll and log.
-- **Pattern**: one pattern of the file, with the panels that fit it: a piano roll when it plays notes, a step grid when it plays named sounds, a curve per parameter that moves, its events and structure. Its spectrum, scope, level and loudness show that pattern's own sound, not the mix (both engines report each pattern's sound); their titles say so, for example `Spectrum · pattern bass`, or `· whole mix` for an engine that cannot. A muted pattern, or one silenced by another's solo, says why it is quiet.
+- **Pattern**: one pattern of the file, with the panels that fit it: a piano roll when it plays notes, a step grid when it plays named sounds, a curve per parameter that moves, its events and structure. Its spectrum, scope, level and loudness show that pattern's own sound, not the mix (both engines report each pattern's sound); their titles say so, for example `Spectrum · pattern bass`, or `· whole mix` for an engine that cannot. A muted pattern shows only its code and the clock, and says it is muted and how to unmute it; a pattern silenced by another's solo, or that has not played yet, says why it is quiet.
 
 Every file you open runs at once, each with its own engine, text and state; a file you have not opened costs nothing. A pattern is a section that starts with a label line: `$:`, or a name such as `bass:`. A label written `_$:` or `_bass:` is muted.
 
@@ -112,13 +113,14 @@ F4 rearranges the layout you are looking at. The top line says **ARRANGING**, th
 | Shift+arrows | Swap the cell's panel with its neighbour's |
 | m | Mark the cell to move, then m on another cell moves it there |
 | d, Delete | Remove the cell |
-| h, p | At the Pattern level: hide or pin the cell's panel for this pattern (again to take it back) |
+| h, p | At the Pattern level: hide or pin the cell's panel for this pattern (again to take it back). Hiding and pinning are for one pattern, so the other levels have no such keys: there d removes a panel from the layout |
 | u, Ctrl+Z | Undo |
 | Mouse | Click a cell to select it; drag the border between two cells to resize them |
 | s | Save the layout under a name |
+| t | Start this level in this layout ("start here"), once it is saved |
 | Esc, F4 | Leave the mode |
 
-An automatic Pattern layout stays automatic until you change its tree; then it becomes a fixed layout of what it showed. Leaving the mode without saving keeps your changes in use for that level, marked "(changed, not saved)", until F3 moves on. Saving writes the layout to `layouts.toml`, a file Orpheo owns, next to your `config.toml`. Orpheo rewrites that file whenever you save, and never rewrites `config.toml`, so your own file and its comments stay exactly as you wrote them. A saved layout with the name of a built-in one (such as "Deck") replaces it. The workspace's `orpheo.toml` is read after `layouts.toml`.
+An automatic Pattern layout stays automatic until you change its tree; then it becomes a fixed layout of what it showed. Leaving the mode without saving keeps your changes in use for that level, marked "(changed, not saved)", until F3 moves on. Saving writes the layout to `layouts.toml`, a file Orpheo owns, next to your `config.toml`. Orpheo rewrites that file whenever you save, and never rewrites `config.toml`, so your own file and its comments stay exactly as you wrote them. A saved layout with the name of a built-in one (such as "Deck") replaces it. t records the start layout in `layouts.toml` too, where it replaces `[start]` of `config.toml`. The workspace's `orpheo.toml` is read after `layouts.toml`.
 
 ## Configuration
 
@@ -130,6 +132,8 @@ Orpheo reads a TOML file of your own, from the first of these places that applie
 4. `$HOME/.config/orpheo/config.toml`
 
 Then it reads `layouts.toml` next to that file, where the layout mode saves, and `orpheo.toml` in the workspace folder, if there is one; its settings override yours, and a layout with the same id replaces yours. The workspace's `orpheo.toml` is never listed or opened as a pattern file. Orpheo reads both again when either changes, and Ctrl+R reads them at once. `orpheo --print-config` writes the built-in configuration, with comments, as a starting point.
+
+F6 opens your `config.toml` in Orpheo's editor, and F6 again the workspace's `orpheo.toml` (`orpheo --edit-config` starts there). A file not there yet starts from the built-in configuration, or a short starting text for `orpheo.toml`, and is written only when you save it. These are text files, not patterns: there is no engine, the evaluation keys say so instead of playing anything, and nothing in them is ever sent to an engine. Ctrl+S saves the file and applies it at once; each mistake in it is marked on its line, with the message beside it, the way an evaluation error is. `layouts.toml` is not opened: the layout mode writes it.
 
 ```toml
 # Start the File level in my own layout.
@@ -164,19 +168,30 @@ accent = "#38bdf8"
 signal = ["#0b1d3a", "#1d4ed8", "#38bdf8", "#e0f2fe"]
 ```
 
+```toml
+# List Tidal files too, and evaluate with Ctrl+E.
+[workspace]
+extensions = [".strudel", ".tidal"]
+
+[keys]
+evaluate = ["Ctrl+E", "Alt+Enter"]
+```
+
 - **`[start]`**: the layout each level (`workspace`, `file`, `pattern`) starts in, by id.
 - **`[[layout]]`**: a named layout for one level. `root` is a tree: `{ row = [...] }` places its parts side by side, `{ column = [...] }` stacks them, and `{ panel = "id" }` is a panel. Each part takes `weight = N`, a share of what fixed parts leave, or `cells = N`, a fixed number of columns in a row or rows in a column. A pattern layout may instead be `automatic = true`. A layout with the id of a built-in one replaces it; the others come after the built-in ones when F3 cycles. `orpheo --print-config` lists every panel id.
 - **`[panel.ID]`**: `hidden = true` leaves a panel out everywhere (not the code panel); `option` is what the panel's parts get when a layout gives them none: `"all"` makes the log show every file, and a parameter curve takes its parameter's name, such as `"lpf"`.
 - **`[[rule]]`**: for the Pattern level, when the focused pattern has a trait (`events`, `pitched`, `named` for named sounds, `varying` for a parameter that moves, or `always`), the panels in `show` are added where the engine can supply them and those in `hide` are taken away. A pattern's own H and U still apply after the rules.
+- **`[workspace]`**: `extensions`, the file extensions the workspace lists (compared without case; a new file without one gets the first), and `all = true` to list every visible file.
+- **`[keys]`**: an action's keys, as one key or a list: `"Ctrl+S"`, `"Alt+Enter"`, `"Shift+Tab"`, `"F5"`, `"Ctrl+."` or `"m"` (Ctrl, Alt and Shift joined by `+`, then a character, F1 to F12, or Enter, Tab, Esc, Backspace, Space, an arrow, Home, End, Insert, Delete, PageUp or PageDown). An action named here loses its other keys, and `[]` leaves it with none. A key another action had moves to this one, and the log says so with both lines. Keys of actions that work while typing need Ctrl, Alt or a function key; a plain key of an action outside the editor, such as `mute = "x"`, works only outside it. The bottom line shows your keys. `orpheo --print-config` lists every action with its keys: `evaluate`, `evaluate-all`, `hush`, `save`, `new-file`, `quit`, `tempo`, `engine`, `next-layout`, `arrange`, `find`, `reload-config`, `edit-config`, `focus-next`, `focus-previous`, `zoom-in`, `zoom-out`, `leave-editor`, `previous-pattern`, `next-pattern`, `mute`, `solo`, `hide-panel` and `show-panels`. Alt+1 to Alt+9 and the editor's own keys are fixed.
 - **`[theme]`**: colours as `"#rrggbb"`: `ground`, `border`, `text`, `dim`, `accent`, `highlight`, `keyword`, `string`, `sounding-bg`, `sounding-fg`, `number`, `method`, `selection`, `flash`, `unlit`, and `signal`, the scale charts use from quiet to loud, as 2 to 7 colours.
 
-Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown key or a bad value is reported in the log with its file's name and line and skipped (the log gives each file's full path once, when it is first read), and a file that is not valid TOML is reported and ignored, so the built-in configuration stays. The reader takes standard TOML except multi-line strings, dates and times, and integers in hexadecimal, octal or binary.
+A mistake never stops Orpheo: an unknown key or a bad value is reported in the log with its file's name and line and skipped (the log gives each file's full path once, when it is first read), and a file that is not valid TOML is reported and ignored, so the built-in configuration stays. The reader takes standard TOML except multi-line strings, dates and times, and integers in hexadecimal, octal or binary.
 
 ## Keys
 
 | Key | Action |
 | --- | --- |
-| Ctrl+Enter, or Alt+Enter | Evaluate. The engine decides what is sent: the whole document (Strudel), or the block of non-blank lines around the caret (the null engine). |
+| Ctrl+Enter, Alt+Enter, or Ctrl+J | Evaluate. The engine decides what is sent: the whole document (Strudel), or the block of non-blank lines around the caret (the null engine). Ctrl+J is there because the Windows console and some terminals send it for Ctrl+Enter. |
 | Ctrl+Shift+Enter, or F5 | Evaluate the whole document |
 | Ctrl+., or Alt+. | Hush |
 | Ctrl+S | Save |
@@ -186,6 +201,7 @@ Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown 
 | F3 | Next layout of this level |
 | F4 | Enter or leave the layout mode (see [Layout mode](#layout-mode)) |
 | Ctrl+R | Read the configuration files again |
+| F6 | Edit your `config.toml`, then the workspace's `orpheo.toml` |
 | Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it |
 | Esc | In the editor: clear the selection, or leave the editor when there is none. Elsewhere: zoom out a level |
 | Left, Right (outside the editor), or Alt+Left, Alt+Right | Previous or next pattern |
@@ -204,7 +220,7 @@ Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown 
 | Mouse click, drag, wheel | Focus a panel; in the editor, place the caret, select and scroll |
 | Ctrl+Q, or Ctrl+C | Quit |
 
-Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are. Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
+Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are, as your configuration binds them (see `[keys]` in [Configuration](#configuration)). Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
 
 The screen redraws about 30 times a second while a file it shows is playing, and not at all otherwise.
 
