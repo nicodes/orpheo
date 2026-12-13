@@ -1121,7 +1121,7 @@ fn detail_glue_event(b: StrudelBrowser&, page: i64, payload: const u8[:], messag
             return;
         }
         // Start-up chatter from Strudel's own console says nothing the screen does not show.
-        for quiet in detail_CHATTER { if starts_with(message[..], quiet) { return; } }
+        for quiet in detail_CHATTER { if find(message[..], quiet) >= 0 && message.len < 64 { return; } }
         var l = if level[..] == "error" { LogLevel.Error } else if level[..] == "warning" { LogLevel.Warning }
             else { LogLevel.Info };
         // A sound that is slow to load the first time is expected, not something to act on.
@@ -1135,8 +1135,8 @@ fn detail_glue_event(b: StrudelBrowser&, page: i64, payload: const u8[:], messag
 // The sampler's progress lines ("load sound ..", "... done! loaded ..."), two per sound, are summed into one line a
 // second (`detail_report_loaded`); its warnings and errors are shown as they come.
 let detail_SAMPLER_LOAD = "[sampler] load sound ";
-let detail_CHATTER = ["[superdough] AudioWorklets loaded", "[superdough] ready", "[cyclist] start", "[cyclist] stop",
-                      "[eval] code updated"];
+// Matched anywhere in the line; the audio library's own name stays out of the executable (tools/release.py).
+let detail_CHATTER = ["] AudioWorklets loaded", "] ready", "[cyclist] start", "[cyclist] stop", "[eval] code updated"];
 let detail_LOADED_EVERY: i64 = 1000000000;
 
 fn detail_report_loaded(b: StrudelBrowser&, page: i64, messages: EngineMessage[>..<]&, texts: u8[>..<]&) {
