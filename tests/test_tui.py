@@ -14,7 +14,7 @@ import time
 import unittest
 
 from harness import (ALT_DOT, ALT_ENTER, BINARY, CTRL_DOT, CTRL_ENTER, CTRL_N, CTRL_Q, CTRL_S, CTRL_T, DOWN, END, ESCAPE,
-                     F2, F3, F4, F5, FIRST, LEFT, PAGE_UP, PATTERNS, RIGHT, ROOT, SECOND, SHIFT_LEFT, TAB, UP, mouse,
+                     F2, F3, F4, F5, F6, FIRST, LEFT, PAGE_UP, PATTERNS, RIGHT, ROOT, SECOND, SHIFT_LEFT, TAB, UP, mouse,
                      workspace)
 
 if os.name != 'nt':
@@ -308,6 +308,39 @@ class Journeys(unittest.TestCase):
             terminal.contains('config.toml:3:', 10)
             terminal.contains('configuration read')
             terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_configuration_edited_in_orpheo_and_pattern_files_by_extension(self):
+        (self.path / 'notes.txt').write_text('not a pattern\n', encoding='utf-8')
+        home = self.path / 'edit-home'
+        config = home / 'orpheo' / 'config.toml'
+        with Terminal(str(self.path), '--edit-config', cwd=ROOT, columns=120, rows=30, config_home=home) as terminal:
+            # It starts in the user's config.toml, not there yet: the defaults, with no evaluation keys.
+            terminal.contains('from the defaults')
+            terminal.contains('save and apply')
+            terminal.lacks('C-Enter eval')
+            terminal.send(CTRL_ENTER)
+            terminal.contains('is a configuration file, not patterns')
+            # A mistake typed at the top is marked on its line once saved; the file and its folder are written.
+            terminal.send('oops = 1\r')
+            terminal.send(CTRL_S)
+            terminal.contains("◂ unknown setting 'oops'")
+            self.assertTrue(config.exists())
+            # F6 goes on to the workspace's orpheo.toml.
+            terminal.send(F6)
+            terminal.contains("This workspace's settings")
+            # Only pattern files are listed; a new file named without an extension gets the first one.
+            terminal.send(ESCAPE)
+            terminal.send(ESCAPE)
+            terminal.contains('a.strudel')
+            terminal.lacks('notes.txt')
+            terminal.send(CTRL_N)
+            terminal.send('beat\r')
+            terminal.contains('beat.strudel')
+            self.assertTrue((self.path / 'beat.strudel').exists())
+            terminal.send(CTRL_Q)
+            terminal.contains('Unsaved changes')
+            terminal.send('n')
             terminal.restored()
 
     def arrange(self, columns, rows):

@@ -134,7 +134,21 @@ fn detail_tile(model: const Model&, frame: loon::Frame&, box: loon::Rect, file: 
 fn panel_file_tiles(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
     if model.files.len == 0 {
-        put(frame, body, 0, "No pattern files here yet. Press Ctrl+N to create one.", style_dim(theme));
+        // Which files count as patterns, so a folder of other files is not a mystery.
+        var text: u8[>..] = [];
+        let new_file = command_key(config_bindings(model.config), Command.NewFile);
+        if model.config.workspace_all {
+            format(text, "No files here yet. Press ", new_file[..], " to create one.");
+        } else {
+            text.append("No pattern files here yet (");
+            if model.config.extensions.len == 0 {
+                for e, i in DEFAULT_EXTENSIONS { format(text, if i > 0 { ", " } else { "" }, e); }
+            } else {
+                for e, i in model.config.extensions { format(text, if i > 0 { ", " } else { "" }, e.text[..]); }
+            }
+            format(text, "; [workspace] in the configuration, F6, lists others). Press ", new_file[..], " to create one.");
+        }
+        put_wrapped(frame, body, 0, text[..], style_dim(theme));
         return;
     }
     let columns, rows_shown, width, height = tile_grid(body, model.files.len);

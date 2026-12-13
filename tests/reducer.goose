@@ -780,11 +780,15 @@ fn pattern_sound() {
     assert(model.sessions[0].tap.pattern_line == model.sessions[0].patterns[0].eval_line);
     let drums = tap_energy(model);
     assert(abs(drums - bass) > 0.5);
-    // Muted: no sound of its own, said plainly.
+    // Muted: the automatic layout keeps only the code and the clock, and says why and how to unmute.
     check::press(model, host, check::right());
     check::press(model, host, check::char('m'));
     play(5);
+    assert(!shows(model, "Spectrum · pattern bass") && shows(model, "This pattern is muted") && shows(model, "M unmutes it"));
+    // A pinned panel still shows, and says it has no sound of its own.
+    orpheo::set_override(model, orpheo::focused_pattern(model), orpheo::PanelKind.Spectrum, true);
     assert(shows(model, "muted: no sound of its own"));
+    orpheo::clear_overrides(model, orpheo::focused_pattern(model));
     check::press(model, host, check::char('m'));
     play(5);
     // Another pattern soloed: this one is silent while it is.

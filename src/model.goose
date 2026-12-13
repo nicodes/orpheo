@@ -99,17 +99,17 @@ struct Problem { line: i64 = 0, text: Line = [] }
 let MAX_PROBLEMS = 12;
 
 struct Session {
-    name:    Line         = [],
+    name: Line = [],
     // The configuration file this session edits (0 the user's config.toml, 2 the workspace's orpheo.toml), or -1 for
     // a pattern file. Such a session is a text file that is not a pattern: it has no engine, nothing in it is ever
     // sent to one, saving it applies it, and its mistakes are `problems`.
-    part:     i32                      = -1,
+    part:     i32                     = -1,
     problems: Problem[..MAX_PROBLEMS] = [],
-    caps:    EngineCaps   = EngineCaps { .. },
-    status:  EngineStatus = EngineStatus.Stopped,
-    version: Line         = [],
-    tempo:   f64          = 0.0,
-    dirty:   bool         = false,
+    caps:     EngineCaps              = EngineCaps { .. },
+    status:   EngineStatus            = EngineStatus.Stopped,
+    version:  Line                    = [],
+    tempo:    f64                     = 0.0,
+    dirty:    bool                    = false,
     // The text as last loaded or saved, by length and hash: enough to tell whether it changed.
     saved_hash: u64 = 0,
     saved_len:  i64 = 0,
@@ -195,14 +195,14 @@ root struct Model {
     copied: bool = false,
     // The configuration in use (config.goose), the one being read, the user's file (empty for none), and the hash of
     // the texts last read, to tell when they change.
-    config:        Config  = Config { .. },
-    config_next:   Config  = Config { .. },
-    config_path:   u8[>..] = [],
+    config:      Config  = Config { .. },
+    config_next: Config  = Config { .. },
+    config_path: u8[>..] = [],
     // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
     config_notes_user:  u8[>..] = [],
     config_notes_local: u8[>..] = [],
-    config_hash:   u64     = 0,
-    config_loaded: bool    = false,
+    config_hash:        u64     = 0,
+    config_loaded:      bool    = false,
     // The layouts in Orpheo's own layouts file, which the layout mode rewrites when it saves.
     owned: Layout[..MAX_USER_LAYOUTS] = [],
     // The start layouts chosen in layout mode (t), by level slot, kept in Orpheo's own layouts file; empty for none.

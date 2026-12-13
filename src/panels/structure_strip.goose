@@ -54,7 +54,7 @@ fn panel_structure_strip(model: const Model&, frame: loon::Frame&, body: loon::R
         lane_of[i] = lanes;
         lanes += 1;
     }
-    if lanes == 0 { panel_note(frame, body, theme, "every pattern is muted"); return; }
+    if lanes == 0 { panel_note(frame, body, theme, if ctx.pattern >= 0 { "this pattern is muted" } else { "every pattern is muted" }); return; }
     // Two rows a lane (the step and its position) where there is room, one otherwise.
     let lane_height = clamp(body.height / lanes, 1, 2);
     let gutter: i32 = if lanes > 1 { 6 } else { 0 };

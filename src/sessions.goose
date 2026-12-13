@@ -196,6 +196,10 @@ fn view_panels(model: const Model&) -> u64 {
     for settings in model.config.panels { if settings.hidden { mask &= ~panel_bit(settings.kind); } }
     if model.level == Level.Pattern && p >= 0 {
         let s = model.sessions[model.current];
+        // A muted pattern plays nothing: only the code and the clock, unless the user pinned more.
+        if s.patterns[p].span.muted {
+            mask &= panel_bit(PanelKind.Editor) | panel_bit(PanelKind.Log) | panel_bit(PanelKind.Tempo) | panel_bit(PanelKind.BeatBar);
+        }
         let key = override_key(s.patterns[p].span);
         for o in s.overrides {
             if o.pattern_key != key { continue; }

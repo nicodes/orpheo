@@ -244,6 +244,48 @@ fn layout_mode(model: orpheo::Model&, host: orpheo::Host&, frame: loon::Frame&, 
     assert(!model.arranging && !model.edited_on[1]);
 }
 
+// The Pattern level of a muted pattern says why it shows only the code, and how to unmute it.
+fn muted_note(model: orpheo::Model&, host: orpheo::Host&, frame: loon::Frame&, profile: loon::ColorProfile, width: i32,
+              height: i32, now: i64&) {
+    model.level = orpheo::Level.Pattern;
+    model.layouts[2] = 0;
+    model.sessions[0].focus_pattern = model.sessions[0].patterns[1].id;
+    check::press(model, host, check::char('m'));
+    assert(model.sessions[0].patterns[1].span.muted);
+    // Once what it played has passed.
+    for i in 200 {
+        now += 33333333;
+        orpheo::tick(model, host, now);
+    }
+    paint(model, frame, profile, width, height);
+    labels_readable(frame, profile, "muted pattern");
+    let screen = check::screen(model, width, height);
+    assert(check::has(screen[..], "This pattern is muted") && check::has(screen[..], "unmutes it"));
+    check::press(model, host, check::char('m'));
+    assert(!model.sessions[0].patterns[1].span.muted);
+}
+
+// The workspace's orpheo.toml in the editor: only the code and the log, a mistake marked with its message.
+fn config_session(model: orpheo::Model&, host: orpheo::Host&, frame: loon::Frame&, profile: loon::ColorProfile, width: i32,
+                  height: i32) {
+    model.level = orpheo::Level.File;
+    check::press(model, host, check::function(6));
+    assert(orpheo::editing_config(model) && orpheo::open_name(model) == "orpheo.toml");
+    loon::code_load(orpheo::current_code(model), "[workspace]\nshape = 1\n");
+    check::press(model, host, check::ctrl('s'));
+    assert(model.sessions[model.current].problems.len == 1);
+    paint(model, frame, profile, width, height);
+    labels_readable(frame, profile, "configuration");
+    let screen = check::screen(model, width, height);
+    assert(check::has(screen[..], "◂ unknown workspace setting"));
+    assert(check::has(screen[..], "saved orpheo.toml") && !check::has(screen[..], "eval"));
+    // Back to the pattern file.
+    loon::code_load(orpheo::current_code(model), "");
+    check::press(model, host, check::ctrl('s'));
+    orpheo::switch_session(model, 0);
+    model.level = orpheo::Level.File;
+}
+
 fn main() {
     var code = orpheo::CodeBuffer { .. };
     var prompt = orpheo::Field { .. };
@@ -301,6 +343,8 @@ fn main() {
             paint(model, frame, profile, width, height);
             labels_readable(frame, profile, "workspace");
             layout_mode(model, host, frame, profile, width, height);
+            muted_note(model, host, frame, profile, width, height, now);
+            config_session(model, host, frame, profile, width, height);
         }
     }
     print("look: ok");
