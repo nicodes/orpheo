@@ -4,8 +4,23 @@ import loon;
 import math;
 import std;
 
-// The pitched events of the next two cycles on a piano roll: time across, pitch up, coloured by pattern, with the
-// playhead. The pitch range fits the notes shown, with the lowest note's name at the bottom left.
+// The pitched events of this cycle and the next on a piano roll: time across, pitch up, in the colour of their pattern,
+// with the playhead. What sounds now is bright, what already played this cycle is in the pattern's colour, and the
+// coming notes are dimmed, so the eye follows the playhead. The pitch range fits the notes shown, with the highest and
+// lowest note's names at the left.
+
+// The colour of an event by when it is: sounding, played, or still to come.
+fn detail_roll_color(theme: const Theme&, base: loon::Color, sounding: bool, coming: bool) -> loon::Color {
+    if theme.stepped {
+        // Few colours: whole stops of the scale instead of mixes, which would land on unrelated palette entries.
+        if sounding { return color(theme.highlight); }
+        if coming { return signal_color(theme, 2.0 / 6.0); }
+        return base;
+    }
+    if sounding { return charts::mix(base, theme.highlight, 0.6); }
+    if coming { return charts::mix(base, theme.ground, 0.62); }
+    return charts::mix(base, theme.ground, 0.15);
+}
 
 fn panel_piano_roll(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
@@ -29,8 +44,11 @@ fn panel_piano_roll(model: const Model&, frame: loon::Frame&, body: loon::Rect, 
     for e in f.events {
         if !panel_event(ctx, e) || !e.has_note { continue; }
         let row = rows - 1 - ((floor(e.note) - bottom) as! i64);
+        let sounding = f.running && e.start <= f.cycle && f.cycle < e.end;
+        let coming = !f.running || e.start > f.cycle;
+        let tint = detail_roll_color(theme, pattern_color(theme, owner_pattern(s, e.pattern_line)), sounding, coming);
         blocks.push(charts::GridBlock { start: e.start - base, length: max(0.02, e.end - e.start), row: clamp(row, 0, rows - 1),
-                                         color: pattern_color(theme, owner_pattern(s, e.pattern_line)) });
+                                         color: tint });
     }
     let gutter: i32 = 4;
     var name: u8[>..] = [];

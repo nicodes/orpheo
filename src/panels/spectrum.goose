@@ -13,5 +13,5 @@ fn panel_spectrum(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     if own && !panel_pattern_audible(model, frame, body, ctx) { return; }
     let n = clamp(s.frame.band_count as i64, 0, MAX_BANDS);
     charts::level_bars(frame, body, if own { s.tap_bars[..n] } else { s.bars[..n] },
-                       charts::Bars { scale: scale(model.theme), peak: color(model.theme.text), ground: style_text(model.theme), .. });
+                       charts::Bars { scale: scale(model.theme), low: 0.17, peak: color(model.theme.dim), ground: style_text(model.theme), .. });
 }

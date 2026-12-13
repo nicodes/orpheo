@@ -10,6 +10,12 @@ struct AreaHistory {
     fill:   loon::Color = loon::Color.Rgb { 0x45, 0x12, 0x5a },
     line:   loon::Color = loon::Color.Rgb { 0xf8, 0xa2, 0x1c },
     ground: loon::Style = ground_style(),
+    // When `graded`, every cell takes the scale's colour at its height (from `low` at the baseline to `high` at the
+    // top) instead of `fill` and `line`, so the area reads as one smooth shape.
+    graded: bool       = false,
+    scale:  ColorScale = ColorScale { .. },
+    low:    f64        = 0.0,
+    high:   f64        = 1.0,
 }
 
 // `values` in 0..1. More values than columns keep each column's largest, so the whole window stays in view;
@@ -27,7 +33,9 @@ fn area_history<T>(frame: loon::Frame&, area: loon::Rect, values: const T[:], op
         if height == 0 { continue; }
         let top = total - height;
         for row in top / 8..rows {
-            let color = if row == top / 8 { options.line } else { options.fill };
+            let color = if options.graded {
+                scale_color(options.scale, options.low + (options.high - options.low) * (rows - row - 0.5) / rows)
+            } else if row == top / 8 { options.line } else { options.fill };
             detail_column_span(frame, box.x + column, box.y + row, top - row * 8, 8, color, options.ground);
         }
     }

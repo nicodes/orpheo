@@ -63,20 +63,6 @@ fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], play
     if box.width == 0 || box.height == 0 || !(options.span > 0.0) || !is_finite(options.start)
         || !is_finite(options.span) || options.rows < 1 { return; }
     let width: i64 = box.width;
-    // Grid lines are cell backgrounds, so blocks drawn over them keep them in their empty pixels.
-    if options.every > 0.0 && options.span / options.every <= width {
-        // Counted, not accumulated, so a window far from 0 still ends.
-        let first = ceil(options.start / options.every);
-        for k in (options.span / options.every) as! i64 + 1 {
-            let line = (first + k) * options.every;
-            if !(line < options.start + options.span) { break; }
-            let column = detail_clean(detail_time_pixel(options, line, width) + 0.5, 0.0, width) as! i64;
-            if column < width {
-                loon::fill(frame, loon::Rect { (box.x + column) as i32, box.y, 1, box.height },
-                           loon::Style { fg: options.ground.fg, bg: options.grid, .. });
-            }
-        }
-    }
     var surface = loon::Surface { .. };
     let pixels_wide, pixels_high = loon::surface_size_for(box, options.mode);
     if !loon::surface_begin(surface, pixels_wide, pixels_high) { return; }
@@ -100,11 +86,30 @@ fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], play
     }
     // Solid cells as full blocks, so they show in monochrome and in text captures too.
     loon::render_surface(frame, box, surface, options.mode, true);
+    // Grid lines as thin marks at the left of their column, only in cells no block covers, so they stay a quiet
+    // guide and never read as bars.
+    if options.every > 0.0 && options.span / options.every <= width {
+        // Counted, not accumulated, so a window far from 0 still ends.
+        let first = ceil(options.start / options.every);
+        let line_style = loon::Style { fg: options.grid, bg: options.ground.bg, .. };
+        for k in (options.span / options.every) as! i64 + 1 {
+            let line = (first + k) * options.every;
+            if !(line < options.start + options.span) { break; }
+            let column = detail_clean(detail_time_pixel(options, line, width) + 0.5, 0.0, width) as! i64;
+            if column >= width { continue; }
+            for row in box.height {
+                if loon::glyph_at(frame, (box.x + column) as i32, box.y + row) == " " { detail_paint_cell(frame, box.x + column, box.y + row, "▏", line_style); }
+            }
+        }
+    }
     if playhead >= options.start && playhead <= options.start + options.span {
         let column = min(width - 1, detail_time_pixel(options, playhead, width) as! i64);
         for row in box.height {
             let cell, _ = loon::cell_at(frame, (box.x + column) as i32, box.y + row);
-            detail_paint_cell(frame, box.x + column, box.y + row, "▏", loon::Style { fg: options.playhead, bg: cell.style.bg, .. });
+            // Over a solid block the line keeps the block's colour around it.
+            let solid = loon::glyph_at(frame, (box.x + column) as i32, box.y + row) == "█";
+            detail_paint_cell(frame, box.x + column, box.y + row, "▏",
+                              loon::Style { fg: options.playhead, bg: if solid { cell.style.fg } else { cell.style.bg }, .. });
         }
     }
 }

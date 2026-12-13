@@ -281,13 +281,17 @@ fn blocks() {
     mark(frame, 4, 1);
     charts::blocks(frame, frame.area, [charts::GridBlock { 0.5, 0.5, 1, red }], NAN, options);
     assert(glyph(frame, 2, 0) == "▄" && fg(frame, 2, 0) == red && glyph(frame, 3, 0) == " ");
-    // Grid lines are cell backgrounds; the playhead is drawn over everything.
+    // Grid lines are thin marks in empty cells only; the playhead is drawn over everything.
     mark(frame, 8, 2);
     let gridded = charts::BlockGrid { span: 1.0, rows: 2, every: 0.5, .. };
     charts::blocks(frame, frame.area, [], 0.25, gridded);
     let grid = loon::rgb(0x1c1917);
-    assert(style(frame, 0, 0).bg == grid && style(frame, 4, 1).bg == grid && style(frame, 1, 0).bg == GROUND);
+    assert(glyph(frame, 0, 0) == "▏" && fg(frame, 0, 0) == grid && glyph(frame, 4, 1) == "▏" && style(frame, 0, 0).bg == GROUND);
+    assert(glyph(frame, 1, 0) == " ");
     assert(glyph(frame, 2, 0) == "▏" && glyph(frame, 2, 1) == "▏" && fg(frame, 2, 0) == loon::rgb(0xf8a21c));
+    mark(frame, 8, 2);
+    charts::blocks(frame, frame.area, [charts::GridBlock { 0.0, 1.0, 0, red }], NAN, gridded);
+    assert(glyph(frame, 4, 0) == "█" && glyph(frame, 4, 1) == "▏");
     // Blocks outside the window or the rows, or with no length, are not drawn; a window far from 0 still ends.
     mark(frame, 8, 2);
     charts::blocks(frame, frame.area, [charts::GridBlock { 2.0, 1.0, 0, red }, charts::GridBlock { -2.0, 1.0, 0, red },

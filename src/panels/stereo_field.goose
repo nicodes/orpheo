@@ -26,5 +26,7 @@ fn panel_stereo_field(model: const Model&, frame: loon::Frame&, body: loon::Rect
     if total > 0.0001 {
         points.push(charts::ScatterPoint { (f.rms[1] - f.rms[0]) / total, -0.95, color(theme.highlight) });
     }
-    charts::scatter(frame, body, points[..], charts::Scatter { axis: color(theme.border), ground: style_text(theme), .. });
+    // Half-block pixels: big enough to see as points, two to a cell row.
+    charts::scatter(frame, body, points[..], charts::Scatter { axis: color(theme.unlit), mode: loon::SurfaceMode.HalfBlock,
+                                                               ground: style_text(theme), .. });
 }

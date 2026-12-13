@@ -12,6 +12,7 @@ fn panel_scope(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: 
     let own = panel_pattern_sound(model, ctx);
     if own && !panel_pattern_audible(model, frame, body, ctx) { return; }
     let samples = if own { s.tap.samples[..] } else { s.frame.samples[..clamp(s.frame.sample_count as i64, 0, MAX_SAMPLES)] };
-    charts::trace(frame, body, samples, charts::Trace { color: color(model.theme.accent), axis: color(model.theme.border),
-                                                        ground: style_text(model.theme), .. });
+    // Quiet sound is brought up to fill the height, so its shape shows; the zero line is barely there.
+    charts::trace(frame, body, samples, charts::Trace { color: color(model.theme.accent), axis: color(model.theme.unlit),
+                                                        ground: style_text(model.theme), gain: charts::auto_gain(samples), .. });
 }

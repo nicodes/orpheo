@@ -21,7 +21,7 @@ fn panel_loudness_history(model: const Model&, frame: loon::Frame&, body: loon::
             values[LOUDNESS_POINTS - count + k] = detail_meter_position(s.tap_loudness[slot]);
         }
         charts::area_history(frame, body, values[LOUDNESS_POINTS - count..],
-                             charts::AreaHistory { fill: signal_color(theme, 0.25), line: color(theme.accent), ground: style_text(theme) });
+                             charts::AreaHistory { ground: style_text(theme), graded: true, scale: scale(theme), low: 0.17, high: 0.9, .. });
         return;
     }
     for i in model.sessions.len {
@@ -39,5 +39,5 @@ fn panel_loudness_history(model: const Model&, frame: loon::Frame&, body: loon::
     if !any { panel_note(frame, body, theme, "no signal yet"); return; }
     for &v in values { if v > 1.0 { v = 1.0; } }
     charts::area_history(frame, body, values[LOUDNESS_POINTS - count..],
-                         charts::AreaHistory { fill: signal_color(theme, 0.25), line: color(theme.accent), ground: style_text(theme) });
+                         charts::AreaHistory { ground: style_text(theme), graded: true, scale: scale(theme), low: 0.17, high: 0.9, .. });
 }

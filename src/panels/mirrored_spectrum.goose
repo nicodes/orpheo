@@ -10,6 +10,6 @@ fn panel_mirrored_spectrum(model: const Model&, frame: loon::Frame&, body: loon:
     let s = model.sessions[ctx.session];
     let n = clamp(s.frame.band_count as i64, 0, MAX_BANDS);
     charts::mirrored_bars(frame, body, s.bars[..n], s.bars[..n],
-                          charts::Bars { scale: scale(model.theme), gap: 0, peak: color(model.theme.text),
+                          charts::Bars { scale: scale(model.theme), low: 0.17, gap: 0, peak: color(model.theme.dim),
                                          ground: style_text(model.theme), .. });
 }

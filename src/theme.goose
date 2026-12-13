@@ -30,18 +30,26 @@ struct Theme {
     flash:     u32 = 0x45125a,
     // An element that is off: an unlit beat, an empty step.
     unlit: u32 = charts::UNLIT,
-    // The signal scale, low to high, as the chart painters take it.
-    signal: loon::GradientStop[7] = charts::SIGNAL_STOPS,
+    // The signal scale, low to high, as the chart painters take it, and whether it is drawn as its stops only (in 256
+    // and 16 colours, so every colour shown is one of the stops and never an unrelated palette entry between them).
+    signal:  loon::GradientStop[7] = charts::SIGNAL_STOPS,
+    stepped: bool                  = false,
     // The terminal's colour profile, from the session. Loon converts every colour to it; panels read it only where a
     // fewer-colour terminal needs a different glyph or attribute to show the same thing (see `look_by_glyph`).
     profile: loon::ColorProfile = loon::ColorProfile.TrueColor,
 }
 
-// The theme for a terminal's colour profile. In 16 colours the border and unlit greys (#292524, #1c1917) would
-// land on black, the ground's own entry, so panel borders, unlit beats and empty steps would vanish; there they
-// take a grey that lands on dark grey instead.
+// The theme for a terminal's colour profile. In 256 colours the signal scale takes stops that are exact palette
+// entries and is drawn stepped (`charts::SIGNAL_STOPS_256`); in 16 colours it is stepped too. In 16 colours the border
+// and unlit greys (#292524, #1c1917) would land on black, the ground's own entry, so panel borders, unlit beats and
+// empty steps would vanish; there they take a grey that lands on dark grey instead.
 fn theme_for(profile: loon::ColorProfile) -> Theme {
     var theme = Theme { profile: profile, .. };
+    if profile == loon::ColorProfile.Ansi256 {
+        theme.signal = charts::SIGNAL_STOPS_256;
+        theme.stepped = true;
+    }
+    if profile == loon::ColorProfile.Ansi16 { theme.stepped = true; }
     if profile == loon::ColorProfile.Ansi16 {
         if !shows_on_ground(theme, theme.border) { theme.border = 0x57534e; }
         if !shows_on_ground(theme, theme.unlit) { theme.unlit = 0x44403c; }
@@ -88,7 +96,7 @@ fn style_sounding(theme: const Theme&) -> loon::Style {
 }
 fn style_bar(theme: const Theme&) -> loon::Style { return loon::Style { fg: color(theme.ground), bg: color(theme.accent), bold: true, .. }; }
 
-fn scale(theme: const Theme&) -> charts::ColorScale { return charts::ColorScale { stops: theme.signal[..] }; }
+fn scale(theme: const Theme&) -> charts::ColorScale { return charts::ColorScale { stops: theme.signal[..], stepped: theme.stepped }; }
 
 // The colour of a level 0..1 on the signal scale.
 fn signal_color(theme: const Theme&, level: f64) -> loon::Color { return charts::scale_color(scale(theme), level); }

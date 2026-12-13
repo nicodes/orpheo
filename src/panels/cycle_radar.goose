@@ -4,8 +4,9 @@ import loon;
 import math;
 import std;
 
-// The cycle as a clock face: one ring per playing file at the Workspace level (one per pattern otherwise), a dot per
-// event at its place in the cycle, and the hand at the current position.
+// The cycle as a clock face: one faint dotted ring per playing file at the Workspace level (one per pattern
+// otherwise), a dot in the file's or pattern's colour per event at its place in the cycle, and the hand at the current
+// position.
 
 fn panel_cycle_radar(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
@@ -39,6 +40,16 @@ fn panel_cycle_radar(model: const Model&, frame: loon::Frame&, body: loon::Rect,
             dots.push(charts::PolarDot { max(0, owner), fract(e.start), pattern_color(theme, owner) });
         }
     }
-    charts::polar(frame, body, dots[..], if hand >= 0.0 { hand } else { 0.0 / 0.0 },
+    // Each ring as a faint dotted circle first, so the face reads as a clock before many events have played; the
+    // events' dots are drawn over it.
+    var face: charts::PolarDot[..256] = [];
+    let marks = 24;
+    for ring in rings {
+        for k in marks {
+            if face.len < 256 - dots.len { face.push(charts::PolarDot { ring, k / (marks as f64), color(theme.border) }); }
+        }
+    }
+    for d in dots { face.push(d); }
+    charts::polar(frame, body, face[..], if hand >= 0.0 { hand } else { 0.0 / 0.0 },
                   charts::Polar { rings: rings, hand: color(theme.accent), ground: style_text(theme), .. });
 }
