@@ -316,7 +316,8 @@ class Journeys(unittest.TestCase):
         config = home / 'orpheo' / 'config.toml'
         with Terminal(str(self.path), '--edit-config', cwd=ROOT, columns=120, rows=30, config_home=home) as terminal:
             # It starts in the user's config.toml, not there yet: the defaults, with no evaluation keys.
-            terminal.contains('from the defaults')
+            # The log names the whole path, which wraps where temporary folders are long (macOS).
+            terminal.contains('# Orpheo configuration.')
             terminal.contains('save and apply')
             terminal.lacks('C-Enter eval')
             terminal.send(CTRL_ENTER)
