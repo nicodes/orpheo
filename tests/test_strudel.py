@@ -661,6 +661,25 @@ class Profiles(Journeys):
         self.start_and_quit('could not establish that', 'the browser exited with status 1', user_namespace=True)
         self.assertEqual(self.profiles(), [])
 
+    def test_a_cache_root_that_is_a_link_is_refused(self):
+        # XDG_CACHE_HOME names a link: where it leads is not checked, so Orpheo makes nothing there and says to name
+        # the real folder. (A link into a folder someone else can write would otherwise put the profiles there.)
+        target = self.path / 'elsewhere'
+        target.mkdir(mode=0o700)
+        os.symlink(target, self.path / 'xdg')
+        self.environment['XDG_CACHE_HOME'] = str(self.path / 'xdg')
+        self.start_and_quit('is a link, and Orpheo does not check where a link leads')
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_cache_root_ending_in_a_dot_is_the_folder(self):
+        # `cache/.` and `cache/` name the cache folder itself; `cache/..` is refused with a clear line.
+        self.environment['XDG_CACHE_HOME'] = str(self.cache) + '/./'
+        self.start_and_quit('the browser exited with status 1')
+        self.assertEqual(self.profiles(), [])
+        self.assertTrue(self.temp.is_dir())
+        self.environment['XDG_CACHE_HOME'] = str(self.cache) + '/..'
+        self.start_and_quit('which ends in ..; set it to the folder itself')
+
     def test_a_relative_cache_folder_is_ignored(self):
         # A relative XDG_CACHE_HOME is ignored, as the XDG specification requires: the profile goes under HOME.
         relative = self.path / 'relative'

@@ -118,9 +118,11 @@ fn detail_absolute(path: const u8[:]) -> bool {
 // holds, so that another Orpheo removes a live profile, or rename a profile away and put a folder of theirs in its
 // place. So every folder on the way down from the place's root (HOME, XDG_CACHE_HOME or LOCALAPPDATA, the root
 // itself included) that Orpheo did not just make must be the user's alone (`aukio::path_owner`): one that others may
-// write to, or that another user owns, is refused with a way to fix it. Where that cannot be established (a network
-// or Windows drive, a FUSE file system, a sandbox, a link above the profiles folder), Orpheo goes on and `note` says
-// so once. The folders Orpheo makes are made private to the user (`aukio::create_private_dir`).
+// write to, or that another user owns, is refused with a way to fix it, and so is a link anywhere on the way (where it
+// leads is not checked). Where ownership cannot be established (a network or Windows drive, a FUSE file system, a
+// sandbox), Orpheo goes on and `note` says so once. The folders Orpheo makes are made private to the user
+// (`aukio::create_private_dir`). Not checked: the folders above the root. A root under a folder other users can write
+// (a non-sticky shared folder) can still be renamed away with everything in it; the guide says so.
 fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&) -> bool {
     out.clear();
     note.clear();
@@ -129,7 +131,20 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&) -> bool {
     for place in orpheo::cache_places() {
         root.clear();
         if !env(place.root, root) || !detail_absolute(root[..]) { continue; }
-        while root.len > 1 && detail_separator(root[root.len - 1]) { root.resize(root.len - 1); }
+        // `dir/`, `dir//` and `dir/.` name `dir`; a root ending in `..` names a folder only through the one before it.
+        var trimmed = true;
+        while trimmed {
+            trimmed = false;
+            while root.len > 1 && detail_separator(root[root.len - 1]) { root.resize(root.len - 1); }
+            if root.len > 2 && root[root.len - 1] == '.' && detail_separator(root[root.len - 2]) {
+                root.resize(root.len - 1);
+                trimmed = true;
+            }
+        }
+        if root.len >= 3 && root[root.len - 1] == '.' && root[root.len - 2] == '.' && detail_separator(root[root.len - 3]) {
+            format(why, place.root, " is ", root[..], ", which ends in ..; set it to the folder itself");
+            return false;
+        }
         path.clear();
         path.append(root[..]);
         var made = false;
@@ -180,8 +195,8 @@ let detail_REFUSED = 2;
 
 // Whether the existing folder at `path` on the way to the profiles may be used: TRUSTED when it is the user's alone
 // (or that cannot be established: then `note` says so, once), MISSING when nothing is there, REFUSED with `why`
-// otherwise. A link is refused when it is the profiles folder itself (`last`); above it, a link is followed by the
-// paths below it, which are checked in turn, so it only gets the note.
+// otherwise. A link is refused wherever it is, the root included: the paths below it would lead wherever it points,
+// which is not checked (the standard library cannot resolve a link), so the user names the real folder instead.
 fn detail_trust(path: const u8[:], last: bool, why: u8[>..]&, note: u8[>..]&) -> i64 {
     let o = aukio::path_owner(path);
     if o.err != aukio::Err.Ok {
@@ -193,7 +208,12 @@ fn detail_trust(path: const u8[:], last: bool, why: u8[>..]&, note: u8[>..]&) ->
         format(why, "the folder for the browser's private profile, ", path, ", is a link; Orpheo uses only a folder of its own there");
         return detail_REFUSED;
     }
-    if o.kind != aukio::PathKind.Folder && o.kind != aukio::PathKind.Link {
+    if o.kind == aukio::PathKind.Link {
+        format(why, path, ", on the way to the browser's private profile, is a link, and Orpheo does not check where a ",
+               "link leads; set XDG_CACHE_HOME to the real folder it points to");
+        return detail_REFUSED;
+    }
+    if o.kind != aukio::PathKind.Folder {
         format(why, path, ", on the way to the browser's private profile, is not a folder");
         return detail_REFUSED;
     }
@@ -209,8 +229,8 @@ fn detail_trust(path: const u8[:], last: bool, why: u8[>..]&, note: u8[>..]&) ->
         return detail_REFUSED;
     }
     if o.owner == aukio::Owner.Unknown && note.len == 0 {
-        format(note, "Orpheo could not establish that ", path, " is private to you (a link, a network, Windows ",
-               "or FUSE drive, or a sandbox), and uses it anyway");
+        format(note, "Orpheo could not establish that ", path, " is private to you (a network, Windows or FUSE ",
+               "drive, or a sandbox), and uses it anyway");
     }
     return detail_TRUSTED;
 }
