@@ -540,15 +540,21 @@ class Profiles(Journeys):
         print(f'\nstart-up with the sweep: {took * 1000:.0f} ms', file=sys.stderr)
         return took
 
+    def start_up_bound(self):
+        """What a start with a sweep may take on this machine: a start with nothing to sweep, plus 1.5 s for the
+        sweep's 250 ms, one removal call past it and a slow runner's hiccups. Before the bounds, 30,000 planted names
+        took 4 s on a fast machine."""
+        return self.timed_start('engine strudel: failed') + 1.5
+
     def test_many_planted_lock_files_do_not_hold_the_start_up(self):
         # 30,000 lock files without profiles, as anyone who can write in the folder could plant: the sweep reads the
         # names in one pass, tries 8 locks and stops, inside its 250 ms; before, this start took seconds.
+        bound = self.start_up_bound()
         folder = self.cache / 'orpheo'
-        folder.mkdir(parents=True)
         for i in range(30000):
             (folder / f'browser-{i:016x}.lock').touch()
         took = self.timed_start('8 lone lock files removed')
-        self.assertLess(took, 1.5)
+        self.assertLess(took, bound)
         self.assertEqual(len(self.profiles()), 30000 - 8)
 
     def test_refused_entries_do_not_hide_a_stale_profile(self):
@@ -569,13 +575,14 @@ class Profiles(Journeys):
         # 100,000 files take longer to remove than a start may spend: the sweep removes what it can in its time, a few
         # thousand entries a call, leaves the rest with its lock file unlocked, and the next starts go on until it is
         # gone.
+        bound = self.start_up_bound()
         stale = self.cache / 'orpheo' / 'browser-eeeeeeeeeeeeeeee'
         for d in range(100):
             (stale / f'd{d}').mkdir(parents=True)
             for f in range(1000):
                 (stale / f'd{d}' / f'f{f}').touch()
         took = self.timed_start('1 partly removed')
-        self.assertLess(took, 1.5)
+        self.assertLess(took, bound)
         self.assertTrue(stale.is_dir())
         self.assertEqual(self.profiles(), ['browser-eeeeeeeeeeeeeeee', 'browser-eeeeeeeeeeeeeeee.lock'])
         # Every start removes at least one call's worth (4,000 entries), so about 26 starts finish it on any machine;
@@ -585,7 +592,7 @@ class Profiles(Journeys):
             if not stale.exists():
                 break
             took = self.timed_start('stale browser profiles in')
-            self.assertLess(took, 1.5)
+            self.assertLess(took, bound)
             now = sum(1 for _ in stale.rglob('*')) if stale.exists() else 0
             self.assertLess(now, left, 'a start made no progress')
             left = now
