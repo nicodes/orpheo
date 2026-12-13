@@ -223,7 +223,9 @@ fn detail_trust(path: const u8[:], last: bool, why: u8[>..]&, note: u8[>..]&) ->
                "entries that let others write), or set XDG_CACHE_HOME to a folder of your own");
         return detail_REFUSED;
     }
-    if o.owner == aukio::Owner.Other {
+    // Anything but the user's own (Private) and what cannot be established (Unknown) is refused, so an owner value a
+    // newer Aukio adds is refused until Orpheo is changed to read it.
+    if o.owner != aukio::Owner.Private && o.owner != aukio::Owner.Unknown {
         format(why, path, ", on the way to the browser's private profile, belongs to another user; set ",
                "XDG_CACHE_HOME to a folder of your own");
         return detail_REFUSED;
