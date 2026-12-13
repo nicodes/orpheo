@@ -92,9 +92,22 @@ fn round_trip() {
     assert(keys.len == orpheo::BINDINGS.len && same == keys.len);
 }
 
+// The README's second example: other extensions, and a key.
+let EXAMPLE_KEYS = str(
+    "# List Tidal files too, and evaluate with Ctrl+E.\n",
+    "[workspace]\n",
+    "extensions = [\".strudel\", \".tidal\"]\n",
+    "\n",
+    "[keys]\n",
+    "evaluate = [\"Ctrl+E\", \"Alt+Enter\"]\n");
+
 fn example() {
     var config = orpheo::Config { .. };
     var notes: u8[>..] = [];
+    assert(orpheo::config_read(config, EXAMPLE_KEYS[..], "config.toml", notes) && notes.len == 0);
+    assert(orpheo::config_lists(config, "a.TIDAL") && !orpheo::config_lists(config, "a.js"));
+    assert(orpheo::config_default_extension(config) == ".strudel");
+    config = orpheo::Config { .. };
     assert(orpheo::config_read(config, EXAMPLE[..], "config.toml", notes));
     if notes.len > 0 { print(notes[..]); }
     assert(notes.len == 0);
