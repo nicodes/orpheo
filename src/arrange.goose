@@ -698,6 +698,7 @@ fn arrange_key(model: Model&, key: loon_terminal::Key) -> bool {
         Function => {
             if key.number == 4 { arrange_leave(model); return true; }
             if key.number == 3 { arrange_next(model); return true; }
+            if key.number == 1 { model.hint_page += 1; return true; }
             return false;
         },
         Left => { if shift { arrange_swap(model, -1, 0); } else { arrange_select(model, -1, 0); } return true; },
@@ -728,6 +729,7 @@ fn arrange_key(model: Model&, key: loon_terminal::Key) -> bool {
             else if c == 'u' { arrange_undo(model); }
             else if c == 's' { arrange_save_prompt(model); }
             else if c == 't' { arrange_start_here(model); }
+            else if c == '?' { model.hint_page += 1; }
             else if c == 'q' { return false; }
             return true;
         },

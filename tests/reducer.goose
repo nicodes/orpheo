@@ -65,6 +65,26 @@ fn starts_and_opens() {
     assert(check::text(model)[..] == FIRST && !model.sessions[0].dirty);
     assert(model.sessions[0].status == orpheo::EngineStatus.Running && starts_with(model.sessions[0].version[..], "null"));
     assert(host.engines.len == 1);
+
+    // At 80 columns the hint line pages: F1 turns it while typing (? outside the editor), and every hint is on a page.
+    fn bottom() -> u8[>..] {
+        let screen = check::screen(model, 80, 24);
+        var at = screen.len - 1;
+        while at > 0 && screen[at - 1] != '\n' { at -= 1; }
+        var out: u8[>..] = [];
+        out.append(screen[at..]);
+        return out;
+    }
+    let first = bottom();
+    assert(check::has(first[..], "C-Enter eval") && check::has(first[..], "F1 more 1/"));
+    var all: u8[>..] = [];
+    for i in 4 {
+        all.append(bottom()[..]);
+        check::press(model, host, check::function(1));
+    }
+    assert(check::has(all[..], "C-q quit") && check::has(all[..], "F6 config") && check::has(all[..], "F4 arrange"));
+    check::press(model, host, check::escape());
+    assert(check::has(bottom()[..], "? more 1/"));
 }
 
 fn edits_evaluate_and_save() {
@@ -217,9 +237,12 @@ fn levels() {
     for i in 5 { check::press(model, host, check::down()); }
     assert(orpheo::focused_pattern(model) == 1);
 
-    // Leave the editor, then Enter zooms into the focused pattern; the focus goes to a panel beside the code.
+    // Leave the editor, then Enter zooms into the focused pattern; its code has the keys, and Esc leaves it for the
+    // panels beside it.
     check::press(model, host, check::escape());
     check::press(model, host, check::enter());
+    assert(model.level == orpheo::Level.Pattern && model.focus == orpheo::PanelKind.Editor && orpheo::editing(model));
+    check::press(model, host, check::escape());
     assert(model.level == orpheo::Level.Pattern && model.focus != orpheo::PanelKind.Editor);
     // Right and Left step through the patterns, with the caret.
     check::press(model, host, check::right());
@@ -547,9 +570,12 @@ fn log_and_view() {
     };
     assert(lanes >= 3);
     assert(check::has(deck[..], "120 bpm") && check::has(deck[..], "0.500 cps") && !check::has(deck[..], "120.0"));
-    // On a narrower top line the engine's state wins over the layout name.
+    // On a narrower top line the engine's state is written shorter to leave room for the layout's name, and wins
+    // over it where both do not fit.
     let narrow = check::screen(model, 80, 24);
-    assert(check::has(narrow[..], "engine null: running") && !check::has(narrow[..], "layout: Deck"));
+    assert(check::has(narrow[..], "playing") && check::has(narrow[..], "layout: Deck"));
+    let narrower = check::screen(model, 46, 24);
+    assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "layout: Deck"));
     let tiny = check::screen(model, 30, 8);
     assert(check::has(tiny[..], "needs at least"));
 }
@@ -674,9 +700,7 @@ fn code_editor() {
     check::press(model, host, check::escape());
     assert(orpheo::focused_pattern(model) == 1);
     check::press(model, host, check::enter());
-    assert(model.level == orpheo::Level.Pattern);
-    check::press(model, host, check::enter());
-    assert(model.focus == orpheo::PanelKind.Editor);
+    assert(model.level == orpheo::Level.Pattern && model.focus == orpheo::PanelKind.Editor);
     let first, last = orpheo::pattern_view_lines(model);
     assert(first == 5 && last == 7);
     for i in 6 { check::press(model, host, check::up()); }
@@ -768,6 +792,8 @@ fn pattern_sound() {
     check::press(model, host, check::right());
     check::press(model, host, check::enter());
     assert(model.level == orpheo::Level.Pattern && orpheo::focused_pattern(model) == 1);
+    // The code has the keys; Esc leaves it for the panels, where the arrows step through the patterns.
+    check::press(model, host, check::escape());
     play(30);
     let s = model.sessions[0];
     assert(s.tap_found && s.tap.pattern_line == s.patterns[1].eval_line && s.tap.rms > 0.0);
@@ -908,6 +934,21 @@ fn config_editing() {
     assert(check::has(check::text(model)[..], "[workspace]"));
     check::press(model, host, check::function(6));
     assert(orpheo::open_name(model) == "config.toml" && model.sessions.len == 2);
+    // Ctrl+N there makes a pattern file in the workspace and leaves the configuration for it, which stays open.
+    check::press(model, host, check::ctrl('n'));
+    check::type_text(model, host, "beat\n");
+    assert(!orpheo::editing_config(model) && orpheo::open_name(model) == "beat.strudel" && model.sessions.len == 3);
+    assert(model.sessions[model.current].status == orpheo::EngineStatus.Running && file_exists(str(directory, "/beat.strudel")));
+    assert(!model.sessions[0].dirty && model.sessions[0].part == 0);
+    check::press(model, host, check::function(6));
+    assert(orpheo::open_name(model) == "config.toml" && model.sessions.len == 3);
+    // Paths in later log lines are short: the home folder as ~, a long path as its last two parts.
+    model.home.clear();
+    model.home.append("/home/u");
+    assert(orpheo::display_path(model, "/home/u/.config/orpheo/config.toml")[..] == "~/.config/orpheo/config.toml");
+    assert(orpheo::display_path(model, "/var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/T/x/orpheo/config.toml")[..]
+           == "…/orpheo/config.toml");
+    assert(orpheo::display_path(model, "/etc/orpheo.toml")[..] == "/etc/orpheo.toml");
     // A pattern file still opens as one; its engine starts.
     check::press(model, host, check::escape());
     check::press(model, host, check::escape());

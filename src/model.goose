@@ -198,6 +198,12 @@ root struct Model {
     config:      Config  = Config { .. },
     config_next: Config  = Config { .. },
     config_path: u8[>..] = [],
+    // The user's home folder, to write paths under it as ~ (`display_path`); empty when unknown.
+    home: u8[>..] = [],
+    // The page of the key hint line shown (MoreKeys), and what the line was for when it was chosen: a different
+    // level, mode or focus starts at the first page again.
+    hint_page:    i64 = 0,
+    hint_context: i64 = 0,
     // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
     config_notes_user:  u8[>..] = [],
     config_notes_local: u8[>..] = [],
@@ -260,6 +266,36 @@ fn file_index(model: const Model&, name: const u8[:]) -> i64 {
 fn session_index(model: const Model&, name: const u8[:]) -> i64 {
     for i in model.sessions.len { if model.sessions[i].part < 0 && model.sessions[i].name == name { return i; } }
     return -1;
+}
+
+// A path as the log writes it: the home folder as ~, and (with `elide`, after the configuration's first reading has
+// given it whole) a path still longer than 40 bytes as its last two parts after "…/".
+fn display_path(model: const Model&, path: const u8[:], elide: bool = true) -> u8[>..] {
+    var out: u8[>..] = [];
+    let h = model.home.len;
+    if h > 0 && path.len > h && path[..h] == model.home[..] && (path[h] == '/' || path[h] == '\\') {
+        out.push('~');
+        out.append(path[h..]);
+    } else {
+        out.append(path);
+    }
+    if !elide || out.len <= 40 { return out; }
+    var seps = 0;
+    var at = out.len;
+    while at > 0 {
+        if out[at - 1] == '/' || out[at - 1] == '\\' {
+            seps += 1;
+            if seps == 2 { break; }
+        }
+        at -= 1;
+    }
+    if at <= 1 { return out; }
+    var tail: u8[>..] = [];
+    tail.append(out[at - 1..]);
+    out.clear();
+    out.append("…");
+    out.append(tail[..]);
+    return out;
 }
 
 fn has_open_file(model: const Model&) -> bool { return model.current >= 0; }

@@ -94,7 +94,9 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
             if s.patterns[p].span.muted { info.append(" · muted"); }
             if s.patterns[p].soloed { info.append(" · solo"); }
             format(info, " · lines ", s.patterns[p].span.first_line, "-", s.patterns[p].span.last_line);
-            part(info[..], style_dim(theme));
+            // In the layout mode the mode's name comes before this detail.
+            let keep = if model.arranging { loon::text_width("  ARRANGING") as i32 } else { 0 };
+            if !model.arranging || x + loon::text_width(info[..]) as i32 + keep <= area.x + area.width { part(info[..], style_dim(theme)); }
         }
     } else {
         var count: u8[>..] = [];
@@ -114,23 +116,128 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
         else { part("  ARRANGING", style_accent(theme)); }
     }
     // The engine of what is shown, at the right; then the layout shown (which F3 cycles), only where both fit.
+    // Shorter forms where the whole one does not fit: the state is the part kept last.
     var right: u8[>..] = [];
     let i = panel_session(model);
-    if i >= 0 && model.sessions[i].part >= 0 {
-        right.append("configuration file · no engine ");
-    } else if i >= 0 {
+    if i >= 0 {
         let s = model.sessions[i];
-        format(right, "engine ", s.caps.name[..], ": ", status_name(s.status));
-        if s.status == EngineStatus.Running { right.append(if s.frame.running { ", playing" } else { ", silent" }); }
+        let state = if s.status == EngineStatus.Running { if s.frame.running { "playing" } else { "silent" } } else { status_name(s.status) };
+        var tempo: u8[>..] = [];
         let cps = session_cps(s);
-        if cps > 0.0 { format(right, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
-        right.push(' ');
+        if cps > 0.0 { format(tempo, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
+        var forms: u8[>..]  = [];
+        var ends:  i64[..3] = [];
+        if s.part >= 0 {
+            forms.append("configuration file · no engine ");
+            ends.push(forms.len);
+            forms.append("no engine ");
+            ends.push(forms.len);
+        } else {
+            format(forms, "engine ", s.caps.name[..], ": ", status_name(s.status));
+            if s.status == EngineStatus.Running { format(forms, ", ", state); }
+            format(forms, tempo[..], " ");
+            ends.push(forms.len);
+            format(forms, s.caps.name[..], ": ", state, tempo[..], " ");
+            ends.push(forms.len);
+            format(forms, state, " ");
+            ends.push(forms.len);
+        }
+        // The first form that fits beside the layout's name; else the first that fits alone: the engine's state wins
+        // over the layout's name.
+        let beside = if model.arranging { 0 } else { loon::text_width(layout[..]) as i32 };
+        for pass in 2 {
+            var from = 0;
+            for k in ends.len {
+                let form = forms[from..ends[k]];
+                if x + loon::text_width(form) as i32 + 2 + (if pass == 0 { beside } else { 0 }) <= area.x + area.width {
+                    right.append(form);
+                    break;
+                }
+                from = ends[k];
+            }
+            if right.len > 0 { break; }
+        }
     }
     let width = loon::text_width(right[..]) as i32;
     let fits = x + width + 2 <= area.x + area.width;
     if fits && right.len > 0 { loon::text(frame, area, area.x + area.width - width, area.y, right[..], style_dim(theme)); }
     if !model.arranging && x + loon::text_width(layout[..]) as i32 + (if fits { width + 2 } else { 0 }) <= area.x + area.width {
         part(layout[..], style_dim(theme));
+    }
+}
+
+// One hint of a key hint line: its keys, what they do, and whether the action is unavailable here (greyed).
+struct Hint { keys: u8[..32] = [], label: u8[..48] = [], greyed: bool = false }
+
+let MAX_HINTS = 40;
+
+fn detail_hint(out: Hint[..MAX_HINTS]&, keys: const u8[:], label: const u8[:], greyed: bool = false) {
+    if out.len >= MAX_HINTS || keys.len == 0 { return; }
+    var h = Hint { greyed: greyed, .. };
+    h.keys.append(keys[..min(keys.len, 32)]);
+    h.label.append(label[..min(label.len, 48)]);
+    out.push(h);
+}
+
+fn detail_hint_width(h: const Hint&) -> i64 { return loon::text_width(h.keys[..]) + 1 + loon::text_width(h.label[..]); }
+
+// Draws a hint line: the hints in order, most important first, and `last` (if any) pinned at the right. When they
+// do not all fit they are split into pages, in order, and a "more" hint names the key that turns the page
+// (`MoreKeys`) and which page this is.
+fn detail_draw_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect, hints: const Hint[:], last: const Hint[:]) {
+    let theme = model.theme;
+    let left: i64 = area.x + 1;
+    var right: i64 = area.x + area.width - 1;
+    if last.len > 0 { right -= detail_hint_width(last[0]) + 1; }
+    var all = 0;
+    for h in hints { all += detail_hint_width(h) + 2; }
+    let fits = all - 2 <= right - left;
+    // The "more" hint and its room, when paging.
+    var more = Hint { .. };
+    if !fits {
+        let typing = editing(model);
+        let key = command_key(config_bindings(model.config), Command.MoreKeys, if typing { KeyContext.Editing } else { KeyContext.Browsing });
+        more.keys.append(key[..min(key.len, 32)]);
+        right -= loon::text_width(more.keys[..]) + 1 + loon::text_width(if area.width >= 60 { "more 9/9" } else { "9/9" }) + 2;
+    }
+    // Pages: the hints in order, a new page where the next does not fit.
+    var starts: i64[..MAX_HINTS] = [];
+    var x = left;
+    for i in hints.len {
+        let w = detail_hint_width(hints[i]);
+        if starts.len == 0 || (x + w > right && x > left) {
+            starts.push(i);
+            x = left;
+        }
+        x += w + 2;
+    }
+    let pages = max(1, starts.len);
+    let page = model.hint_page % pages;
+    let first = if starts.len > 0 { starts[page] } else { 0 };
+    let end = if page + 1 < starts.len { starts[page + 1] } else { hints.len };
+    x = left;
+    fn draw(h: const Hint&, at: i64) -> i64 {
+        loon::text(frame, area, at as i32, area.y, h.keys[..], if h.greyed { style_dim(theme) } else { style_accent(theme) });
+        let after = at + loon::text_width(h.keys[..]) + 1;
+        loon::text(frame, area, after as i32, area.y, h.label[..], style_dim(theme));
+        return at + detail_hint_width(h) + 2;
+    }
+    for i in first..end {
+        if x + detail_hint_width(hints[i]) > right { break; }
+        x = draw(hints[i], x);
+    }
+    var at: i64 = area.x + area.width - 1;
+    if last.len > 0 {
+        at -= detail_hint_width(last[0]);
+        draw(last[0], at);
+        at -= 2;
+    }
+    if !fits && more.keys.len > 0 {
+        var label: u8[>..] = [];
+        format(label, if area.width >= 60 { "more " } else { "" }, page + 1, "/", pages);
+        more.label.append(label[..]);
+        at -= detail_hint_width(more);
+        draw(more, at);
     }
 }
 
@@ -145,7 +252,7 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             }
             let typing = editing(model);
             let bit = level_bit(model.level);
-            var x = area.x + 1;
+            var hints: Hint[..MAX_HINTS] = [];
             let config = editing_config(model) && model.level != Level.Workspace;
             for help in KEY_HELP {
                 if (help.levels & bit) == 0 { continue; }
@@ -156,16 +263,9 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
                 // The user's keys when the configuration bound the command; no hint when it left it none.
                 let keys = hint_keys(config_bindings(model.config), model.config.rebound, help);
                 if keys.len == 0 { continue; }
-                var label: u8[>..] = [];
-                label.append(if config && help.command == Command.Save { "save and apply" } else { help.label });
-                // A hint is shown whole or not at all; a later, shorter one may still fit.
-                let width = (loon::text_width(keys[..]) + 1 + loon::text_width(label[..])) as i32;
-                if x + width > area.x + area.width - 1 { continue; }
-                loon::text(frame, area, x, area.y, keys[..], if greyed { style_dim(theme) } else { style_accent(theme) });
-                x += loon::text_width(keys[..]) as i32 + 1;
-                loon::text(frame, area, x, area.y, label[..], style_dim(theme));
-                x += loon::text_width(label[..]) as i32 + 2;
+                detail_hint(hints, keys[..], if config && help.command == Command.Save { "save and apply" } else { help.label }, greyed);
             }
+            detail_draw_hints(model, frame, area, hints[..], []);
         },
         Unsaved => {
             var question: u8[>..] = [];
@@ -196,35 +296,27 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
     }
 }
 
-// The layout mode's keys, as many as fit, most used first.
+// The layout mode's keys, most used first; they page when they do not fit (? or F1).
 let detail_ARRANGE_HINTS = [
     "←↑↓→", "select", "Enter", "panel", "r/b", "split right/below", "+/-", "size", "d", "remove", "s", "save",
     "t", "start here", "u", "undo", "h/p", "hide/pin", "S-←→", "swap", "m", "move", "f", "fixed", "a", "outer", "Esc", "done",
 ];
 
 fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
-    let theme = model.theme;
-    var x = area.x + 1;
-    // The last pair (Esc done) is always shown: it goes first at the far right.
+    var hints: Hint[..MAX_HINTS] = [];
     let n = detail_ARRANGE_HINTS.len;
-    let last = (loon::text_width(detail_ARRANGE_HINTS[n - 2]) + 1 + loon::text_width(detail_ARRANGE_HINTS[n - 1])) as i32;
-    let right = area.x + area.width - 1 - last;
     var i = 0;
     while i + 1 < n - 2 {
         let keys = detail_ARRANGE_HINTS[i];
         // Hiding and pinning are for one pattern: the hint says so at the other levels, where d removes a panel.
         let label = if keys == "h/p" && model.level != Level.Pattern { "hide/pin: Pattern level" } else { detail_ARRANGE_HINTS[i + 1] };
-        let width = (loon::text_width(keys) + 1 + loon::text_width(label)) as i32;
-        if x + width <= right - 1 {
-            loon::text(frame, area, x, area.y, keys, style_accent(theme));
-            loon::text(frame, area, x + loon::text_width(keys) as i32 + 1, area.y, label, style_dim(theme));
-            x += width + 2;
-        }
+        detail_hint(hints, keys, label);
         i += 2;
     }
-    loon::text(frame, area, right, area.y, detail_ARRANGE_HINTS[n - 2], style_accent(theme));
-    loon::text(frame, area, right + loon::text_width(detail_ARRANGE_HINTS[n - 2]) as i32 + 1, area.y,
-               detail_ARRANGE_HINTS[n - 1], style_dim(theme));
+    // Esc done is always shown, at the right.
+    var last: Hint[..MAX_HINTS] = [];
+    detail_hint(last, detail_ARRANGE_HINTS[n - 2], detail_ARRANGE_HINTS[n - 1]);
+    detail_draw_hints(model, frame, area, hints[..], last[..]);
 }
 
 // The panel picker, over the middle of the screen: every panel the filter matches, those that cannot go here greyed
