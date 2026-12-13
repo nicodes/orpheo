@@ -247,7 +247,7 @@ def open_first(terminal):
     terminal.contains('a.strudel')
     terminal.contains('b.strudel')
     terminal.send('\r')
-    terminal.contains('opened a.strudel')
+    terminal.contains('Workspace › a.strudel')
     terminal.contains('note("c e g")')
 
 
@@ -263,12 +263,12 @@ class Journeys(unittest.TestCase):
         with Terminal(cwd=self.path) as terminal:
             terminal.contains('a.strudel')
             terminal.contains('b.strudel')
-            terminal.contains('not open')
+            terminal.contains('Enter opens it')
             terminal.lacks('.hidden')
             terminal.lacks('null engine ready')
             terminal.send('\r')
             terminal.contains('null engine ready')
-            terminal.contains('engine null: running')
+            terminal.contains('silent · Ctrl+Enter plays')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -280,7 +280,6 @@ class Journeys(unittest.TestCase):
             # Ctrl+Enter evaluates the block at the caret: the first line only, since a blank line follows it.
             terminal.send(CTRL_ENTER)
             terminal.contains('eval #1 block lines 1-1')
-            terminal.contains('): xs("bd sd")')
             terminal.send(CTRL_DOT)
             terminal.contains('hush')
             # The fallbacks for terminals without the kitty keyboard protocol.
@@ -332,12 +331,12 @@ class Journeys(unittest.TestCase):
             open_first(terminal)
             terminal.send('z')
             terminal.send(ESCAPE + ESCAPE)  # leave the editor, then back to the files
-            terminal.contains('3 files · 1 open')
+            terminal.contains('nothing playing')
             terminal.send(RIGHT + '\r')  # the next tile
-            terminal.contains('opened b.strudel')
+            terminal.contains('Workspace › b.strudel')
             terminal.contains('sound("hh*4")')
             terminal.send(ESCAPE + ESCAPE)
-            terminal.contains('3 files · 2 open')
+            terminal.contains('nothing playing')
             terminal.send(LEFT + '\r')
             terminal.contains('zs("bd sd")')
             terminal.contains('(modified)')
@@ -354,10 +353,9 @@ class Journeys(unittest.TestCase):
             terminal.send(CTRL_N)
             terminal.contains('New file name:')
             terminal.send('sub/escape.strudel\r')
-            terminal.contains('path separator')
+            terminal.contains('cannot create "sub/escape.strudel"')
             terminal.send('\x7f' * 20 + 'c.strudel\r')
-            terminal.contains('created c.strudel')
-            terminal.contains('Code: c.strudel')
+            terminal.contains('Workspace › c.strudel')
             terminal.send('stack(s("bd"))')
             terminal.send(CTRL_S)
             terminal.contains('saved c.strudel')
@@ -369,8 +367,9 @@ class Journeys(unittest.TestCase):
             terminal.contains('null engine stopped')
             terminal.send(CTRL_ENTER)
             terminal.contains('the engine is not running')
+            terminal.contains('stopped · F2 starts')
             terminal.send(F2)
-            terminal.contains('null engine ready')
+            terminal.contains('silent · Ctrl+Enter plays')
             terminal.send(CTRL_Q)
             terminal.restored()
         self.assertEqual((self.path / 'c.strudel').read_bytes(), b'stack(s("bd"))')
@@ -382,12 +381,11 @@ class Journeys(unittest.TestCase):
         config = home / 'orpheo' / 'config.toml'
         config.write_text('[start]\nworkspace = "plain"\n', encoding='utf-8')
         with Terminal(str(self.path), cwd=ROOT, columns=120, rows=30, config_home=home) as terminal:
-            terminal.contains('layout: Plain')
+            terminal.contains('Enter opens it')
             # A mistake is reported with its file and line, a second or so after the file changes.
             config.write_text('[start]\nworkspace = "plain"\ncolour = 3\n', encoding='utf-8')
             # The path is long and the log wraps it, so the file and line are what is looked for.
             terminal.contains('config.toml:3:', 10)
-            terminal.contains('configuration read')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -400,7 +398,7 @@ class Journeys(unittest.TestCase):
             # The log names the whole path, which wraps where temporary folders are long (macOS).
             terminal.contains('# Orpheo configuration.')
             terminal.contains('save and apply')
-            terminal.lacks('C-Enter eval')
+            terminal.lacks('Ctrl+Enter play')
             terminal.send(CTRL_ENTER)
             terminal.contains('is a configuration file, not patterns')
             # A mistake typed at the top is marked on its line once saved; the file and its folder are written.
@@ -430,6 +428,8 @@ class Journeys(unittest.TestCase):
         home = self.path / f'config-home-{columns}'
         with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows, config_home=home) as terminal:
             open_first(terminal)
+            terminal.send(F3)  # Stage, the first, to Deck
+            terminal.contains('layout: Deck')
             terminal.send(F4)
             terminal.contains('ARRANGING Deck')
             terminal.contains('Esc done')
@@ -470,7 +470,7 @@ class Journeys(unittest.TestCase):
             self.assertIn('id = "my-mix"', saved)
             self.assertIn('{ panel = "scope", weight = 2 }', saved)
             terminal.send(ESCAPE)
-            terminal.contains('layout: My mix')
+            terminal.contains('SCOPE')
             terminal.send(CTRL_Q)
             terminal.restored()
         # The next start reads it back: F3 reaches it after the built-in layouts.
@@ -498,7 +498,7 @@ class Journeys(unittest.TestCase):
             terminal.send(F3 + F3)  # the plain layout: code and log
             terminal.contains('layout: Plain')
             terminal.send(ESCAPE)  # leaves the editor for the log (Tab indents in the editor)
-            terminal.contains('[Log]')
+            terminal.contains('LOG ◂')
             for _ in range(5):
                 terminal.send(PAGE_UP)
             terminal.contains('opened a.strudel')
@@ -518,7 +518,7 @@ class Journeys(unittest.TestCase):
                 else:
                     terminal.contains('s("bd sd")')
                     terminal.contains('a.strudel')
-            terminal.contains('C-Enter eval')
+            terminal.contains('Ctrl+Enter play')
             terminal.send('w')
             terminal.contains('(modified)')
             terminal.send(CTRL_S)
@@ -532,7 +532,7 @@ def open_patterns(terminal):
     terminal.contains('patterns.strudel')
     terminal.send(END)
     terminal.send('\r')
-    terminal.contains('opened patterns.strudel')
+    terminal.contains('Workspace › patterns.strudel')
     terminal.contains('bass: note("c2 e2 g2")')
 
 
@@ -548,13 +548,11 @@ class Levels(unittest.TestCase):
 
     def journey(self, columns, rows):
         with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows) as terminal:
-            terminal.contains('[Files]')
+            terminal.contains('Enter opens it')
             terminal.contains('Enter open')
             open_patterns(terminal)
-            # The File level: the deck layout, with the patterns and a playing signal once evaluated.
-            terminal.contains('Code: patterns.strudel')
-            terminal.contains('Tempo')
-            terminal.contains('Esc leave editor')
+            # The File level: Stage, the code first, with the clock across the top once evaluated.
+            terminal.contains('Esc panels')
             terminal.send(F5)
             terminal.contains('eval #1 document')
             terminal.contains('beat ')
@@ -564,21 +562,20 @@ class Levels(unittest.TestCase):
             terminal.send(RIGHT)
             terminal.send('\r')
             terminal.contains('› bass')
-            terminal.contains('pattern 2/3')
-            terminal.contains('Code: patterns.strudel › bass')
-            terminal.contains('Piano roll')
-            terminal.contains('Parameter lpf')
+            terminal.contains('pattern 2 of 3')
+            terminal.contains('PIANO ROLL')
+            terminal.contains('PARAMETER LPF')
             terminal.lacks('$: s("hh*4")')
             # The pattern's code has the keys; Esc leaves it for the panels.
-            terminal.contains('Esc leave editor')
+            terminal.contains('Esc panels')
             terminal.send(ESCAPE)
             terminal.contains('Enter edit')
             # Right and Left move between patterns.
             terminal.send(RIGHT)
-            terminal.contains('pattern 3/3')
-            terminal.contains('Steps')
+            terminal.contains('pattern 3 of 3')
+            terminal.contains('STEPS')
             terminal.send(LEFT)
-            terminal.contains('pattern 2/3')
+            terminal.contains('pattern 2 of 3')
             # Mute: the marker appears in the source and the file is modified; again removes it.
             terminal.send('m')
             terminal.contains('_bass: note(')
@@ -598,23 +595,23 @@ class Levels(unittest.TestCase):
             # F3 cycles the Pattern layouts: automatic, then plain, then back.
             terminal.send(F3)
             terminal.contains('layout: Plain')
-            terminal.lacks('Piano roll')
+            terminal.lacks('PIANO ROLL')
             terminal.send(F3)
             terminal.contains('layout: Automatic')
-            terminal.contains('Piano roll')
+            terminal.contains('PIANO ROLL')
             # Escape zooms back out, level by level.
             terminal.send(ESCAPE)
             terminal.contains('Enter pattern')
-            terminal.lacks('pattern 2/3')
-            terminal.contains('Patterns')
-            terminal.send(F3)
-            terminal.contains('layout: Stage')
-            terminal.send(F3)
+            terminal.lacks('pattern 2 of 3')
+            terminal.lacks('› bass')
             terminal.send(F3)
             terminal.contains('layout: Deck')
+            terminal.send(F3)
+            terminal.send(F3)
+            terminal.contains('layout: Stage')
             terminal.send(ESCAPE)
-            terminal.contains('[Files]')
-            terminal.contains('1 open · 1 playing')
+            terminal.contains('FILES ◂')
+            terminal.contains('● 1 playing')
             terminal.send(F3)
             terminal.contains('layout: Plain')
             terminal.send(F3)

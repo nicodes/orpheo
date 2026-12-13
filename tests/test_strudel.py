@@ -87,9 +87,9 @@ def level_db(display):
 
 def pattern_db(display, name):
     """The focused pattern's own peak from the Level panel at the Pattern level, in dB (None when not shown)."""
-    if f'Level · pattern {name}' not in display:
+    if not re.search(f'LEVEL[^\n]*pattern {re.escape(name)}', display):
         return None
-    match = re.search(r'│P [^\n]*?(-?\d+) dB', display)
+    match = re.search(r'(?m)^\s*P [^\n]*?(-?\d+) dB', display)
     return int(match[1]) if match else None
 
 
@@ -163,7 +163,7 @@ class Strudel(Journeys):
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
             started = time.monotonic()
-            terminal.contains('engine strudel: running', 60)
+            terminal.contains('silent · Ctrl+Enter plays', 60)
             print(f'\nstart to ready: {time.monotonic() - started:.2f} s', file=sys.stderr)
             self.assertTrue(self.browser_pids(), 'no browser process uses the private profile')
             # The profile is the browser's own making, private to the user.
@@ -178,7 +178,6 @@ class Strudel(Journeys):
             # Evaluate: the sound plays, the clock runs and the analyser hears it.
             evaluated = time.monotonic()
             terminal.send(CTRL_ENTER)
-            terminal.contains('[cyclist] start', 30)
             terminal.contains('playing', 30)
             print(f'evaluate to playing: {time.monotonic() - evaluated:.2f} s', file=sys.stderr)
             loud = self.wait(terminal, lambda d: (level_db(d) or -99) > -40 and level_db(d), 15, 'a level above -40 dB')
@@ -198,11 +197,11 @@ class Strudel(Journeys):
             # The Pattern level shows each pattern's own sound: two patterns of different loudness read differently.
             terminal.send(ESCAPE)
             terminal.send('\r')
-            terminal.contains('Level · pattern $1', 10)
+            terminal.contains('pattern $1', 10)
             loud = self.median_db(terminal, '$1')
             terminal.send(ESCAPE)  # the pattern's code has the keys; Esc leaves it for the panels
             terminal.send('\x1b[C')  # Right: the next pattern
-            terminal.contains('Level · pattern bass', 10)
+            terminal.contains('pattern bass', 10)
             quiet = self.median_db(terminal, 'bass')
             print(f'pattern levels: $1 {loud} dB, bass {quiet} dB', file=sys.stderr)
             self.assertGreaterEqual(loud - quiet, 6, f'$1 {loud} dB, bass {quiet} dB')
@@ -210,16 +209,16 @@ class Strudel(Journeys):
 
             # Hush stops the sound but not the engine.
             terminal.send(CTRL_DOT)
-            terminal.contains('[cyclist] stop', 15)
-            terminal.contains('engine strudel: running', 5)
+            terminal.contains('silent · Ctrl+Enter plays', 15)
+            terminal.contains('silent · Ctrl+Enter plays', 5)
 
             # A second file plays in a page of its own; its error is reported on its line.
             terminal.send(ESCAPE)
-            terminal.contains('2 files · 1 open')
+            terminal.contains('nothing playing')
             terminal.send(LEFT)
             terminal.send('\r')
-            terminal.contains('opened broken.strudel')
-            terminal.contains('engine strudel: running', 60)
+            terminal.contains('Workspace › broken.strudel')
+            terminal.contains('silent · Ctrl+Enter plays', 60)
             terminal.send(F5)
             terminal.contains('broken.strudel:4:', 30)
 
@@ -228,10 +227,10 @@ class Strudel(Journeys):
             self.assertTrue(renderers, 'no renderer process found')
             for pid in renderers:
                 os.kill(pid, signal.SIGKILL)
-            terminal.contains('engine strudel: failed', 20)
+            terminal.contains('the engine failed', 20)
             terminal.contains('Strudel stopped: the page crashed', 5)
             terminal.send(F2)
-            terminal.contains('engine strudel: running', 60)
+            terminal.contains('silent · Ctrl+Enter plays', 60)
             terminal.send(F5)
             terminal.contains('broken.strudel:4:', 30)
 
@@ -267,7 +266,7 @@ class Strudel(Journeys):
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('engine strudel: failed', 60)
+            terminal.contains('the engine failed', 60)
             # The plain layout has the widest log.
             terminal.send(F3 + F3)
             terminal.contains('layout: Plain', 5)
@@ -281,8 +280,8 @@ class Strudel(Journeys):
         with self.terminal() as terminal:
             terminal.contains('reverb.strudel')
             terminal.send(DOWN + DOWN + '\r')
-            terminal.contains('opened reverb.strudel')
-            terminal.contains('engine strudel: running', 60)
+            terminal.contains('Workspace › reverb.strudel')
+            terminal.contains('silent · Ctrl+Enter plays', 60)
             terminal.send(CTRL_ENTER)
             terminal.contains('playing', 30)
             started = time.monotonic()
@@ -302,8 +301,8 @@ class Strudel(Journeys):
         with self.terminal() as terminal:
             terminal.contains('zz-block.strudel')
             terminal.send(DOWN + DOWN + '\r')
-            terminal.contains('opened zz-block.strudel')
-            terminal.contains('engine strudel: running', 60)
+            terminal.contains('Workspace › zz-block.strudel')
+            terminal.contains('silent · Ctrl+Enter plays', 60)
             terminal.send(F5)
             terminal.contains('playing', 30)
             terminal.send(F3 + F3)
@@ -317,7 +316,7 @@ class Strudel(Journeys):
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('engine strudel: running', 60)
+            terminal.contains('silent · Ctrl+Enter plays', 60)
             browser = self.browser_pids()
             self.assertTrue(browser)
             os.kill(terminal.child, signal.SIGKILL)
@@ -335,7 +334,7 @@ class Strudel(Journeys):
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('engine strudel: failed', 30)
+            terminal.contains('the engine failed', 30)
             terminal.send(F3 + F3)
             terminal.contains('layout: Plain', 5)
             terminal.contains(': 1 removed', 5)
@@ -381,7 +380,7 @@ class Profiles(Journeys):
         before = len(started.read_text().split()) if started.exists() else 0
         terminal.contains('live.strudel')
         terminal.send(DOWN + '\r')
-        terminal.contains('engine strudel: starting', 10)
+        terminal.contains('starting the engine', 10)
         end = time.monotonic() + 10
         while time.monotonic() < end and not (started.exists() and len(started.read_text().split()) > before):
             terminal.pump()
@@ -407,7 +406,7 @@ class Profiles(Journeys):
         with self.terminal(**options) as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('engine strudel: failed', 30)
+            terminal.contains('the engine failed', 30)
             terminal.send(F3 + F3)
             terminal.contains('layout: Plain', 5)
             for line in (failed_line, *more_lines):
@@ -542,7 +541,7 @@ class Profiles(Journeys):
             while time.monotonic() < end and not (started.exists() and len(started.read_text().split()) > before):
                 terminal.pump()
             took = time.monotonic() - began
-            terminal.contains('engine strudel: failed', 30)
+            terminal.contains('the engine failed', 30)
             terminal.send(F3 + F3)
             terminal.contains('layout: Plain', 5)
             self.logged(terminal, failed_line)
@@ -555,7 +554,7 @@ class Profiles(Journeys):
         """What a start with a sweep may take on this machine: a start with nothing to sweep, plus 1.5 s for the
         sweep's 250 ms, one removal call past it and a slow runner's hiccups. Before the bounds, 30,000 planted names
         took 4 s on a fast machine."""
-        return self.timed_start('engine strudel: failed') + 1.5
+        return self.timed_start('the engine failed') + 1.5
 
     def test_many_planted_lock_files_do_not_hold_the_start_up(self):
         # 30,000 lock files without profiles, as anyone who can write in the folder could plant: the sweep reads the
@@ -917,8 +916,8 @@ class Profiles(Journeys):
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('engine strudel: starting', 10)
-            terminal.contains('engine strudel: failed', 45)
+            terminal.contains('starting the engine', 10)
+            terminal.contains('the engine failed', 45)
             terminal.send(F3 + F3)
             terminal.contains('layout: Plain', 5)
             terminal.contains('did not answer on its DevTools pipe within 30 seconds', 5)

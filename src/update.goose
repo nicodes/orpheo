@@ -589,7 +589,7 @@ fn detail_click(model: Model&, mouse: loon_terminal::Mouse, placement: const Pla
         var hints: Hint[..MAX_HINTS] = [];
         line_hints(model, hints);
         var columns: i32[..MAX_HINTS] = [];
-        hint_columns(hints[..], 0, model.size.width, min(24, model.size.width / 3), columns);
+        hint_columns(hints[..], 0, model.size.width, min(48, model.size.width / 2), columns);
         for i in hints.len {
             if columns[i] < 0 { continue; }
             if mouse.x >= columns[i] && mouse.x < columns[i] + detail_hint_width(hints[i]) as i32 {
@@ -609,7 +609,7 @@ fn detail_click(model: Model&, mouse: loon_terminal::Mouse, placement: const Pla
         let columns, rows_shown, width, height = tile_grid(body, model.files.len);
         let first_row = max(0, model.selected / columns - rows_shown + 1);
         let column: i64 = (mouse.x - body.x) / max(1, width);
-        let row: i64 = (mouse.y - body.y) / max(1, height) + first_row;
+        let row:    i64 = (mouse.y - body.y) / max(1, height) + first_row;
         if column < columns { file = row * columns + column; }
     }
     if file < 0 || file >= model.files.len { return true; }

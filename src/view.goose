@@ -63,6 +63,7 @@ fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
             out.append(info.title);
             panel_sound_title(model, out);
         },
+        PatternStrips => { format(out, info.title, " · ", pattern_strips_caption()); },
         _ => { out.append(info.title); },
     }
 }
@@ -76,11 +77,13 @@ fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
 
 // Where the parts of the breadcrumb are, for drawing and for clicks: each part's first column and the column after
 // it, -1 when the part is not there.
+let detail_MODIFIED = " (modified)";
+
 struct Crumbs {
     workspace: i32 = -1, workspace_end: i32 = -1,
-    file:      i32 = -1, file_end:      i32 = -1,
-    pattern:   i32 = -1, pattern_end:   i32 = -1,
-    end: i32 = 0,
+    file:      i32 = -1, file_end: i32 = -1,
+    pattern:   i32 = -1, pattern_end: i32 = -1,
+    end:       i32 = 0,
 }
 
 fn crumbs(model: const Model&, x0: i32 = 1) -> Crumbs {
@@ -93,8 +96,9 @@ fn crumbs(model: const Model&, x0: i32 = 1) -> Crumbs {
         let s = model.sessions[model.current];
         x += 3;
         c.file = x;
-        x += loon::text_width(s.name[..]) as i32 + (if s.dirty { 2 } else { 0 });
+        x += loon::text_width(s.name[..]) as i32;
         c.file_end = x;
+        if s.dirty { x += loon::text_width(detail_MODIFIED) as i32; }
         let p = focused_pattern(model);
         if model.level == Level.Pattern && p >= 0 {
             x += 3;
@@ -158,9 +162,9 @@ fn detail_top_line(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
         let s = model.sessions[model.current];
         at(c.workspace_end, " › ", style_dim(theme));
         at(c.file, s.name[..], if level == Level.File { bright } else { style_dim(theme) });
-        if s.dirty { at(c.file_end - 2, " ●", style_dim(theme)); }
+        if s.dirty { at(c.file_end, detail_MODIFIED, style_dim(theme)); }
         if c.pattern >= 0 {
-            at(c.file_end, " › ", style_dim(theme));
+            at(c.pattern - 3, " › ", style_dim(theme));
             at(c.pattern, s.patterns[focused_pattern(model)].display[..], bright);
         }
     }
@@ -190,13 +194,14 @@ fn detail_top_line(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
         }
     }
     // The sound's state at the right, the longest form that leaves the breadcrumb whole.
-    var long: u8[>..] = [];
+    var long:  u8[>..] = [];
     var short: u8[>..] = [];
     let playing = detail_sound_state(model, long, short);
     let right_edge = area.x + area.width - 1;
     let room = right_edge - x - 2;
+    // The long form when the rest fits beside it, else the short one (the mode and the pattern matter more).
     let state = if loon::text_width(long[..]) as i32 + loon::text_width(after[..]) as i32 <= room { long[..] }
-                else if loon::text_width(long[..]) as i32 <= room - 2 { long[..] }
+                else if after.len == 0 && loon::text_width(long[..]) as i32 <= room { long[..] }
                 else { short[..] };
     let state_width = loon::text_width(state) as i32;
     let after_room = right_edge - state_width - 2 - x;
@@ -266,7 +271,7 @@ fn hint_columns(hints: const Hint[:], x0: i32, width: i32, min_left: i32, out: i
     loop {
         total = detail_hint_width(hints[last]);
         for j in keep { total += detail_hint_width(hints[j]) + 2; }
-        if x0 + width - 1 - total >= x0 + min_left || keep == 0 { break; }
+        if x0 + width - 1 - total >= x0 + min_left || keep <= 1 { break; }
         keep -= 1;
     }
     var at: i64 = x0 + width - 1 - total;
@@ -288,7 +293,7 @@ fn detail_status_line(model: const Model&, frame: loon::Frame&, area: loon::Rect
     var hints: Hint[..MAX_HINTS] = [];
     line_hints(model, hints);
     var columns: i32[..MAX_HINTS] = [];
-    hint_columns(hints[..], area.x, area.width, min(24, area.width / 3), columns);
+    hint_columns(hints[..], area.x, area.width, min(48, area.width / 2), columns);
     var first: i32 = area.x + area.width;
     for i in hints.len {
         if columns[i] < 0 { continue; }
@@ -296,16 +301,33 @@ fn detail_status_line(model: const Model&, frame: loon::Frame&, area: loon::Rect
         first = min(first, columns[i]);
     }
     // The newest log line of what is shown, in the room left.
-    var i = model.log.len - 1;
+    detail_newest_log(model, frame, loon::Rect { area.x + 1, area.y, first - area.x - 3, 1 });
+}
+
+// The newest log line about what is shown, cut to `area`: errors red, warnings orange, the rest dim.
+fn detail_newest_log(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+    let theme = model.theme;
+    if area.width < 8 { return; }
+    // A warning or an error outlasts the next two plain lines, so "configuration read" does not hide the mistake
+    // just said.
     let shown = panel_session(model);
-    while i >= 0 && !(model.log[i].session < 0 || model.log[i].session == shown || model.level == Level.Workspace) { i -= 1; }
+    var i: i64 = -1;
+    var seen = 0;
+    var k = model.log.len - 1;
+    while k >= 0 && seen < 3 {
+        let e = model.log[k];
+        if e.session < 0 || e.session == shown || model.level == Level.Workspace {
+            if i < 0 { i = k; }
+            if e.level != LogLevel.Info { i = k; break; }
+            seen += 1;
+        }
+        k -= 1;
+    }
     if i < 0 { return; }
     let entry = model.log[i];
-    let room = first - area.x - 3;
-    if room < 8 { return; }
-    let fitted = fit_text(log_line(model, entry), room);
+    let fitted = fit_text(log_line(model, entry), area.width);
     let style = match entry.level { Error => style_keyword(theme), Warning => style_accent(theme), Info => style_dim(theme) };
-    loon::text(frame, area, area.x + 1, area.y, fitted[..], style);
+    loon::text(frame, area, area.x, area.y, fitted[..], style);
 }
 
 // Draws a hint line: the hints in order, most important first, and `last` (if any) pinned at the right. When they
@@ -406,7 +428,11 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             };
             loon::text(frame, area, area.x, area.y, label, style_accent(theme));
             let width = loon::text_width(label) as i32;
-            field_draw(frame, loon::Rect { area.x + width, area.y, max(1, area.width - width), 1 }, model.prompt, style_text(theme));
+            // The field, and after it what the log last said (a refused name says why there).
+            let field_width = max(1, min(area.width - width, 24));
+            field_draw(frame, loon::Rect { area.x + width, area.y, field_width, 1 }, model.prompt, style_text(theme));
+            let rest = area.width - width - field_width - 2;
+            if rest >= 12 { detail_newest_log(model, frame, loon::Rect { area.x + width + field_width + 2, area.y, rest, 1 }); }
         },
     }
 }

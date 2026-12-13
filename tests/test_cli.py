@@ -51,7 +51,7 @@ class CommandLine(unittest.TestCase):
         done = run_cli('--print-config')
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(done.stdout.startswith('# Orpheo configuration.'), done.stdout[:200])
-        self.assertIn('[start]\nworkspace = "mission"\nfile = "deck"\npattern = "automatic"\n', done.stdout)
+        self.assertIn('[start]\nworkspace = "mission"\nfile = "stage"\npattern = "automatic"\n', done.stdout)
         self.assertIn('[[layout]]\nid = "stage"', done.stdout)
         self.assertIn('[theme]\nground = "#', done.stdout)
         try:

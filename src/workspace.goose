@@ -34,7 +34,7 @@ fn name_problem(name: const u8[:]) -> const u8[:] {
     if last == '.' || last == ' ' { return "the name may not end with a dot or a space"; }
     for c in name {
         if c < 32 || c == 127 { return "the name may not contain control characters"; }
-        if c == '/' || c == '\\' || c == ':' { return "the name may not contain a path separator or a colon"; }
+        if c == '/' || c == '\\' || c == ':' { return "a name has no path separator or colon"; }
         if c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' {
             return "the name may not contain < > \" | ? or *";
         }

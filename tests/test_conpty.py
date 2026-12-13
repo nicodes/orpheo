@@ -170,12 +170,12 @@ class Console(unittest.TestCase):
             try:
                 terminal.contains('a.strudel')
                 terminal.contains('b.strudel')
-                terminal.contains('[Files]')
+                terminal.contains('Enter opens it')
                 # Keys reach the loop through the console wait: Enter opens the selected file and starts its engine.
                 terminal.send('\r')
-                terminal.contains('engine null: running')
+                terminal.contains('silent · Ctrl+Enter plays')
                 terminal.contains('note("c e g")')
-                # The plain layout keeps the log in view for the rest of the journey.
+                # The plain layout keeps the log in view for the rest of the journey (Stage, Deck, then Plain).
                 terminal.send(F3 + F3)
                 terminal.contains('layout: Plain')
                 terminal.contains('opened a.strudel')
@@ -200,18 +200,18 @@ class Console(unittest.TestCase):
                 # Out to the files and into another one, zooming to its second pattern and back.
                 terminal.escape()
                 terminal.escape()
-                terminal.contains('[Files]')
+                terminal.contains('FILES ◂')
                 terminal.send('\x1b[F\r')  # End: the last tile
-                terminal.contains('Code: patterns.strudel')
+                terminal.contains('Workspace › patterns.strudel')
                 terminal.escape()
                 terminal.send(RIGHT + '\r')
-                terminal.contains('pattern 2/3')
+                terminal.contains('pattern 2 of 3')
                 terminal.escape()  # the pattern's code has the keys: leave it, then zoom out twice
                 terminal.escape()
                 terminal.escape()
-                terminal.contains('[Files]')
+                terminal.contains('FILES ◂')
                 terminal.send('\x1b[H\r')  # Home: the first tile
-                terminal.contains('Code: a.strudel')
+                terminal.contains('Workspace › a.strudel')
                 # Quitting with unsaved changes asks; n discards them.
                 terminal.send('y')
                 terminal.contains('(modified)')
