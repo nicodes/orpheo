@@ -310,17 +310,22 @@ fn detail_read_layout(config: Config&, doc: const toml::Document&, table: i64, n
         }
     }
     // A later layout with the same id and level replaces an earlier one (the workspace file's replaces the user's).
+    if !config_put_layout(config, layout) {
+        detail_note(notes, file, doc, table, "too many layouts (16 at most); this one is ignored");
+    }
+}
+
+// Adds a layout, or replaces the one with its id and level. False when there is no room.
+fn config_put_layout(config: Config&, layout: const Layout&) -> bool {
     for i in config.layouts.len {
-        if config.layouts[i].level == level && config.layouts[i].id[..] == id_text {
+        if config.layouts[i].level == layout.level && config.layouts[i].id[..] == layout.id[..] {
             config.layouts[i] = layout;
-            return;
+            return true;
         }
     }
-    if config.layouts.len >= MAX_USER_LAYOUTS {
-        detail_note(notes, file, doc, table, "too many layouts (16 at most); this one is ignored");
-        return;
-    }
+    if config.layouts.len >= MAX_USER_LAYOUTS { return false; }
     config.layouts.push(layout);
+    return true;
 }
 
 // One node of a layout tree: a split (`row` or `column`, an array of nodes) or a leaf (`panel`), with an optional

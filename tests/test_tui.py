@@ -14,7 +14,8 @@ import time
 import unittest
 
 from harness import (ALT_DOT, ALT_ENTER, BINARY, CTRL_DOT, CTRL_ENTER, CTRL_N, CTRL_Q, CTRL_S, CTRL_T, DOWN, END, ESCAPE,
-                     F2, F3, F5, FIRST, LEFT, PAGE_UP, PATTERNS, RIGHT, ROOT, SECOND, TAB, UP, workspace)
+                     F2, F3, F4, F5, FIRST, LEFT, PAGE_UP, PATTERNS, RIGHT, ROOT, SECOND, SHIFT_LEFT, TAB, UP, mouse,
+                     workspace)
 
 if os.name != 'nt':
     import fcntl
@@ -308,6 +309,69 @@ class Journeys(unittest.TestCase):
             terminal.contains('configuration read')
             terminal.send(CTRL_Q)
             terminal.restored()
+
+    def arrange(self, columns, rows):
+        """The layout mode: split the code, choose the scope in the picker, grow it, drag a border, save, leave."""
+        home = self.path / f'config-home-{columns}'
+        with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows, config_home=home) as terminal:
+            open_first(terminal)
+            terminal.send(F4)
+            terminal.contains('ARRANGING Deck')
+            terminal.contains('Esc done')
+            terminal.send('r')
+            terminal.contains('Panel for the new cell')
+            terminal.send('sco')
+            terminal.contains('Scope (scope)')
+            terminal.send('\r')
+            terminal.contains('Scope · w1')
+            terminal.send('+')
+            terminal.contains('Scope · w2')
+            terminal.contains('(changed, not saved)')
+            # A panel that cannot go here says why.
+            terminal.send('c')
+            terminal.send('structure')
+            terminal.contains('only at the pattern level')
+            terminal.send(ESCAPE)
+            terminal.lacks('Panel for this cell')
+            if columns >= 120:
+                # Drag the border at the piano roll's right edge ten columns to the left.
+                lines = terminal.display().split('\n')
+                row = next(i for i, line in enumerate(lines) if 'Piano roll' in line)
+                edge = lines[row].index('╮', lines[row].index('Piano roll'))
+                terminal.send(mouse(edge, row + 1) + mouse(edge - 10, row + 1, 'drag') + mouse(edge - 10, row + 1, 'release'))
+                end = time.monotonic() + 5
+                while time.monotonic() < end:
+                    terminal.pump()
+                    line = terminal.display().split('\n')[row]
+                    if 'Piano roll' in line and line.index('╮', line.index('Piano roll')) == edge - 10:
+                        break
+                else:
+                    raise AssertionError(f'the border did not move:\n{terminal.display()}')
+            terminal.send('s')
+            terminal.contains('Save the layout as')
+            terminal.send('\x7f' * 4 + 'My mix\r')
+            terminal.contains('saved layout', 10)
+            saved = (home / 'orpheo' / 'layouts.toml').read_text(encoding='utf-8')
+            self.assertIn('id = "my-mix"', saved)
+            self.assertIn('{ panel = "scope", weight = 2 }', saved)
+            terminal.send(ESCAPE)
+            terminal.contains('layout: My mix')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        # The next start reads it back: F3 reaches it after the built-in layouts.
+        with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows, config_home=home) as terminal:
+            open_first(terminal)
+            terminal.send(ESCAPE)
+            terminal.send(F3 + F3 + F3)
+            terminal.contains('layout: My mix')
+            terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_layout_mode_at_150_by_42(self):
+        self.arrange(150, 42)
+
+    def test_layout_mode_at_80_by_24(self):
+        self.arrange(80, 24)
 
     def test_log_scrolls(self):
         with Terminal(str(self.path), cwd=ROOT) as terminal:

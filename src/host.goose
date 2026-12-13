@@ -58,6 +58,17 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
             update(model, Msg.Created { ok }, problem);
         },
         ReadConfig r => { detail_read_config(model, r.forced); },
+        WriteLayouts w => {
+            var text: u8[>..] = [];
+            text.append(model.effect_text[w.at..w.at + w.len]);
+            let path = layouts_path(model);
+            // The folder and any folder above it that is missing.
+            for i in 1..path.len - LAYOUTS_FILE.len {
+                if path[i] == '/' || path[i] == '\\' { make_dir(path[..i]); }
+            }
+            let ok = write_file_atomic(path[..], text[..]);
+            update(model, Msg.LayoutsWritten { ok }, path[..]);
+        },
         Engine e => {
             var text: u8[>..] = [];
             text.append(model.effect_text[e.at..e.at + e.len]);
@@ -77,12 +88,17 @@ fn detail_read_config(model: Model&, forced: bool) {
     var user:  u8[>..] = [];
     var local: u8[>..] = [];
     let user_found = model.config_path.len > 0 && file_exists(model.config_path[..]) && read_file(model.config_path[..], user);
+    var saved: u8[>..] = [];
+    let saved_path = layouts_path(model);
+    let saved_found = model.config_path.len > 0 && file_exists(saved_path[..]) && read_file(saved_path[..], saved);
     let local_path = join_path(model.workspace[..], WORKSPACE_CONFIG_FILE);
     let local_found = file_exists(local_path[..]) && read_file(local_path[..], local);
-    let both = hash(user[..]) ^ (hash(local[..]) * 31) ^ (if user_found { 1 } else { 0 }) ^ (if local_found { 2 } else { 0 });
-    if !forced && both == model.config_hash { return; }
-    update(model, Msg.ConfigFile { false, user_found, 0 }, user[..]);
-    update(model, Msg.ConfigFile { true, local_found, both }, local[..]);
+    let all = hash(user[..]) ^ (hash(saved[..]) * 17) ^ (hash(local[..]) * 31) ^ (if user_found { 1 } else { 0 })
+              ^ (if saved_found { 2 } else { 0 }) ^ (if local_found { 4 } else { 0 });
+    if !forced && all == model.config_hash { return; }
+    update(model, Msg.ConfigFile { 0, user_found, 0 }, user[..]);
+    update(model, Msg.ConfigFile { 1, saved_found, 0 }, saved[..]);
+    update(model, Msg.ConfigFile { 2, local_found, all }, local[..]);
 }
 
 // Reads the configuration files again if they changed. The application calls it about once a second.

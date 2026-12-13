@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 5511a3527d32ffdb81a597687ffe728062bdaa8515c150f82d1b1e54a7ff765e -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: ad0a26b3186da8fefaf846718e9668df3a5b6d1e028101d77fefd367c7ad2177 -->
 
 # Orpheo
 
@@ -73,7 +73,30 @@ Orpheo has three levels, and Enter and Esc move between them:
 
 Every file you open runs at once, each with its own engine, text and state; a file you have not opened costs nothing. A pattern is a section that starts with a label line: `$:`, or a name such as `bass:`. A label written `_$:` or `_bass:` is muted.
 
-F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space. Your own layouts, written in the configuration file, join these.
+F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space. Your own layouts, written in the configuration file or saved in the layout mode, join these.
+
+### Layout mode
+
+F4 rearranges the layout you are looking at. The top line says **ARRANGING**, the selected cell is outlined, each cell's title gives its size (`w2` for a weight of 2, `5 cells` for a fixed size), and the bottom line shows the keys:
+
+| Key | Action |
+| --- | --- |
+| Arrows, Tab, Shift+Tab | Select the cell in that direction, or the next or previous one |
+| a, Enter | Select the split around the cell; Enter on a split goes back into it |
+| r, b | Split the cell: a new cell to its right, or below it. The picker then chooses its panel |
+| Enter, c | Choose the cell's panel. Type to filter; panels that cannot go here are listed last with the reason, such as "only at the pattern level" |
+| +, - | Grow or shrink the cell: its weight, or its fixed size by one |
+| f | Switch the cell between a weight and a fixed size |
+| Shift+arrows | Swap the cell's panel with its neighbour's |
+| m | Mark the cell to move, then m on another cell moves it there |
+| d, Delete | Remove the cell |
+| h, p | At the Pattern level: hide or pin the cell's panel for this pattern (again to take it back) |
+| u, Ctrl+Z | Undo |
+| Mouse | Click a cell to select it; drag the border between two cells to resize them |
+| s | Save the layout under a name |
+| Esc, F4 | Leave the mode |
+
+An automatic Pattern layout stays automatic until you change its tree; then it becomes a fixed layout of what it showed. Leaving the mode without saving keeps your changes in use for that level, marked "(changed, not saved)", until F3 moves on. Saving writes the layout to `layouts.toml`, a file Orpheo owns, next to your `config.toml`. Orpheo rewrites that file whenever you save, and never rewrites `config.toml`, so your own file and its comments stay exactly as you wrote them. A saved layout with the name of a built-in one (such as "Deck") replaces it. The workspace's `orpheo.toml` is read after `layouts.toml`.
 
 ## Configuration
 
@@ -84,7 +107,7 @@ Orpheo reads a TOML file of your own, from the first of these places that applie
 3. `$HOME/Library/Application Support/orpheo/config.toml`, when that folder exists
 4. `$HOME/.config/orpheo/config.toml`
 
-Then it reads `orpheo.toml` in the workspace folder, if there is one; its settings override yours, and a layout with the same id replaces yours. Orpheo reads both again when either changes, and Ctrl+R reads them at once. `orpheo --print-config` writes the built-in configuration, with comments, as a starting point.
+Then it reads `layouts.toml` next to that file, where the layout mode saves, and `orpheo.toml` in the workspace folder, if there is one; its settings override yours, and a layout with the same id replaces yours. The workspace's `orpheo.toml` is never listed or opened as a pattern file. Orpheo reads both again when either changes, and Ctrl+R reads them at once. `orpheo --print-config` writes the built-in configuration, with comments, as a starting point.
 
 ```toml
 # Start the File level in my own layout.
@@ -125,7 +148,7 @@ signal = ["#0b1d3a", "#1d4ed8", "#38bdf8", "#e0f2fe"]
 - **`[[rule]]`**: for the Pattern level, when the focused pattern has a trait (`events`, `pitched`, `named` for named sounds, `varying` for a parameter that moves, or `always`), the panels in `show` are added where the engine can supply them and those in `hide` are taken away. A pattern's own H and U still apply after the rules.
 - **`[theme]`**: colours as `"#rrggbb"`: `ground`, `border`, `text`, `dim`, `accent`, `highlight`, `keyword`, `string`, `sounding-bg`, `sounding-fg`, `number`, `method`, `selection`, `flash`, `unlit`, and `signal`, the scale charts use from quiet to loud, as 2 to 7 colours.
 
-Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown key or a bad value is reported in the log with its file and line and skipped, and a file that is not valid TOML is reported and ignored, so the built-in configuration stays. The reader takes standard TOML except multi-line strings, dates and times, and integers in hexadecimal, octal or binary.
+Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown key or a bad value is reported in the log with its file's name and line and skipped (the log gives each file's full path once, when it is first read), and a file that is not valid TOML is reported and ignored, so the built-in configuration stays. The reader takes standard TOML except multi-line strings, dates and times, and integers in hexadecimal, octal or binary.
 
 ## Keys
 
@@ -139,6 +162,7 @@ Key bindings cannot be configured yet. A mistake never stops Orpheo: an unknown 
 | Ctrl+T | Set the tempo, when the engine supports it |
 | F2 | Start or stop the engine |
 | F3 | Next layout of this level |
+| F4 | Enter or leave the layout mode (see [Layout mode](#layout-mode)) |
 | Ctrl+R | Read the configuration files again |
 | Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it |
 | Esc | In the editor: clear the selection, or leave the editor when there is none. Elsewhere: zoom out a level |
@@ -169,7 +193,7 @@ Orpheo uses the colours the terminal reports: true colour, 256 colours, 16 colou
 ```sh
 mise run test           # every group below
 mise run test:lint      # formatting, layering, and a type-check of every program
-mise run test:unit      # the model, patterns, layouts, the configuration file, the engine seam, the Strudel engine against a scripted browser, the workspace and the charts, headlessly
+mise run test:unit      # the model, patterns, layouts, the configuration file, the layout mode, the engine seam, the Strudel engine against a scripted browser, the workspace and the charts, headlessly
 mise run test:security  # file access stays inside the workspace
 mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows)
 

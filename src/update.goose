@@ -11,7 +11,7 @@ fn detail_level_slot(level: Level) -> i64 { return match level { Workspace => 0,
 // True while keys go to the editor.
 fn editing(model: const Model&) -> bool {
     return model.focus == PanelKind.Editor && model.level != Level.Workspace && has_open_file(model)
-        && model.dialog == Dialog.None;
+        && model.dialog == Dialog.None && !model.arranging;
 }
 
 // The editor's options for the current session as the reducer uses them.
@@ -285,8 +285,13 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
             model.focus = PanelKind.Editor;
             detail_fix_focus(model, PanelKind.Editor);
         },
+        ArrangeLayout => { if model.arranging { arrange_leave(model); } else { arrange_enter(model); } },
         CycleLayout => {
             let slot = detail_level_slot(model.level);
+            if model.edited_on[slot] {
+                model.edited_on[slot] = false;
+                log_add(model, LogLevel.Info, "the unsaved changes to the layout were dropped");
+            }
             model.layouts[slot] = (model.layouts[slot] + 1) % config_layout_count(model.config, model.level);
             let name = config_layout(model.config, model.level, model.layouts[slot]).name;
             log_add(model, LogLevel.Info, str("layout: ", name[..]));
@@ -343,6 +348,18 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
                 if model.after == After.Quit { model.effects.push(Effect.Quit); }
                 model.after = After.Nothing;
             }
+        },
+        Picker => { picker_key(model, event, key, payload); },
+        SaveLayout => {
+            if escape { model.dialog = Dialog.None; return; }
+            if key.code == loon_terminal::KeyCode.Enter {
+                var name: u8[>..] = [];
+                name.append(trim(field_text(model.prompt)));
+                model.dialog = Dialog.None;
+                arrange_save(model, name[..]);
+                return;
+            }
+            field_handle(model.prompt, event, payload);
         },
         NewFile => {
             if escape { model.dialog = Dialog.None; return; }
@@ -545,15 +562,32 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
             } else { model.effects.push(Effect.Quit); }
         },
         Paste => {
-            if model.dialog == Dialog.NewFile || model.dialog == Dialog.Tempo || model.dialog == Dialog.Find {
+            if model.dialog == Dialog.NewFile || model.dialog == Dialog.Tempo || model.dialog == Dialog.Find
+                || model.dialog == Dialog.Picker || model.dialog == Dialog.SaveLayout {
                 field_handle(model.prompt, event, payload);
             } else if editing(model) { detail_code_event(model, event, payload); }
         },
-        Mouse m => { detail_mouse(model, event, m.mouse, payload); },
+        Mouse m => {
+            if model.arranging {
+                if model.dialog == Dialog.None { arrange_mouse(model, m.mouse); }
+                return;
+            }
+            detail_mouse(model, event, m.mouse, payload);
+        },
         Key k => {
             let key = k.key;
             if key.action == loon_terminal::KeyAction.Release { return; }
             if model.dialog != Dialog.None { detail_key_dialog(model, event, key, payload); return; }
+            if model.arranging {
+                if arrange_key(model, key) { return; }
+                // Outside the mode's own keys, only those that leave the layout alone.
+                let command = command_for(key, false);
+                if command == Command.Quit || command == Command.ReloadConfig || command == Command.Hush
+                    || command == Command.EvaluateDocument || command == Command.Save || command == Command.ArrangeLayout {
+                    detail_command(model, command, key);
+                }
+                return;
+            }
             let typing = editing(model);
             let command = command_for(key, typing);
             if command != Command.None { detail_command(model, command, key); return; }
@@ -641,16 +675,34 @@ fn detail_created(model: Model&, ok: bool, text: const u8[:]) {
 // A configuration file's text. The user's file starts a new configuration from the built-in one; the workspace's
 // is read over it, and then the result is put in use. A level keeps the layout it shows when that layout is still
 // there; at start, each level takes its configured start layout.
-fn detail_config_file(model: Model&, workspace: bool, found: bool, both: u64, text: const u8[:]) {
+fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: const u8[:]) {
     var notes: u8[>..] = [];
-    if !workspace {
+    // Notes name a file by its name, with the line; its whole path is said once, when it is first read.
+    let path = if part == 0 { copy(model.config_path) } else if part == 1 { layouts_path(model) } else { join_path(model.workspace[..], WORKSPACE_CONFIG_FILE) };
+    var name_at = path.len;
+    while name_at > 0 && path[name_at - 1] != '/' && path[name_at - 1] != '\\' { name_at -= 1; }
+    let name = path[name_at..];
+    if found && !model.config_loaded { log_add(model, LogLevel.Info, str("configuration: ", path[..])); }
+    if part == 0 {
         model.config_next = Config { .. };
-        if found { config_read(model.config_next, text, model.config_path[..], notes); }
+        if found { config_read(model.config_next, text, name, notes); }
+    } else if part == 1 {
+        // Orpheo's own layouts file: its layouts are also kept apart, to be written back when one more is saved.
+        model.owned.clear();
+        if found {
+            var own = Config { .. };
+            if config_read(own, text, name, notes) {
+                for l in own.layouts {
+                    model.owned.push(l);
+                    config_put_layout(model.config_next, l);
+                }
+            }
+        }
     } else if found {
-        config_read(model.config_next, text, WORKSPACE_CONFIG_FILE, notes);
+        config_read(model.config_next, text, name, notes);
     }
     each_split(notes[..], '\n') { if it.len > 0 { log_add(model, LogLevel.Warning, it); } };
-    if !workspace { return; }
+    if part != 2 { return; }
     for level in [Level.Workspace, Level.File, Level.Pattern] {
         let slot = detail_level_slot(level);
         var at = -1;
@@ -703,6 +755,13 @@ fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
         Loaded l => { detail_loaded(model, l.ok, text); },
         Saved s => { detail_saved(model, s.session, s.ok, text); },
         Created c => { detail_created(model, c.ok, text); },
-        ConfigFile c => { detail_config_file(model, c.workspace, c.found, c.hash, text); },
+        ConfigFile c => { detail_config_file(model, c.part, c.found, c.hash, text); },
+        LayoutsWritten w => {
+            if !w.ok { log_add(model, LogLevel.Error, str("cannot write ", text, "; the layout is in use until Orpheo quits")); return; }
+            let preset = detail_preset_index(model.arrange.level, model.arrange.id[..]) >= 0;
+            log_add(model, LogLevel.Info, str("saved layout '", model.arrange.name[..], "' (id ", model.arrange.id[..], ") to ", text,
+                                              if preset { ", in place of the built-in one" } else { "" },
+                                              "; your config.toml is not touched"));
+        },
     }
 }

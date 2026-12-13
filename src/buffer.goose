@@ -200,8 +200,8 @@ fn field_handle(field: Field&, event: loon_terminal::Event, payload: const u8[:]
     return loon::editor_handle(field, event, payload, loon::EditorOptions { max_bytes: MAX_NAME_BYTES, .. });
 }
 
-fn field_draw(frame: loon::Frame&, area: loon::Rect, field: const Field&) {
-    loon::editor_draw(frame, area, field, loon::EditorOptions { max_bytes: MAX_NAME_BYTES, .. });
+fn field_draw(frame: loon::Frame&, area: loon::Rect, field: const Field&, style: loon::Style = loon::Style { .. }) {
+    loon::editor_draw(frame, area, field, loon::EditorOptions { max_bytes: MAX_NAME_BYTES, style: style, .. });
 }
 
 // What the editor last copied, for the application to put on the terminal's clipboard.

@@ -11,10 +11,16 @@ fn listing() {
     check::write(directory, "a.tidal", "a");
     check::write(directory, ".secret", "x");
     check::write(directory, "notes.txt", "n");
+    // The workspace's configuration file is not a pattern: never listed, read or created as one.
+    check::write(directory, "orpheo.toml", "[start]\n");
     assert(make_dir(str(directory, "/folder")));
     var names: u8[>..] = [];
     assert(orpheo::list_patterns(directory[..], names));
     assert(names[..] == "a.tidal\nb.strudel\nnotes.txt\n");
+    var text: u8[>..] = [];
+    let read, why = orpheo::read_pattern(directory[..], "orpheo.toml", text);
+    assert(!read && why == "not a pattern file name" && text.len == 0);
+    assert(orpheo::name_problem("orpheo.toml") == "orpheo.toml is the workspace's configuration file, not a pattern");
     assert(delete_dir(str(directory, "/folder")));
     names.clear();
     assert(!orpheo::list_patterns(str(directory, "/missing")[..], names));

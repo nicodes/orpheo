@@ -19,7 +19,9 @@ ALT_ENTER = '\x1b\r'
 ALT_DOT = '\x1b.'
 F2 = '\x1bOQ'
 F3 = '\x1bOR'
+F4 = '\x1bOS'
 F5 = '\x1b[15~'
+SHIFT_LEFT = '\x1b[1;2D'
 CTRL_S = '\x13'
 CTRL_N = '\x0e'
 CTRL_Q = '\x11'
@@ -32,6 +34,12 @@ LEFT = '\x1b[D'
 END = '\x1b[F'
 PAGE_UP = '\x1b[5~'
 ESCAPE = '\x1b[27u'
+
+
+def mouse(x, y, action='press'):
+    """A left-button mouse event at 0-based x, y in SGR form: a press, a move with the button held, or a release."""
+    code, end = {'press': (0, 'M'), 'drag': (32, 'M'), 'release': (0, 'm')}[action]
+    return f'\x1b[<{code};{x + 1};{y + 1}{end}'
 
 FIRST = 's("bd sd")\n\nnote("c e g")\n.slow(2)\n'
 SECOND = 'sound("hh*4")\n'
