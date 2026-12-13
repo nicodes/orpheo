@@ -37,7 +37,45 @@
   </aside>
   <article class="article">
     <h1 class="visually-hidden">Reference</h1>
-<style>/* Orpheo site-local styles. The shared theme files stay untouched. */
+<style>/* Orpheo site-local styles. The shared theme files stay untouched: Orpheo's own palette (the app's theme: ground
+   #0b0b0c, accent #f8a21c, highlight #fde68a, keyword #fb7185 and the signal scale from #1b1030 to #fde68a) replaces
+   the template's colour variables on these pages only. Contrast on the ground: text 15.7, muted 7.8, accent 9.5, ink on accent 8.7. */
+:root {
+  --bg: #0b0b0c;
+  --panel: #141213;
+  --raised: #1f1b19;
+  --line: #2f2a27;
+  --text: #e7e5e4;
+  --muted: #a8a29e;
+  --mint: #f8a21c;
+  --mint-ink: #1b1030;
+  --gold: #fde68a;
+  --lavender: #fb7185;
+  --signal: linear-gradient(90deg, #1b1030, #45125a, #86195d, #c62a4a, #ee5f2c, #f8a21c, #fde68a);
+}
+.masthead { background: rgb(11 11 12 / 96%); border-bottom: 2px solid transparent; border-image: var(--signal) 1; }
+.hero::before { background: radial-gradient(ellipse at 68% 48%, rgb(134 25 93 / 24%), transparent 62%); }
+.primary:hover { background: #fde68a; }
+.showcase { border-color: #44403c; background: #0b0b0c; }
+.output { border-color: #5c3a12; }
+.output pre { color: var(--text); }
+.output figcaption:not(.command-bar) { background: #1f160a; }
+.listing figcaption, .output figcaption { background: var(--raised); }
+.note { background: #18130f; }
+.docs-layout summary:hover { color: #fff; }
+/* Ids, keys and values never break inside their chip; a wide table scrolls instead. */
+.article td code, .article th code, .article td kbd, .article th kbd, .article dt code { white-space: nowrap; overflow-wrap: normal; }
+/* The home page's feature grid. */
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: .9rem; margin-top: 1.2rem; }
+.feature { padding: 1rem 1.1rem 1.1rem; border: 1px solid var(--line); border-top: 3px solid var(--mint); border-radius: .6rem; background: var(--panel); }
+.feature:nth-child(6n+1) { border-top-color: #86195d; }
+.feature:nth-child(6n+2) { border-top-color: #c62a4a; }
+.feature:nth-child(6n+3) { border-top-color: #ee5f2c; }
+.feature:nth-child(6n+4) { border-top-color: #f8a21c; }
+.feature:nth-child(6n+5) { border-top-color: #fbbf24; }
+.feature:nth-child(6n+6) { border-top-color: #fde68a; }
+.feature h3 { margin: 0 0 .45rem; color: var(--text); font-size: 1.12rem; letter-spacing: -.02em; }
+.home-body .feature p { margin: 0; color: var(--muted); font-size: .96rem; }
 .article table { width: 100%; border-collapse: collapse; margin: 1.1rem 0; font-size: .94rem; }
 .article th, .article td { text-align: left; vertical-align: top; padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
 .article th { color: var(--text); background: var(--raised); font-weight: 650; }
@@ -84,7 +122,7 @@ figure.screen-figure figcaption { color: var(--muted); font-size: .9rem; margin-
 .swatch { display: inline-block; width: .9em; height: .9em; margin-right: .3em; vertical-align: -.1em; border: 1px solid var(--line); border-radius: .15em; }
 .hero.hero-single { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-block: 3.5rem 1.5rem; }
 .home-screen { padding-bottom: 1rem; }
-.note { padding: .8rem 1rem; border-left: 3px solid var(--mint); background: var(--panel); color: var(--muted); max-width: 75ch; }
+.note { padding: .8rem 1rem; border-left: 3px solid var(--mint); background: #18130f; color: var(--muted); max-width: 75ch; }
 </style>
 <section>
   <h2 id="command-line">Command line</h2>
