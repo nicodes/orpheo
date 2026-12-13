@@ -6,12 +6,24 @@ import std;
 
 // The events in the engine's window, one per line: when (in cycles from the start of the current cycle), which
 // pattern, what it plays and its named parameters. The ones sounding now are marked ▶ and drawn in the accent colour.
-// The rows go to events first; by the body's height:
-//   5 rows or more  a title row naming the cycle, the column header, the events, and a "now" row between the events
-//                   before and after the playhead when none is sounding;
-//   2 to 4 rows     the header, with the cycle and the playhead folded into it, then the events;
+// The panel's title names the cycle ("Events · cycle 2"), and below 5 rows also the playhead (", now 0.42"): the
+// title costs no row and is never cut by the columns (see `events_title`). The rows go to events first; by the body's
+// height:
+//   5 rows or more  a legend row, the column header, the events, and a "now" row between the events before and after
+//                   the playhead when none is sounding;
+//   2 to 4 rows     the header, then the events;
 //   1 row           one event.
 // Every row is cut to the width with an ellipsis.
+
+// The words the panel's title adds: the cycle shown, and where the body has no room for a "now" row, the playhead.
+fn events_title(model: const Model&, session: i64, body_height: i64, out: u8[>..]&) {
+    if session < 0 { return; }
+    let s = model.sessions[session];
+    if s.part >= 0 || s.status != EngineStatus.Running || s.frames == 0 { return; }
+    let base = floor(s.frame.cycle);
+    format(out, " · cycle ", base as! i64);
+    if body_height < 5 { format(out, ", now ", fixed_text(s.frame.cycle - base, 2)[..]); }
+}
 
 fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
@@ -29,14 +41,13 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
     var row = 0;
     if titled {
         var title: u8[>..] = [];
-        format(title, "cycle ", base as! i64, " · times in cycles from its start · ▶ now");
+        title.append("times in cycles from the cycle's start · ▶ now");
         row_text(0, title[..], style_dim(theme));
         row = 1;
     }
     if headed {
         var header: u8[>..] = [];
         header.append("  start end   pattern  plays    params");
-        if !titled { format(header, "  · cycle ", base as! i64, ", now ", fixed_text(f.cycle - base, 2)[..]); }
         row_text(row, header[..], style_dim(theme));
         row += 1;
     }
@@ -45,7 +56,7 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
     for e in f.events {
         if panel_event(ctx, e) && f.running && e.start <= f.cycle && f.cycle < e.end { sounding = true; }
     }
-    // The "now" row only where there is room for it; otherwise the header says where the playhead is.
+    // The "now" row only where there is room for it; otherwise the panel's title says where the playhead is.
     var placed = sounding || !f.running || !titled;
     fn now_row() {
         var mark: u8[>..] = [];

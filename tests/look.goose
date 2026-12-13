@@ -292,10 +292,10 @@ fn row_of(frame: const loon::Frame&, y: i32) -> u8[>..] {
     return out;
 }
 
-// What the events table shows at each height: its rows go to events first.
-//   1 row      one event
-//   2-4 rows   the header with the cycle and the playhead folded in, then events
-//   5+ rows    a title naming the cycle, the header, then events (and a "now" row where nothing sounds)
+// What the events table shows at each height: its rows go to events first, and the panel's title names the cycle.
+//   1 row      one event; the title has the cycle and the playhead
+//   2-4 rows   the header, then events; the title has the cycle and the playhead
+//   5+ rows    a legend row, the header, then events (and a "now" row where nothing sounds); the title has the cycle
 // Rows wider than the panel end in an ellipsis.
 fn events_heights(model: orpheo::Model&, frame: loon::Frame&) {
     let ctx = orpheo::PanelContext { panel: orpheo::PanelKind.EventsTable, session: 0, .. };
@@ -306,20 +306,23 @@ fn events_heights(model: orpheo::Model&, frame: loon::Frame&) {
         assert(loon::begin(frame, 72, height as i32));
         orpheo::panel_events_table(model, frame, loon::Rect { 0, 0, 72, height as i32 }, ctx);
         let top = row_of(frame, 0);
+        var title: u8[>..] = [];
+        orpheo::events_title(model, 0, height, title);
+        assert(check::has(title[..], " · cycle ") && check::has(title[..], ", now ") == (height < 5));
         if height == 1 {
             assert(is_event(top[..]));
         } else if height < 5 {
-            assert(check::has(top[..], "start end") && check::has(top[..], "· cycle ") && check::has(top[..], ", now "));
+            assert(check::has(top[..], "start end") && !check::has(top[..], "cycle"));
             assert(is_event(row_of(frame, 1)[..]));
         } else {
-            assert(check::has(top[..], "times in cycles from its start"));
+            assert(check::has(top[..], "times in cycles from the cycle's start"));
             assert(check::has(row_of(frame, 1)[..], "start end"));
             var events = 0;
             for y in 2..height { if is_event(row_of(frame, y as i32)[..]) { events += 1; } }
             assert(events >= 1);
         }
     }
-    // Narrow: the title is cut with an ellipsis, not mid-word.
+    // Narrow: the legend is cut with an ellipsis, not mid-word.
     assert(loon::begin(frame, 30, 6));
     orpheo::panel_events_table(model, frame, loon::Rect { 0, 0, 30, 6 }, ctx);
     assert(check::has(row_of(frame, 0)[..], "…"));

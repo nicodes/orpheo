@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 8c5576d9165560ca78938b24a913e2a85213ebd4d747b46c6c3795854ec5d567 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 1689331484d31e394ec4008cd55872da0fa42f7c793efa1fbee498f00ffdf391 -->
 
 # Orpheo
 
@@ -96,7 +96,7 @@ Orpheo has three levels, and Enter and Esc move between them:
 
 Every file you open runs at once, each with its own engine, text and state; a file you have not opened costs nothing. A pattern is a section that starts with a label line: `$:`, or a name such as `bass:`. A label written `_$:` or `_bass:` is muted.
 
-F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space. Your own layouts, written in the configuration file or saved in the layout mode, join these.
+F3 cycles the layouts of a level: **Mission control** and **Plain** for the workspace; **Deck**, **Stage** and **Plain** for a file; **Automatic** and **Plain** for a pattern. The top line names the current layout where there is room; whether the engine is playing comes first. Panels that do not fit the terminal, or have nothing to show for the engine or pattern, are left out and the others take their space. Your own layouts, written in the configuration file or saved in the layout mode, join these.
 
 ### Layout mode
 
