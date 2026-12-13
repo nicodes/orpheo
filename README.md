@@ -1,4 +1,4 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 5004987c4541ea0b15d70bbbc6bad0cf48f1da13fbf10ecb0f2baddeb5266920 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 8c5576d9165560ca78938b24a913e2a85213ebd4d747b46c6c3795854ec5d567 -->
 
 # Orpheo
 
@@ -118,6 +118,7 @@ F4 rearranges the layout you are looking at. The top line says **ARRANGING**, th
 | Mouse | Click a cell to select it; drag the border between two cells to resize them |
 | s | Save the layout under a name |
 | t | Start this level in this layout ("start here"), once it is saved |
+| ?, F1 | The next page of the key hints, when they do not fit |
 | Esc, F4 | Leave the mode |
 
 An automatic Pattern layout stays automatic until you change its tree; then it becomes a fixed layout of what it showed. Leaving the mode without saving keeps your changes in use for that level, marked "(changed, not saved)", until F3 moves on. Saving writes the layout to `layouts.toml`, a file Orpheo owns, next to your `config.toml`. Orpheo rewrites that file whenever you save, and never rewrites `config.toml`, so your own file and its comments stay exactly as you wrote them. A saved layout with the name of a built-in one (such as "Deck") replaces it. t records the start layout in `layouts.toml` too, where it replaces `[start]` of `config.toml`. The workspace's `orpheo.toml` is read after `layouts.toml`.
@@ -182,7 +183,7 @@ evaluate = ["Ctrl+E", "Alt+Enter"]
 - **`[panel.ID]`**: `hidden = true` leaves a panel out everywhere (not the code panel); `option` is what the panel's parts get when a layout gives them none: `"all"` makes the log show every file, and a parameter curve takes its parameter's name, such as `"lpf"`.
 - **`[[rule]]`**: for the Pattern level, when the focused pattern has a trait (`events`, `pitched`, `named` for named sounds, `varying` for a parameter that moves, or `always`), the panels in `show` are added where the engine can supply them and those in `hide` are taken away. A pattern's own H and U still apply after the rules.
 - **`[workspace]`**: `extensions`, the file extensions the workspace lists (compared without case; a new file without one gets the first), and `all = true` to list every visible file.
-- **`[keys]`**: an action's keys, as one key or a list: `"Ctrl+S"`, `"Alt+Enter"`, `"Shift+Tab"`, `"F5"`, `"Ctrl+."` or `"m"` (Ctrl, Alt and Shift joined by `+`, then a character, F1 to F12, or Enter, Tab, Esc, Backspace, Space, an arrow, Home, End, Insert, Delete, PageUp or PageDown). An action named here loses its other keys, and `[]` leaves it with none. A key another action had moves to this one, and the log says so with both lines. Keys of actions that work while typing need Ctrl, Alt or a function key; a plain key of an action outside the editor, such as `mute = "x"`, works only outside it. The bottom line shows your keys. `orpheo --print-config` lists every action with its keys: `evaluate`, `evaluate-all`, `hush`, `save`, `new-file`, `quit`, `tempo`, `engine`, `next-layout`, `arrange`, `find`, `reload-config`, `edit-config`, `focus-next`, `focus-previous`, `zoom-in`, `zoom-out`, `leave-editor`, `previous-pattern`, `next-pattern`, `mute`, `solo`, `hide-panel` and `show-panels`. Alt+1 to Alt+9 and the editor's own keys are fixed.
+- **`[keys]`**: an action's keys, as one key or a list: `"Ctrl+S"`, `"Alt+Enter"`, `"Shift+Tab"`, `"F5"`, `"Ctrl+."` or `"m"` (Ctrl, Alt and Shift joined by `+`, then a character, F1 to F12, or Enter, Tab, Esc, Backspace, Space, an arrow, Home, End, Insert, Delete, PageUp or PageDown). An action named here loses its other keys, and `[]` leaves it with none. A key another action had moves to this one, and the log says so with both lines. Keys of actions that work while typing need Ctrl, Alt or a function key; a plain key of an action outside the editor, such as `mute = "x"`, works only outside it. The bottom line shows your keys. `orpheo --print-config` lists every action with its keys: `evaluate`, `evaluate-all`, `hush`, `save`, `new-file`, `quit`, `tempo`, `engine`, `next-layout`, `arrange`, `find`, `reload-config`, `edit-config`, `focus-next`, `focus-previous`, `zoom-in`, `zoom-out`, `leave-editor`, `previous-pattern`, `next-pattern`, `mute`, `solo`, `hide-panel`, `show-panels` and `more-keys`. Alt+1 to Alt+9 and the editor's own keys are fixed.
 - **`[theme]`**: colours as `"#rrggbb"`: `ground`, `border`, `text`, `dim`, `accent`, `highlight`, `keyword`, `string`, `sounding-bg`, `sounding-fg`, `number`, `method`, `selection`, `flash`, `unlit`, and `signal`, the scale charts use from quiet to loud, as 2 to 7 colours.
 
 A mistake never stops Orpheo: an unknown key or a bad value is reported in the log with its file's name and line and skipped (the log gives each file's full path once, when it is first read), and a file that is not valid TOML is reported and ignored, so the built-in configuration stays. The reader takes standard TOML except multi-line strings, dates and times, and integers in hexadecimal, octal or binary.
@@ -202,7 +203,7 @@ A mistake never stops Orpheo: an unknown key or a bad value is reported in the l
 | F4 | Enter or leave the layout mode (see [Layout mode](#layout-mode)) |
 | Ctrl+R | Read the configuration files again |
 | F6 | Edit your `config.toml`, then the workspace's `orpheo.toml` |
-| Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it |
+| Enter | Outside the editor: open the selected file, zoom into the focused pattern, or edit it. Opening a file or zooming into a pattern puts you in its code |
 | Esc | In the editor: clear the selection, or leave the editor when there is none. Elsewhere: zoom out a level |
 | Left, Right (outside the editor), or Alt+Left, Alt+Right | Previous or next pattern |
 | M (outside the editor), or Alt+M | Mute or unmute the focused pattern: rewrites its `_` marker and evaluates again |
@@ -220,7 +221,7 @@ A mistake never stops Orpheo: an unknown key or a bad value is reported in the l
 | Mouse click, drag, wheel | Focus a panel; in the editor, place the caret, select and scroll |
 | Ctrl+Q, or Ctrl+C | Quit |
 
-Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are, as your configuration binds them (see `[keys]` in [Configuration](#configuration)). Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
+Ctrl+Enter and Ctrl+. reach Orpheo as themselves only in terminals with the kitty keyboard protocol (kitty, WezTerm, foot, Ghostty and others) and in the Windows console. Elsewhere they arrive as a plain Enter and a plain dot, so use Alt+Enter, F5 and Alt+. instead. Every action has a key that works without that protocol. The bottom line shows the keys that apply where you are, as your configuration binds them (see `[keys]` in [Configuration](#configuration)). When they do not all fit, it shows them a page at a time, most used first, and names the key for the next page: ? outside the editor, F1 anywhere. Orpheo asks before quitting when any open file has unsaved changes, and y saves them all.
 
 The screen redraws about 30 times a second while a file it shows is playing, and not at all otherwise.
 

@@ -222,6 +222,30 @@ fn main() {
     assert(!model.arrange_changed && shows(model, "start here"));
     let wide = check::screen(model, 220, 45);
     assert(check::has(wide[..], "hide/pin: Pattern level"));
+    // At 80 columns the hints page: the first page has the most used, ? turns to the next, and Esc done stays.
+    fn bottom(width: i32, height: i32) -> u8[>..] {
+        let screen = check::screen(model, width, height);
+        var at = screen.len - 1;
+        while at > 0 && screen[at - 1] != '\n' { at -= 1; }
+        var out: u8[>..] = [];
+        out.append(screen[at..]);
+        return out;
+    }
+    let page1 = bottom(80, 24);
+    assert(check::has(page1[..], "select") && check::has(page1[..], "? more 1/") && check::has(page1[..], "Esc done"));
+    assert(!check::has(page1[..], "outer"));
+    var seen_outer = false;
+    for i in 4 {
+        check::press(model, host, check::char('?'));
+        let page = bottom(80, 24);
+        assert(check::has(page[..], "Esc done"));
+        if check::has(page[..], "a outer") { seen_outer = true; }
+    }
+    assert(seen_outer);
+    // Leaving the mode starts the next hint line at its first page.
+    check::press(model, host, check::escape());
+    check::press(model, host, check::function(4));
+    assert(model.hint_page == 0);
     check::press(model, host, check::char('t'));
     assert(check::log_has(model, "the file level now starts in 'Deck'"));
     assert(check::log_has(model, "saved the start layouts to "));

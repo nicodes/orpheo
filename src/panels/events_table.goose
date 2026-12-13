@@ -4,9 +4,14 @@ import loon;
 import math;
 import std;
 
-// The events in the engine's window, one per line: when (in cycles from the start of the current cycle, which the
-// first row names), which pattern, what it plays and its named parameters. The ones sounding now are marked ▶ and
-// drawn in the accent colour; where none is, a "now" row stands between the events before and after the playhead.
+// The events in the engine's window, one per line: when (in cycles from the start of the current cycle), which
+// pattern, what it plays and its named parameters. The ones sounding now are marked ▶ and drawn in the accent colour.
+// The rows go to events first; by the body's height:
+//   5 rows or more  a title row naming the cycle, the column header, the events, and a "now" row between the events
+//                   before and after the playhead when none is sounding;
+//   2 to 4 rows     the header, with the cycle and the playhead folded into it, then the events;
+//   1 row           one event.
+// Every row is cut to the width with an ellipsis.
 
 fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
@@ -14,25 +19,46 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
     let s = model.sessions[ctx.session];
     let f = s.frame;
     let base = floor(f.cycle);
-    var title: u8[>..] = [];
-    format(title, "cycle ", base as! i64, " · times in cycles from its start · ▶ now");
-    put(frame, body, 0, title[..], style_dim(theme));
-    put(frame, body, 1, "  start end   pattern  plays    params", style_dim(theme));
-    var row = 2;
+    let width: i64 = body.width;
+    let titled = body.height >= 5;
+    let headed = body.height >= 2;
+    fn row_text(row: i64, text: const u8[:], style: loon::Style) {
+        let fitted = fit_text(text, width);
+        put(frame, body, row, fitted[..], style);
+    }
+    var row = 0;
+    if titled {
+        var title: u8[>..] = [];
+        format(title, "cycle ", base as! i64, " · times in cycles from its start · ▶ now");
+        row_text(0, title[..], style_dim(theme));
+        row = 1;
+    }
+    if headed {
+        var header: u8[>..] = [];
+        header.append("  start end   pattern  plays    params");
+        if !titled { format(header, "  · cycle ", base as! i64, ", now ", fixed_text(f.cycle - base, 2)[..]); }
+        row_text(row, header[..], style_dim(theme));
+        row += 1;
+    }
+    let first_event_row = row;
     var sounding = false;
     for e in f.events {
         if panel_event(ctx, e) && f.running && e.start <= f.cycle && f.cycle < e.end { sounding = true; }
     }
-    var placed = sounding || !f.running;
+    // The "now" row only where there is room for it; otherwise the header says where the playhead is.
+    var placed = sounding || !f.running || !titled;
+    fn now_row() {
+        var mark: u8[>..] = [];
+        format(mark, "▶ ", fixed_text(f.cycle - base, 2)[..], " now");
+        row_text(row, mark[..], style_accent(theme));
+        row += 1;
+        placed = true;
+    }
     for e in f.events {
         if row >= body.height { break; }
         if !panel_event(ctx, e) { continue; }
         if !placed && e.start > f.cycle {
-            var mark: u8[>..] = [];
-            format(mark, "▶ ", fixed_text(f.cycle - base, 2)[..], " now");
-            put(frame, body, row, mark[..], style_accent(theme));
-            row += 1;
-            placed = true;
+            now_row();
             if row >= body.height { break; }
         }
         let now = f.running && e.start <= f.cycle && f.cycle < e.end;
@@ -53,14 +79,13 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
         line.append(plays[..]);
         pad_with(line, plays.len, 9);
         for p in e.params { format(line, param_name(p.param), "=", fixed_text(p.value, 2)[..], " "); }
-        put(frame, body, row, line[..], if now { style_accent(theme) } else { style_text(theme) });
+        row_text(row, line[..], if now { style_accent(theme) } else { style_text(theme) });
         row += 1;
     }
-    if row == 2 { put(frame, body, 2, "  no events in this window", style_dim(theme)); row += 1; }
-    // After the last event: the playhead is past every event shown.
-    if !placed && row < body.height {
-        var mark: u8[>..] = [];
-        format(mark, "▶ ", fixed_text(f.cycle - base, 2)[..], " now");
-        put(frame, body, row, mark[..], style_accent(theme));
+    if row == first_event_row {
+        if row < body.height { row_text(row, "  no events in this window", style_dim(theme)); }
+        row += 1;
     }
+    // After the last event: the playhead is past every event shown.
+    if !placed && row < body.height { now_row(); }
 }

@@ -198,13 +198,13 @@ class Strudel(Journeys):
             terminal.send('\r')
             terminal.contains('Level · pattern $1', 10)
             loud = self.median_db(terminal, '$1')
+            terminal.send(ESCAPE)  # the pattern's code has the keys; Esc leaves it for the panels
             terminal.send('\x1b[C')  # Right: the next pattern
             terminal.contains('Level · pattern bass', 10)
             quiet = self.median_db(terminal, 'bass')
             print(f'pattern levels: $1 {loud} dB, bass {quiet} dB', file=sys.stderr)
             self.assertGreaterEqual(loud - quiet, 6, f'$1 {loud} dB, bass {quiet} dB')
-            terminal.send(ESCAPE)
-            terminal.send('\r')  # back into the editor at the File level
+            terminal.send(ESCAPE)  # out to the File level
 
             # Hush stops the sound but not the engine.
             terminal.send(CTRL_DOT)
@@ -212,7 +212,7 @@ class Strudel(Journeys):
             terminal.contains('engine strudel: running', 5)
 
             # A second file plays in a page of its own; its error is reported on its line.
-            terminal.send(ESCAPE + ESCAPE)
+            terminal.send(ESCAPE)
             terminal.contains('2 files · 1 open')
             terminal.send(LEFT)
             terminal.send('\r')

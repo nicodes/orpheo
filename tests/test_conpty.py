@@ -206,6 +206,7 @@ class Console(unittest.TestCase):
                 terminal.escape()
                 terminal.send(RIGHT + '\r')
                 terminal.contains('pattern 2/3')
+                terminal.escape()  # the pattern's code has the keys: leave it, then zoom out twice
                 terminal.escape()
                 terminal.escape()
                 terminal.contains('[Files]')

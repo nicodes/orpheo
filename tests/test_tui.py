@@ -488,6 +488,10 @@ class Levels(unittest.TestCase):
             terminal.contains('Piano roll')
             terminal.contains('Parameter lpf')
             terminal.lacks('$: s("hh*4")')
+            # The pattern's code has the keys; Esc leaves it for the panels.
+            terminal.contains('Esc leave editor')
+            terminal.send(ESCAPE)
+            terminal.contains('Enter edit')
             # Right and Left move between patterns.
             terminal.send(RIGHT)
             terminal.contains('pattern 3/3')

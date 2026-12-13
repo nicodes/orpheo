@@ -188,7 +188,9 @@ fn detail_zoom_in(model: Model&) {
             }
             detail_caret_to_pattern(model, p);
             model.level = Level.Pattern;
-            detail_focus_step(model, true, true);
+            // The pattern's code has the keys, as a file's does when it opens; Esc leaves it for the panels.
+            model.focus = PanelKind.Editor;
+            detail_fix_focus(model, PanelKind.Editor);
         },
         Pattern => { model.focus = PanelKind.Editor; detail_fix_focus(model, PanelKind.Editor); },
     }
@@ -310,6 +312,7 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
         },
         ReloadConfig => { model.effects.push(Effect.ReadConfig { true }); },
         EditConfig => { edit_config(model, -1); },
+        MoreKeys => { model.hint_page += 1; },
         NextPattern => { detail_step_pattern(model, 1); },
         PreviousPattern => { detail_step_pattern(model, -1); },
         Mute => { detail_mute(model, detail_current_pattern(model)); },
@@ -706,7 +709,7 @@ fn detail_config_opened(model: Model&, part: i32, ok: bool, found: bool, text: c
     model.sessions[index].dirty = !found;
     detail_config_problems(model, part);
     detail_show_config(model);
-    log_add(model, LogLevel.Info, str(if found { "editing " } else { "new " }, path[..],
+    log_add(model, LogLevel.Info, str(if found { "editing " } else { "new " }, display_path(model, path[..])[..],
                                       if found { "" } else { ", from the defaults" },
                                       "; ", command_key(config_bindings(model.config), Command.Save)[..],
                                       " saves it and applies it, and its mistakes are marked on their lines"), index);
@@ -784,7 +787,12 @@ fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: co
     var name_at = path.len;
     while name_at > 0 && path[name_at - 1] != '/' && path[name_at - 1] != '\\' { name_at -= 1; }
     let name = path[name_at..];
-    if found && !model.config_loaded { log_add(model, LogLevel.Info, str("configuration: ", path[..])); }
+    // The whole path once, at the first reading; later lines name the file, or write the path short.
+    if !model.config_loaded && path.len > 0 && (found || part == 0) {
+        let key = command_key(config_bindings(model.config_next), Command.EditConfig);
+        log_add(model, LogLevel.Info, str("configuration: ", display_path(model, path[..], false)[..], if found { "" } else { " (not there yet; " },
+                                          if found { "" } else { key[..] }, if found { "" } else { " makes it)" }));
+    }
     if part == 0 {
         model.config_next = Config { .. };
         if found { config_read(model.config_next, text, name, notes); }
@@ -874,7 +882,15 @@ fn detail_engine(model: Model&, session: i64, event: EngineEvent, text: const u8
 
 fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
     match msg {
-        Terminal t => { detail_terminal(model, t.event, text); },
+        Terminal t => {
+            detail_terminal(model, t.event, text);
+            let context = level_bit(model.level) + (if editing(model) { 8 } else { 0 }) + (if model.arranging { 16 } else { 0 })
+                          + (if editing_config(model) { 32 } else { 0 });
+            if context != model.hint_context {
+                model.hint_context = context;
+                model.hint_page = 0;
+            }
+        },
         Engine e => { detail_engine(model, e.session, e.message, text); },
         Frame f => { if f.session >= 0 && f.session < model.sessions.len { observe_frame(model, f.session); } },
         Listed l => { detail_listed(model, l.ok, text); },
@@ -884,14 +900,14 @@ fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
         ConfigFile c => { detail_config_file(model, c.part, c.found, c.hash, text); },
         ConfigOpened c => { detail_config_opened(model, c.part, c.ok, c.found, text); },
         LayoutsWritten w => {
-            if !w.ok { log_add(model, LogLevel.Error, str("cannot write ", text, "; the layout is in use until Orpheo quits")); return; }
+            if !w.ok { log_add(model, LogLevel.Error, str("cannot write ", display_path(model, text)[..], "; the layout is in use until Orpheo quits")); return; }
             let preset = detail_preset_index(model.arrange.level, model.arrange.id[..]) >= 0;
             if model.start_written {
                 model.start_written = false;
-                log_add(model, LogLevel.Info, str("saved the start layouts to ", text, "; your config.toml is not touched"));
+                log_add(model, LogLevel.Info, str("saved the start layouts to ", display_path(model, text)[..], "; your config.toml is not touched"));
                 return;
             }
-            log_add(model, LogLevel.Info, str("saved layout '", model.arrange.name[..], "' (id ", model.arrange.id[..], ") to ", text,
+            log_add(model, LogLevel.Info, str("saved layout '", model.arrange.name[..], "' (id ", model.arrange.id[..], ") to ", display_path(model, text)[..],
                                               if preset { ", in place of the built-in one" } else { "" },
                                               "; your config.toml is not touched"));
         },

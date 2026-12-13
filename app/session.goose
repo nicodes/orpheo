@@ -166,6 +166,8 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
         model.editors.push(&e6);
         model.editors.push(&e7);
         model.config_path.append(config);
+        // The home folder, so the log can write paths under it as ~.
+        if !env("HOME", model.home) { model.home.clear(); env("USERPROFILE", model.home); }
         orpheo::start(model, directory, orpheo::kind_caps(kind));
         if note.len > 0 { orpheo::log_add(model, orpheo::LogLevel.Warning, note); }
         if edit_config { orpheo::edit_config(model, 0); }

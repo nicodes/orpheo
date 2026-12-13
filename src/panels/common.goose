@@ -29,8 +29,10 @@ fn fixed_text(value: f64, decimals: i64) -> u8[>..] {
 
 // A message in the middle of a panel, for when it has nothing to draw.
 fn panel_note(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, text: const u8[:]) {
-    let width = loon::text_width(text);
-    put(frame, body, body.height / 2, text, style_dim(theme), max(0, (body.width - width) / 2));
+    // Cut with an ellipsis where the panel is narrower than the note.
+    let fitted = fit_text(text, body.width);
+    let width = loon::text_width(fitted[..]);
+    put(frame, body, body.height / 2, fitted[..], style_dim(theme), max(0, (body.width - width) / 2));
 }
 
 // `text` in `body` from row `row` and column `column`, broken between words to the body's width.
