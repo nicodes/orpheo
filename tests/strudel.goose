@@ -754,7 +754,72 @@ fn positions() {
     assert(l5 == 2 && c5 == 2);
 }
 
+// The start-up sweep's choices, without touching a file: which names are profiles or their lock files, and which
+// profiles a sweep looks at.
+fn stale_profiles() {
+    assert(orpheo::profile_stem("browser-0123456789abcdef") == 24);
+    assert(orpheo::profile_stem("browser-0123456789abcdef.lock") == 24);
+    // Not Orpheo's: other names, upper-case or short hex, other suffixes, the old heartbeat files.
+    assert(orpheo::profile_stem("browser-0123456789ABCDEF") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcde") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdef0") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdef.beat") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdef.lockx") == 0);
+    assert(orpheo::profile_stem("Browser-0123456789abcdef") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdeg") == 0);
+    assert(orpheo::profile_stem(".orpheo-probe-0011223344556677") == 0);
+    assert(orpheo::profile_stem("") == 0);
+    // A profile with its lock file is one candidate; a lone lock file or profile is one too; this run's is never one.
+    var listing: u8[>..] = [];
+    listing.append("browser-aaaaaaaaaaaaaaaa\nbrowser-aaaaaaaaaaaaaaaa.lock\nnotes.txt\nbrowser-bbbbbbbbbbbbbbbb.lock\n");
+    listing.append("browser-cccccccccccccccc\nbrowser-dddddddddddddddd\nbrowser-dddddddddddddddd.beat\n");
+    var out: u8[>..] = [];
+    assert(orpheo::sweep_candidates(listing[..], "browser-cccccccccccccccc", 0, out) == 3);
+    assert(out[..] == "browser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\nbrowser-dddddddddddddddd\n");
+    // A sweep starts somewhere else each time and wraps round, so what it refuses cannot hide the same profiles.
+    assert(orpheo::sweep_candidates(listing[..], "", 1, out) == 4);
+    assert(out[..] == "browser-bbbbbbbbbbbbbbbb\nbrowser-cccccccccccccccc\nbrowser-dddddddddddddddd\nbrowser-aaaaaaaaaaaaaaaa\n");
+    assert(orpheo::sweep_candidates(listing[..], "", 7, out) == 4);
+    assert(out[..] == "browser-dddddddddddddddd\nbrowser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\nbrowser-cccccccccccccccc\n");
+    assert(orpheo::sweep_candidates("", "", 5, out) == 0 && out.len == 0);
+    // Tens of thousands of planted lock files: one pass, comparing each name with the one before only.
+    var many: u8[>..] = [];
+    for i in 50000 {
+        many.append("browser-");
+        var digits: u8[16] = [0; 16];
+        var v = i;
+        for k in 16 {
+            digits[15 - k] = "0123456789abcdef"[(v % 16)];
+            v = v / 16;
+        }
+        many.append(digits[..]);
+        many.append(".lock\n");
+    }
+    assert(orpheo::sweep_candidates(many[..], "", 49999, out) == 50000);
+    assert(out[..25] == "browser-000000000000c34f\n");
+    // The log line says what was removed, lone lock files included, and is empty when there is nothing to say.
+    var line: u8[>..] = [];
+    orpheo::sweep_line(line, "X", orpheo::SweepCount { .. });
+    assert(line.len == 0);
+    var lone = orpheo::SweepCount { .. };
+    lone.lone = 3;
+    orpheo::sweep_line(line, "X", lone);
+    assert(line[..] == "stale browser profiles in X: 0 removed, 3 lone lock files removed");
+    orpheo::sweep_line(line, "X", orpheo::SweepCount { 1, 0, 1, 2, 4, 5 });
+    assert(line[..] == str("stale browser profiles in X: 1 removed, 1 partly removed (the next start goes on), ",
+                           "2 in use by another Orpheo, 5 left for the next start, 4 not touched (not a profile folder ",
+                           "of yours)")[..]);
+    // What the sweep found is said to every session waiting on the browser.
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    messages.clear();
+    orpheo::strudel_note(orpheo::strudel_browser, orpheo::LogLevel.Info, "stale browser profiles in X: 1 removed",
+                         messages, texts);
+    assert(said()[..] == "0 info stale browser profiles in X: 1 removed\n");
+}
+
 fn main() {
+    stale_profiles();
     starts_and_plays();
     telemetry();
     controls_and_errors();
