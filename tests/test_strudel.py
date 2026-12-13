@@ -167,10 +167,12 @@ class Strudel(Journeys):
             print(f'\nstart to ready: {time.monotonic() - started:.2f} s', file=sys.stderr)
             self.assertTrue(self.browser_pids(), 'no browser process uses the private profile')
             # The profile is the browser's own making, private to the user.
+            # Beside it is its lock file, held for the run so that no other Orpheo's sweep removes it.
             names = self.profiles()
-            self.assertEqual(len(names), 1, names)
+            self.assertEqual(len(names), 2, names)
             profile = self.temp / names[0]
             self.assertRegex(names[0], r'^browser-[0-9a-f]{16}$')
+            self.assertEqual(names[1], names[0] + '.lock')
             self.assertEqual(stat.S_IMODE(profile.stat().st_mode) & 0o077, 0, oct(profile.stat().st_mode))
 
             # Evaluate: the sound plays, the clock runs and the analyser hears it.
@@ -375,13 +377,17 @@ class Profiles(Journeys):
         return self.stand_in('browser', f'echo $$ >> "{started}"\nexec cat <&3 >/dev/null\n')
 
     def start_waiting(self, terminal, started):
+        # Wait for this start's own line: an earlier stand-in may have written its own already.
+        before = len(started.read_text().split()) if started.exists() else 0
         terminal.contains('live.strudel')
         terminal.send(DOWN + '\r')
         terminal.contains('engine strudel: starting', 10)
         end = time.monotonic() + 10
-        while time.monotonic() < end and not (started.exists() and started.read_text().strip()):
+        while time.monotonic() < end and not (started.exists() and len(started.read_text().split()) > before):
             terminal.pump()
-        return int(started.read_text().split()[-1])
+        pids = started.read_text().split()
+        self.assertGreater(len(pids), before, 'the stand-in browser did not start')
+        return int(pids[-1])
 
     def planted(self, cache):
         """A stale-looking profile in `cache`/orpheo that is a link to another folder (here a scratch one), as someone
@@ -490,7 +496,8 @@ class Profiles(Journeys):
                 self.assertTrue(set(mine) <= set(both), 'the second Orpheo removed the first one\'s profile')
                 second.send(F3 + F3)
                 second.contains('layout: Plain', 5)
-                second.contains('1 in use by another Orpheo', 5)
+                # The line can wrap after 'in use by' where the cache path is long (macOS).
+                second.contains('0 removed, 1 in use by', 5)
                 second.send(CTRL_Q)
                 second.restored()
             self.assertEqual(self.profiles(), mine)
