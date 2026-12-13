@@ -302,7 +302,7 @@ fn view_area(model: const Model&) -> loon::Rect {
 
 // Solves the current view: its layout, else the level's plain layout. False when not even that fits.
 // At the File level the code comes first: in the first built-in layout (Stage), panels other than the code and the top strip are left
-// out, lowest priority first, until the code is as tall as the view less 8 rows (up to 18) and three fifths of
+// out, lowest on screen first, until the code is as tall as the view less 8 rows (up to 18) and three fifths of
 // its width (up to 64 columns). So a 120x30 terminal shows the code, one column of visuals and the top strip.
 fn solve_view(model: const Model&, out: Placement&) -> bool {
     let area = view_area(model);
@@ -325,7 +325,12 @@ fn solve_view(model: const Model&, out: Placement&) -> bool {
         for i in out.leaves.len {
             let kind = out.leaves[i].panel;
             if kind == PanelKind.Editor || kind == PanelKind.Tempo || kind == PanelKind.BeatBar { continue; }
-            if victim < 0 || panel_info(kind).priority < panel_info(out.leaves[victim].panel).priority { victim = i; }
+            // The lowest on screen goes first (the row under the code, then what is under the visual beside it),
+            // and of those the least important.
+            if victim < 0 { victim = i; continue; }
+            let a = out.leaves[i].rect;
+            let b = out.leaves[victim].rect;
+            if a.y > b.y || (a.y == b.y && panel_info(kind).priority < panel_info(out.leaves[victim].panel).priority) { victim = i; }
         }
         if victim < 0 { return true; }
         var trial = Placement { .. };

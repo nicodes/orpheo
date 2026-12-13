@@ -209,7 +209,7 @@ def journey(shots, send, top_has):
     send(RIGHT)
     send(RIGHT)
     send('\r')
-    shots.wait('pattern 3/')
+    shots.wait('pattern 3 of')
     shots.take('4-pattern-playing', 3.0)
     send(F1_KEY)
     shots.take('5-help', 1.0)

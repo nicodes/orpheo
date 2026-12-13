@@ -89,7 +89,7 @@ def pattern_db(display, name):
     """The focused pattern's own peak from the Level panel at the Pattern level, in dB (None when not shown)."""
     if not re.search(f'LEVEL[^\n]*pattern {re.escape(name)}', display):
         return None
-    match = re.search(r'(?m)^\s*P [^\n]*?(-?\d+) dB', display)
+    match = re.search(r'(?:^|\s)P [\u2580-\u259f ]*(-?\d+) dB', display)
     return int(match[1]) if match else None
 
 

@@ -61,7 +61,7 @@ class CommandLine(unittest.TestCase):
         if tomllib:
             # Any TOML reader reads it, not only Orpheo's.
             data = tomllib.loads(done.stdout)
-            self.assertEqual(data['start']['file'], 'deck')
+            self.assertEqual(data['start']['file'], 'stage')
             self.assertEqual(len(data['theme']['signal']), 7)
             self.assertEqual({layout['level'] for layout in data['layout']}, {'workspace', 'file', 'pattern'})
         self.assertIn('--config PATH', run_cli('--help').stdout)

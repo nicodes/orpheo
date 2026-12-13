@@ -127,7 +127,7 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
 }
 
 // A small level meter at the end of each pattern's first line (mockup F), where the line leaves room for it: how
-// much the pattern is playing now, in the signal colours; nothing for a muted pattern or one that is quiet.
+// loud the pattern is now, in the signal colours; nothing for a muted pattern or one that is quiet.
 let PATTERN_METER = 10;
 
 fn detail_pattern_meters(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64) {
@@ -139,7 +139,14 @@ fn detail_pattern_meters(model: const Model&, frame: loon::Frame&, editor: const
     for p in s.patterns {
         let line = p.span.first_line - 1;
         if line < first || line >= end || p.span.muted { continue; }
-        let level = clamp(p.traits.activity, 0.0, 1.0);
+        // Its own peak from the engine's tap for it, on a 48 dB scale; how busy it is where the engine has no taps.
+        var level = clamp(p.traits.activity, 0.0, 1.0);
+        if s.caps.telemetry.pattern_audio {
+            level = 0.0;
+            for tap in s.frame.taps {
+                if tap.pattern_line == p.eval_line as i32 { level = clamp((decibels(tap.peak) + 48.0) / 48.0, 0.0, 1.0) as f32; }
+            }
+        }
         if level < 0.02 { continue; }
         let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
         if view.x + width - editor.scroll_x + 3 > x { continue; }
