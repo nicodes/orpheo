@@ -782,12 +782,17 @@ fn stale_profiles() {
     assert(orpheo::sweep_candidates(listing[..], "", 7, out) == 4);
     assert(out[..] == "browser-dddddddddddddddd\nbrowser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\nbrowser-cccccccccccccccc\n");
     assert(orpheo::sweep_candidates("", "", 5, out) == 0 && out.len == 0);
-    // Tens of thousands of planted lock files: one pass, comparing each name with the one before only.
+    // In whatever order the folder lists them (a bounded listing is never sorted): the same candidates.
+    let shuffled = str("browser-dddddddddddddddd.beat\nbrowser-bbbbbbbbbbbbbbbb.lock\nbrowser-aaaaaaaaaaaaaaaa.lock\n",
+                       "browser-dddddddddddddddd\nbrowser-cccccccccccccccc\nnotes.txt\nbrowser-aaaaaaaaaaaaaaaa\n");
+    assert(orpheo::sweep_candidates(shuffled[..], "", 1, out) == 4);
+    assert(out[..] == "browser-bbbbbbbbbbbbbbbb\nbrowser-cccccccccccccccc\nbrowser-dddddddddddddddd\nbrowser-aaaaaaaaaaaaaaaa\n");
+    // Tens of thousands of planted lock files, listed backwards: sorted once.
     var many: u8[>..] = [];
     for i in 50000 {
         many.append("browser-");
         var digits: u8[16] = [0; 16];
-        var v = i;
+        var v = 49999 - i;
         for k in 16 {
             digits[15 - k] = "0123456789abcdef"[(v % 16)];
             v = v / 16;
@@ -805,6 +810,10 @@ fn stale_profiles() {
     lone.lone = 3;
     orpheo::sweep_line(line, "X", lone);
     assert(line[..] == "stale browser profiles in X: 0 removed, 3 lone lock files removed");
+    var cut = orpheo::SweepCount { .. };
+    cut.unlisted = true;
+    orpheo::sweep_line(line, "X", cut);
+    assert(line[..] == "stale browser profiles in X: 0 removed, the rest of the folder not listed (the next start goes on)");
     orpheo::sweep_line(line, "X", orpheo::SweepCount { 1, 0, 1, 2, 4, 5 });
     assert(line[..] == str("stale browser profiles in X: 1 removed, 1 partly removed (the next start goes on), ",
                            "2 in use by another Orpheo, 5 left for the next start, 4 not touched (not a profile folder ",

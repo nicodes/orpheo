@@ -30,7 +30,7 @@ class Terminal:
     """Orpheo in a pseudo-terminal, behind tests/pty_session.py, which reports its exit status and whether it put
     the terminal's modes back. These journeys run on the null engine, whatever browser the machine has."""
 
-    def __init__(self, *args, cwd, columns=80, rows=24, engine='null', config_home=None):
+    def __init__(self, *args, cwd, columns=80, rows=24, engine='null', config_home=None, user_namespace=False):
         self.master, self.slave = pty.openpty()
         self.screen = pyte.Screen(columns, rows)
         self.stream = pyte.Stream(self.screen)
@@ -40,6 +40,10 @@ class Terminal:
         self.resize(columns, rows)
 
         def attach_terminal():
+            if user_namespace:
+                # A user namespace without a mapping, as some sandboxes run programs: the process's user is then the
+                # overflow user, who seems to own every file.
+                os.unshare(os.CLONE_NEWUSER)
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 

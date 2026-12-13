@@ -90,56 +90,67 @@ fn profile_stem(name: const u8[:]) -> i64 {
     return n;
 }
 
-// The profiles a sweep looks at, from a listing of the profiles folder (names separated by newlines, sorted as
-// `list_dir` gives them, so that a profile and its lock file are next to each other): each profile name once, whether
-// the listing had the profile, its lock file or both, never `own` (this run's profile, if any). They go into `out`,
-// newline-separated, starting at the `start`-th of them (modulo their number, `start` >= 0) and wrapping round, so that
-// entries a sweep refuses do not stand in front of the same others at every start. Returns how many. Linear in the
-// length of the listing: only the previous name is compared.
+// The profiles a sweep looks at, from a listing of the profiles folder (names separated by newlines, in any order):
+// each profile name once, whether the listing had the profile, its lock file or both, never `own` (this run's profile,
+// if any). They go into `out`, newline-separated and sorted, starting at the `start`-th of them (modulo their number,
+// `start` >= 0) and wrapping round, so that entries a sweep refuses do not stand in front of the same others at every
+// start. Returns how many. Names are sorted by the number their 16 hex digits spell: O(n log n) in their number.
 fn sweep_candidates(listing: const u8[:], own: const u8[:], start: i64, out: u8[>..]&) -> i64 {
     out.clear();
-    var all:  u8[>..] = [];
-    var last: u8[>..] = [];
-    var n = 0;
+    var keys: u64[>..] = [];
     each_split(listing, '\n') {
         let k = profile_stem(it);
-        if k > 0 && it[..k] != own && it[..k] != last[..] {
-            last.clear();
-            last.append(it[..k]);
-            all.append(it[..k]);
-            all.push('\n');
-            n += 1;
+        if k > 0 && it[..k] != own {
+            var v: u64 = 0;
+            for c in it[PROFILE_PREFIX.len..k] { v = v * 16 + (if c <= '9' { c - '0' } else { c - 'a' + 10 }); }
+            keys.push(v);
         }
     };
+    sort(keys[..]);
+    var n = 0;
+    for i in keys.len {
+        if i == 0 || keys[i] != keys[i - 1] {
+            keys[n] = keys[i];
+            n += 1;
+        }
+    }
     if n == 0 { return 0; }
-    // Every candidate is the same length: the prefix, 16 hex digits and the newline.
-    let width = PROFILE_PREFIX.len + 17;
-    let first = (start % n) * width;
-    out.append(all[first..]);
-    out.append(all[..first]);
+    let first = start % n;
+    let digits = "0123456789abcdef";
+    for j in n {
+        let v = keys[(first + j) % n];
+        out.append(PROFILE_PREFIX);
+        for d in 16 { out.push(digits[((v >> (4 * (15 - d))) & 15) as i64]); }
+        out.push('\n');
+    }
     return n;
 }
 
 // What a sweep did, for its log line.
 struct SweepCount {
-    removed: i64 = 0,   // stale profiles removed, with their lock files
-    lone:    i64 = 0,   // lock files without a profile, removed
-    partly:  i64 = 0,   // profiles partly removed in the time there was; the next start goes on
-    held:    i64 = 0,   // profiles whose lock another Orpheo holds, not touched
-    refused: i64 = 0,   // entries with a profile's name that are not a profile folder of the user's, not touched
-    unseen:  i64 = 0,   // profiles not reached in the time or the number allowed, left for the next start
+    removed:  i64  = 0, // stale profiles removed, with their lock files
+    lone:     i64  = 0, // lock files without a profile, removed
+    partly:   i64  = 0, // profiles partly removed in the time there was; the next start goes on
+    held:     i64  = 0, // profiles whose lock another Orpheo holds, not touched
+    refused:  i64  = 0, // entries with a profile's name that are not a profile folder of the user's, not touched
+    unseen:   i64  = 0, // profiles not reached in the time or the number allowed, left for the next start
+    unlisted: bool = false, // the folder was not listed to its end (time ran out, or a read failed): the rest waits
 }
 
 // The sweep's log line for `cache` into `out`, or nothing when there is nothing to say.
 fn sweep_line(out: u8[>..]&, cache: const u8[:], c: SweepCount) {
     out.clear();
-    if c.removed == 0 && c.lone == 0 && c.partly == 0 && c.held == 0 && c.refused == 0 && c.unseen == 0 { return; }
+    if c.removed == 0 && c.lone == 0 && c.partly == 0 && c.held == 0 && c.refused == 0 && c.unseen == 0
+        && !c.unlisted {
+        return;
+    }
     format(out, "stale browser profiles in ", cache, ": ", c.removed, " removed");
     if c.lone > 0 { format(out, ", ", c.lone, " lone lock files removed"); }
     if c.partly > 0 { format(out, ", ", c.partly, " partly removed (the next start goes on)"); }
     if c.held > 0 { format(out, ", ", c.held, " in use by another Orpheo"); }
     if c.unseen > 0 { format(out, ", ", c.unseen, " left for the next start"); }
     if c.refused > 0 { format(out, ", ", c.refused, " not touched (not a profile folder of yours)"); }
+    if c.unlisted { out.append(", the rest of the folder not listed (the next start goes on)"); }
 }
 
 fn cache_places() -> const CachePlace[:] { return detail_CACHE_PLACES[..]; }

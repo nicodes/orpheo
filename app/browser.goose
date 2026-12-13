@@ -113,50 +113,126 @@ fn detail_absolute(path: const u8[:]) -> bool {
 
 // The per-user folder for profiles: the first of `orpheo::cache_places` that applies, made if missing. False, with
 // `why`, when there is none; the shared temporary folder is never used, since other users can write there.
-fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
+//
+// Someone else who can write to the profiles folder, or to a folder above it, could delete a lock file this run
+// holds, so that another Orpheo removes a live profile, or rename a profile away and put a folder of theirs in its
+// place. So every folder on the way down from the place's root (HOME, XDG_CACHE_HOME or LOCALAPPDATA, the root
+// itself included) that Orpheo did not just make must be the user's alone (`aukio::path_owner`): one that others may
+// write to, or that another user owns, is refused with a way to fix it, and so is a link anywhere on the way (where it
+// leads is not checked). Where ownership cannot be established (a network or Windows drive, a FUSE file system, a
+// sandbox), Orpheo goes on and `note` says so once. The folders Orpheo makes are made private to the user
+// (`aukio::create_private_dir`). Not checked: the folders above the root. A root under a folder other users can write
+// (a non-sticky shared folder) can still be renamed away with everything in it; the guide says so.
+fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&) -> bool {
     out.clear();
+    note.clear();
     var root: u8[>..] = [];
     var path: u8[>..] = [];
     for place in orpheo::cache_places() {
         root.clear();
         if !env(place.root, root) || !detail_absolute(root[..]) { continue; }
-        while root.len > 1 && detail_separator(root[root.len - 1]) { root.resize(root.len - 1); }
-        if place.own_root { make_dir(root[..]); }
-        if place.needs.len > 0 {
-            path.clear();
-            format(path, root[..], place.needs);
-            if !is_dir(path[..]) { continue; }
+        // `dir/`, `dir//` and `dir/.` name `dir`; a root ending in `..` names a folder only through the one before it.
+        var trimmed = true;
+        while trimmed {
+            trimmed = false;
+            while root.len > 1 && detail_separator(root[root.len - 1]) { root.resize(root.len - 1); }
+            if root.len > 2 && root[root.len - 1] == '.' && detail_separator(root[root.len - 2]) {
+                root.resize(root.len - 1);
+                trimmed = true;
+            }
         }
-        if place.make.len > 0 {
-            path.clear();
-            format(path, root[..], place.make);
-            make_dir(path[..]);
+        if root.len >= 3 && root[root.len - 1] == '.' && root[root.len - 2] == '.' && detail_separator(root[root.len - 3]) {
+            format(why, place.root, " is ", root[..], ", which ends in ..; set it to the folder itself");
+            return false;
         }
         path.clear();
-        format(path, root[..], place.path);
-        // Made private to the user; one that is already there must be a folder, never a link to somewhere else.
-        let made = aukio::create_private_dir(path[..]);
-        if made.err == aukio::Err.Ok {
-            out.append(path[..]);
-            return true;
+        path.append(root[..]);
+        var made = false;
+        if place.own_root { made = aukio::create_private_dir(path[..]).err == aukio::Err.Ok; }
+        if !made {
+            let v = detail_trust(path[..], false, why, note);
+            if v == detail_REFUSED { return false; }
+            if v == detail_MISSING { continue; }
         }
-        if made.existed {
-            let kind = aukio::path_kind(path[..]).kind;
-            if kind == aukio::PathKind.Folder {
-                out.append(path[..]);
-                return true;
+        // Down the place's path a component at a time: the ones before `make` must already be there (`needs`), the
+        // one `make` names and the last are made when missing; each one that was already there is checked.
+        var at = 0;
+        var skip = false;
+        while at < place.path.len && !skip {
+            var end = at + 1;
+            while end < place.path.len && !detail_separator(place.path[end]) { end += 1; }
+            path.append(place.path[at..end]);
+            at = end;
+            let last = at >= place.path.len;
+            let mine = last || (place.make.len > 0 && place.make.len == path.len - root.len);
+            var fresh = false;
+            if mine {
+                let c = aukio::create_private_dir(path[..]);
+                fresh = c.err == aukio::Err.Ok;
+                if !fresh && !c.existed {
+                    format(why, "the folder for the browser's private profile, ", path[..], ", could not be made");
+                    return false;
+                }
             }
-            if kind == aukio::PathKind.Link {
-                format(why, "the folder for the browser's private profile, ", path[..],
-                       ", is a link; Orpheo uses only a folder of its own there");
-                return false;
+            if !fresh {
+                let v = detail_trust(path[..], last, why, note);
+                if v == detail_REFUSED { return false; }
+                if v == detail_MISSING { skip = true; }
             }
         }
-        format(why, "the folder for the browser's private profile, ", path[..], ", could not be made");
-        return false;
+        if skip { continue; }
+        out.append(path[..]);
+        return true;
     }
     why.append("no folder of your own was found for the browser's private profile (set XDG_CACHE_HOME or HOME to an absolute path)");
     return false;
+}
+
+// What `detail_trust` found.
+let detail_TRUSTED = 0;
+let detail_MISSING = 1;
+let detail_REFUSED = 2;
+
+// Whether the existing folder at `path` on the way to the profiles may be used: TRUSTED when it is the user's alone
+// (or that cannot be established: then `note` says so, once), MISSING when nothing is there, REFUSED with `why`
+// otherwise. A link is refused wherever it is, the root included: the paths below it would lead wherever it points,
+// which is not checked (the standard library cannot resolve a link), so the user names the real folder instead.
+fn detail_trust(path: const u8[:], last: bool, why: u8[>..]&, note: u8[>..]&) -> i64 {
+    let o = aukio::path_owner(path);
+    if o.err != aukio::Err.Ok {
+        format(why, "Orpheo could not check ", path, ", on the way to the browser's private profile (", o.err, ")");
+        return detail_REFUSED;
+    }
+    if o.kind == aukio::PathKind.Missing { return detail_MISSING; }
+    if o.kind == aukio::PathKind.Link && last {
+        format(why, "the folder for the browser's private profile, ", path, ", is a link; Orpheo uses only a folder of its own there");
+        return detail_REFUSED;
+    }
+    if o.kind == aukio::PathKind.Link {
+        format(why, path, ", on the way to the browser's private profile, is a link, and Orpheo does not check where a ",
+               "link leads; set XDG_CACHE_HOME to the real folder it points to");
+        return detail_REFUSED;
+    }
+    if o.kind != aukio::PathKind.Folder {
+        format(why, path, ", on the way to the browser's private profile, is not a folder");
+        return detail_REFUSED;
+    }
+    if o.owner == aukio::Owner.Shared {
+        format(why, "others can write to ", path, ", on the way to the browser's private profile, so they could ",
+               "remove or replace it; make it writable by you alone (on Linux and macOS chmod go-w, and no access-list ",
+               "entries that let others write), or set XDG_CACHE_HOME to a folder of your own");
+        return detail_REFUSED;
+    }
+    if o.owner == aukio::Owner.Other {
+        format(why, path, ", on the way to the browser's private profile, belongs to another user; set ",
+               "XDG_CACHE_HOME to a folder of your own");
+        return detail_REFUSED;
+    }
+    if o.owner == aukio::Owner.Unknown && note.len == 0 {
+        format(note, "Orpheo could not establish that ", path, " is private to you (a network, Windows or FUSE ",
+               "drive, or a sandbox), and uses it anyway");
+    }
+    return detail_TRUSTED;
 }
 
 // Removes the profile at `profile` (inside the profiles folder) with everything in it, never following a link and
@@ -178,7 +254,8 @@ fn detail_remove_tree(profile: const u8[:], step: i64, until: i64) -> bool {
 // Removes profiles that Orpheos which are no longer running left in `cache` (a crash, kill -9, a power cut): each
 // profile whose lock file this run can lock is removed, then its lock file. A profile whose lock another Orpheo holds
 // is never touched, nor is anything that is not a folder (a link is refused by its kind, whether or not its lock can
-// be taken), nor anything outside `cache`. Bounded by `orpheo::SWEEP_BUDGET_MS` from before the listing, and by
+// be taken), nor anything outside `cache`. Bounded by `orpheo::SWEEP_BUDGET_MS` from before the listing (read a bounded
+// piece at a time with `aukio::read_folder`, inside the budget), and by
 // `orpheo::SWEEP_MOST_PROFILES` locks tried; refused entries count only towards the time. It starts at a random
 // candidate, so that what it cannot remove does not hide the same profiles at every start, and a profile it removed
 // only in part keeps its (unlocked) lock file and is gone on with at a later start. Returns the line to log, empty when
@@ -186,22 +263,52 @@ fn detail_remove_tree(profile: const u8[:], step: i64, until: i64) -> bool {
 fn detail_sweep(cache: const u8[:], out: u8[>..]&) {
     out.clear();
     let until = aukio::now() + orpheo::SWEEP_BUDGET_MS * 1000000;
-    var names: u8[>..] = [];
-    if !list_dir(cache, names) {
+    let opened = aukio::open_folder(cache);
+    if opened.err != aukio::Err.Ok {
         // A folder the user may write in but not read (mode 0300, say): no sweep, and this run's own profile cannot be
         // removed at quit either.
         format(out, "the folder for the browser's private profiles, ", cache, ", cannot be read, so profiles left in ",
                "it are never removed (give yourself read permission on it)");
         return;
     }
+    // The listing, one bounded read at a time inside the budget; only names that look like a profile or its lock
+    // file are kept.
+    var folder = opened.folder;
+    var names:  u8[>..]  = [];
+    var read:   u8[>..]  = [];
+    var bounds: i64[>..] = [];
+    var listed = false;
+    loop {
+        read.clear();
+        bounds.clear();
+        let l = aukio::read_folder(folder, read, bounds);
+        for k in l.names {
+            let name = read[bounds[2 * k]..bounds[2 * k + 1]];
+            if orpheo::profile_stem(name) > 0 {
+                names.append(name);
+                names.push('\n');
+            }
+        }
+        if l.err != aukio::Err.Ok { break; }
+        if l.ended {
+            listed = true;
+            break;
+        }
+        if aukio::now() >= until { break; }
+    }
+    aukio::close_folder(folder);
     var random: u8[4] = [0; 4];
     random_bytes(random[..]);
     var start = 0;
     for b in random { start = start * 256 + b; }
     var stems: u8[>..] = [];
     let found = orpheo::sweep_candidates(names[..], "", start, stems);
-    if found == 0 { return; }
     var c = orpheo::SweepCount { .. };
+    c.unlisted = !listed;
+    if found == 0 {
+        orpheo::sweep_line(out, cache, c);
+        return;
+    }
     var tried = 0;
     var profile:   u8[>..] = [];
     var lock_path: u8[>..] = [];
@@ -288,10 +395,14 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
         detail_fail(host, "no browser was found; name one with --browser PATH or ORPHEO_BROWSER=PATH");
         return;
     }
-    var why: u8[>..] = [];
-    if !detail_cache_folder(detail_cache, why) {
+    var why:  u8[>..] = [];
+    var note: u8[>..] = [];
+    if !detail_cache_folder(detail_cache, why, note) {
         detail_fail(host, why[..]);
         return;
+    }
+    if note.len > 0 {
+        orpheo::strudel_note(orpheo::strudel_browser, orpheo::LogLevel.Warning, note[..], host.inbox, host.inbox_text);
     }
     if !detail_swept {
         // Once per run, before this run's own profile exists: profiles left by Orpheos that are gone.
