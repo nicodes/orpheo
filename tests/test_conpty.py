@@ -228,5 +228,33 @@ class Console(unittest.TestCase):
                 terminal.close()
 
 
+    def test_the_default_cache_place_starts_without_a_warning(self):
+        # The Strudel engine's browser profiles go in %LOCALAPPDATA%\orpheo, checked from the drive's root down: C:\
+        # is the system's, sticky, with C:\Users the system's alone below it. No warning and no refusal on the way. A
+        # stand-in browser (findstr, which exits at once) is enough to get past the walk.
+        with tempfile.TemporaryDirectory(prefix='orpheo-conpty-') as folder:
+            workspace(Path(folder))
+            env = dict(os.environ)
+            env.pop('XDG_CACHE_HOME', None)
+            env['ORPHEO_BROWSER'] = os.path.join(os.environ.get('SystemRoot', 'C:\\Windows'), 'System32', 'findstr.exe')
+            terminal = ConPty(f'"{BINARY}" --engine strudel "{folder}"', 160, 40, env)
+            try:
+                terminal.contains('a.strudel')
+                terminal.send('\r')
+                terminal.send(F3 + F3)
+                terminal.contains('layout: Plain')
+                terminal.contains('the browser exited with status', 60)
+                shown = terminal.display()
+                for text in ('could not establish', 'refused', 'belongs to', 'others can write', 'is a link'):
+                    self.assertNotIn(text, shown)
+                self.assertTrue(Path(os.environ['LOCALAPPDATA'], 'orpheo').is_dir())
+                terminal.send(CTRL_Q)
+                end = time.monotonic() + 30
+                while terminal.alive() and time.monotonic() < end:
+                    time.sleep(0.1)
+            finally:
+                terminal.close()
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -401,7 +401,7 @@ class Profiles(Journeys):
         (cache / 'orpheo' / 'browser-0123456789abcdef.beat').write_text('1')
         return victim, sorted(str(p.relative_to(victim)) for p in victim.rglob('*'))
 
-    def start_and_quit(self, failed_line, *more_lines, **options):
+    def start_and_quit(self, failed_line, *more_lines, absent=(), once=(), **options):
         # A browser that exits at once: Orpheo goes through finding the folder and starting the browser.
         self.environment['ORPHEO_BROWSER'] = str(self.stand_in('browser', 'exit 1\n'))
         with self.terminal(**options) as terminal:
@@ -412,8 +412,18 @@ class Profiles(Journeys):
             terminal.contains('layout: Plain', 5)
             for line in (failed_line, *more_lines):
                 self.logged(terminal, line)
+            joined = ' '.join(line.strip('│ ') for line in terminal.display().split('\n'))
+            for text in absent:
+                self.assertNotIn(text, joined)
+            for text in once:
+                self.assertEqual(joined.count(text), 1, joined)
             terminal.send(CTRL_Q)
             terminal.restored()
+
+    def started_cleanly(self):
+        # The browser was started (and exited), with no warning and no refusal on the way.
+        self.start_and_quit('the browser exited with status 1', absent=('could not establish', 'refused', 'belongs to',
+                                                                      'others can write', 'is a link'))
 
     def logged(self, terminal, text, seconds=5):
         """Waits for `text` in the screen's lines joined with spaces, borders and padding dropped, so that a log line
@@ -630,11 +640,20 @@ class Profiles(Journeys):
 
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root owns the folders it makes for anyone')
     def test_a_cache_root_others_can_write_is_refused(self):
-        # The same one folder up: XDG_CACHE_HOME itself is world-writable (sticky, as /tmp is). Nothing is made in it.
-        self.cache.chmod(0o1777)
+        # The same one folder up: XDG_CACHE_HOME itself is world-writable and not sticky. Nothing is made in it.
+        self.cache.chmod(0o777)
         self.addCleanup(self.cache.chmod, 0o700)
         self.start_and_quit('others can write to')
         self.assertFalse(self.temp.exists())
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root owns the folders it makes for anyone')
+    def test_a_sticky_cache_root_holds_a_private_profiles_folder(self):
+        # A sticky world-writable XDG_CACHE_HOME, as /tmp is: others may add names there but not remove or rename the
+        # user's own profiles folder, which Orpheo makes private in it.
+        self.cache.chmod(0o1777)
+        self.addCleanup(self.cache.chmod, 0o700)
+        self.started_cleanly()
+        self.assertEqual(stat.S_IMODE(self.temp.stat().st_mode), 0o700)
 
     def test_a_profiles_folder_of_another_user_is_refused(self):
         # A profiles folder made beforehand by another user, as an attacker sharing the cache's parent might: made
@@ -658,26 +677,123 @@ class Profiles(Journeys):
         # included, so nobody can tell whose the folders are: Orpheo goes on, and says so once.
         if subprocess.run([sys.executable, '-c', 'import os; os.unshare(os.CLONE_NEWUSER)']).returncode != 0:
             self.skipTest('this machine does not allow user namespaces')
-        self.start_and_quit('could not establish that', 'the browser exited with status 1', user_namespace=True)
+        self.start_and_quit('could not establish who may change', 'the browser exited with status 1',
+                           once=('could not establish',), user_namespace=True)
         self.assertEqual(self.profiles(), [])
 
     @unittest.skipIf(sys.platform == 'win32' or os.geteuid() == 0, "the system's folders are root's own")
     def test_a_cache_root_the_system_owns_is_refused(self):
-        # The system's folders, shared and sticky (/tmp) or not (/), are not the user's own. Until Orpheo reads what
-        # a newer Aukio says of them, any owner but the user (or one that cannot be told) is refused.
-        for root in ('/private/tmp' if sys.platform == 'darwin' else '/tmp', '/'):
-            self.environment['XDG_CACHE_HOME'] = root
-            self.start_and_quit('belongs to another user')
+        # The system's own folder passes on the way, but Orpheo cannot make its profiles folder there.
+        self.environment['XDG_CACHE_HOME'] = '/'
+        self.start_and_quit('could not be made')
 
-    def test_a_cache_root_that_is_a_link_is_refused(self):
-        # XDG_CACHE_HOME names a link: where it leads is not checked, so Orpheo makes nothing there and says to name
-        # the real folder. (A link into a folder someone else can write would otherwise put the profiles there.)
+    def test_a_cache_root_that_is_a_link_is_followed(self):
+        # XDG_CACHE_HOME names a link in a folder of the user's own: the walk follows it, checks where it leads, and
+        # the profiles folder is made there.
         target = self.path / 'elsewhere'
         target.mkdir(mode=0o700)
         os.symlink(target, self.path / 'xdg')
         self.environment['XDG_CACHE_HOME'] = str(self.path / 'xdg')
-        self.start_and_quit('is a link, and Orpheo does not check where a link leads')
-        self.assertEqual(list(target.iterdir()), [])
+        self.started_cleanly()
+        self.assertEqual([p.name for p in target.iterdir()], ['orpheo'])
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root owns the folders it makes for anyone')
+    def test_a_link_in_a_folder_others_can_write_is_refused(self):
+        # In a world-writable folder, sticky or not, a link could be anyone's: never followed. The non-sticky folder
+        # is refused itself, before its link is reached.
+        target = self.path / 'elsewhere'
+        target.mkdir(mode=0o700)
+        for mode, line in ((0o1777, 'is a link in a folder others can write to'), (0o777, 'others can write to')):
+            shared = self.path / f'shared-{mode:o}'
+            shared.mkdir()
+            shared.chmod(mode)
+            os.symlink(target, shared / 'xdg')
+            self.environment['XDG_CACHE_HOME'] = str(shared / 'xdg')
+            self.start_and_quit(line)
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_link_loops_and_long_chains_are_refused(self):
+        # A loop, and a chain of 41 links, end at the 41st link; a chain of 40 is followed to the end.
+        os.symlink(self.path / 'loop-b', self.path / 'loop-a')
+        os.symlink(self.path / 'loop-a', self.path / 'loop-b')
+        self.environment['XDG_CACHE_HOME'] = str(self.path / 'loop-a')
+        self.start_and_quit('more than 40 links')
+        for count, line in ((41, 'more than 40 links'), (40, None)):
+            chain = self.path / f'chain-{count}'
+            chain.mkdir()
+            real = chain / 'real'
+            real.mkdir(mode=0o700)
+            for n in range(count):
+                os.symlink(chain / f'l{n + 1}' if n + 1 < count else real, chain / f'l{n}')
+            self.environment['XDG_CACHE_HOME'] = str(chain / 'l0')
+            if line:
+                self.start_and_quit(line)
+                self.assertEqual(list(real.iterdir()), [])
+            else:
+                self.started_cleanly()
+                self.assertEqual([p.name for p in real.iterdir()], ['orpheo'])
+
+    @unittest.skipUnless(sys.platform != 'win32' and 'HOME' in os.environ, 'the default place is under HOME')
+    def test_the_default_place_starts_without_a_warning(self):
+        # No XDG_CACHE_HOME: the profiles go under the real home folder (~/.cache on Linux, ~/Library/Caches on
+        # macOS), checked from / down with no warning and no refusal on an ordinary machine.
+        self.environment['XDG_CACHE_HOME'] = ''
+        self.started_cleanly()
+
+    def test_a_cache_root_in_a_folder_the_user_made_in_tmp_is_used(self):
+        # XDG_CACHE_HOME in a folder the user made in /tmp: /tmp is the system's, sticky, and the user's folder in it
+        # is theirs alone. On macOS /tmp is a link to /private/tmp, in the system's own /.
+        made = Path(tempfile.mkdtemp(prefix='orpheo-tmp-', dir='/tmp'))
+        self.addCleanup(shutil.rmtree, made, True)
+        self.environment['XDG_CACHE_HOME'] = str(made / 'cache')
+        self.started_cleanly()
+        self.assertTrue((made / 'cache' / 'orpheo').is_dir())
+
+    def test_a_cache_root_under_another_users_folder_is_refused(self):
+        # XDG_CACHE_HOME inside a folder another user owns: refused there, whatever is below.
+        theirs = self.path / 'theirs'
+        plant = f"mkdir -m 755 '{theirs}' && mkdir -m 777 '{theirs}/cache' && chown -R 4242:4242 '{theirs}'"
+        if subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode == 0:
+            how = ['sudo', '-n', 'sh', '-c']
+        elif sys.platform.startswith('linux') and subprocess.run(
+                ['unshare', '--map-root-user', '--map-auto', 'true'], capture_output=True).returncode == 0:
+            how = ['unshare', '--map-root-user', '--map-auto', 'sh', '-c']
+        else:
+            self.skipTest('no sudo and no mapped user namespace to make a folder of another user with')
+        subprocess.run([*how, plant], check=True)
+        self.addCleanup(subprocess.run, [*how, f"rm -rf '{theirs}'"], check=False)
+        self.environment['XDG_CACHE_HOME'] = str(theirs / 'cache')
+        self.start_and_quit('belongs to another user', f'cache folder walk: {theirs}: another user')
+
+    def test_a_home_cache_that_is_a_link_to_the_users_own_folder_is_used(self):
+        # ~/.cache a link to a folder of the user's elsewhere, as dotfile managers make it.
+        home = self.path / 'home'
+        home.mkdir(mode=0o700)
+        real = self.path / 'real-cache'
+        real.mkdir(mode=0o700)
+        os.symlink(real, home / '.cache')
+        self.environment.update({'XDG_CACHE_HOME': '', 'HOME': str(home)})
+        if sys.platform == 'darwin':
+            (home / 'Library').mkdir()
+            os.symlink(real, home / 'Library' / 'Caches')
+        self.started_cleanly()
+        self.assertEqual([p.name for p in real.iterdir()], ['orpheo'])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'an overlay mount is Linux only')
+    def test_a_home_on_an_overlay_is_used_with_a_warning(self):
+        # A home folder on a file system whose owners Orpheo cannot trust (here an overlay, as in a container): one
+        # warning, and Orpheo goes on.
+        if subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode != 0:
+            self.skipTest('mounting an overlay needs sudo')
+        base = self.path / 'overlay'
+        for sub in ('low', 'up', 'work', 'merged'):
+            (base / sub).mkdir(parents=True)
+        subprocess.run(['sudo', '-n', 'mount', '-t', 'overlay', 'overlay', '-o',
+                        f'lowerdir={base}/low,upperdir={base}/up,workdir={base}/work', str(base / 'merged')], check=True)
+        self.addCleanup(subprocess.run, ['sudo', '-n', 'rm', '-rf', str(base / 'work')], check=False)
+        self.addCleanup(subprocess.run, ['sudo', '-n', 'umount', str(base / 'merged')], check=False)
+        self.environment.update({'XDG_CACHE_HOME': '', 'HOME': str(base / 'merged')})
+        self.start_and_quit('could not establish who may change', 'the browser exited with status 1')
 
     def test_a_cache_root_ending_in_a_dot_is_the_folder(self):
         # `cache/.` and `cache/` name the cache folder itself; `cache/..` is refused with a clear line.

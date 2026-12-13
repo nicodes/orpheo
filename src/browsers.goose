@@ -153,6 +153,138 @@ fn sweep_line(out: u8[>..]&, cache: const u8[:], c: SweepCount) {
     if c.unlisted { out.append(", the rest of the folder not listed (the next start goes on)"); }
 }
 
+// The walk to the profiles folder. Orpheo checks every folder on the path from the file-system root down, because
+// whoever may write to a folder above the profiles can rename it away and put another in its place. The application
+// asks the system what each component is (its kind, who owns it, whether others may write to it, whether it is sticky)
+// and this table decides; it never touches the file system itself.
+
+// What a component of the path is.
+enum WalkKind { Missing, Folder, Link, Other }
+
+// Who owns a component and who else may write to it: the user (`Mine`), the user with others who may write
+// (`MineShared`), the system (`System`, `SystemShared` likewise), another user (`Someone`), or nobody can tell
+// (`Unknown`: a network, Windows or FUSE drive, an overlay, a sandbox; and every link).
+enum WalkOwner { Mine, MineShared, System, SystemShared, Someone, Unknown }
+
+// What the folder above a component lets through: `Trusted`, a folder of the user's or the system's alone (and the
+// file-system root, which has nothing above it); `Unchecked`, a folder whose owner could not be established, used with
+// a warning; `Sticky`, a folder others may add to but not remove from (the sticky bit, as on /tmp).
+enum WalkGate { Trusted, Unchecked, Sticky }
+
+// The walk's verdict on one component.
+enum WalkVerdict {
+    // A folder of the user's or the system's alone: the walk goes on below it.
+    Pass,
+    // A sticky folder others may add to: below it, only a folder of the user's or the system's alone.
+    PassSticky,
+    // A folder whose owner could not be established: used, with one warning; no link below it is followed.
+    PassUnknown,
+    // A link in a folder that passed: the walk goes on along what it points to.
+    Follow,
+    // Nothing there, and Orpheo makes it here, private to the user.
+    Make,
+    // Nothing there, and it is not Orpheo's to make: this place does not apply.
+    Missing,
+    // Others may write to it, and it is not sticky (or it is the profiles folder itself).
+    RefuseShared,
+    // Another user's; or, for the profiles folder itself, anyone's but the user's.
+    RefuseOwner,
+    // A link where links are not followed: in a folder others may write to, or whose owner is unknown.
+    RefuseLink,
+    // The profiles folder itself is a link.
+    RefuseLastLink,
+    // Neither a folder nor a link.
+    RefuseNotFolder,
+    // In a sticky folder, and not a folder of the user's or the system's alone.
+    RefuseInSticky,
+}
+
+// The verdict on one component: `gate` is what the folder above it lets through, `kind`, `owner` and `sticky` what
+// it is, `last` whether it is the profiles folder itself, `may_make` whether Orpheo makes it when it is missing.
+//
+// - Missing: made when Orpheo may make it, else the place does not apply.
+// - Neither a folder nor a link: refused.
+// - A link: followed when the folder it is in is the user's or the system's alone; refused anywhere else, and always
+//   when it is the profiles folder itself. Orpheo cannot tell who owns a link, so a link in a folder others may add
+//   to (even a sticky one) could be someone else's.
+// - In a sticky folder: a folder of the user's or the system's alone passes; anything else is refused.
+// - The profiles folder itself: the user's alone passes, unknown passes with the warning, anything else is refused.
+// - Any other folder: the user's or the system's alone passes; unknown passes with the warning; one others may write
+//   to passes only when it is sticky (as /tmp is; root's own /tmp is the same for Orpheo run as root); another user's
+//   is refused.
+fn walk_step(gate: WalkGate, kind: WalkKind, owner: WalkOwner, sticky: bool, last: bool, may_make: bool) -> WalkVerdict {
+    if kind == WalkKind.Missing { return if may_make { WalkVerdict.Make } else { WalkVerdict.Missing }; }
+    if kind == WalkKind.Other { return WalkVerdict.RefuseNotFolder; }
+    if kind == WalkKind.Link {
+        if last { return WalkVerdict.RefuseLastLink; }
+        return if gate == WalkGate.Trusted { WalkVerdict.Follow } else { WalkVerdict.RefuseLink };
+    }
+    if gate == WalkGate.Sticky {
+        if owner == WalkOwner.Mine || (owner == WalkOwner.System && !last) { return WalkVerdict.Pass; }
+        return if last && owner == WalkOwner.System { WalkVerdict.RefuseOwner } else { WalkVerdict.RefuseInSticky };
+    }
+    if last {
+        if owner == WalkOwner.Mine { return WalkVerdict.Pass; }
+        if owner == WalkOwner.Unknown { return WalkVerdict.PassUnknown; }
+        if owner == WalkOwner.MineShared || owner == WalkOwner.SystemShared { return WalkVerdict.RefuseShared; }
+        return WalkVerdict.RefuseOwner;
+    }
+    if owner == WalkOwner.Mine || owner == WalkOwner.System { return WalkVerdict.Pass; }
+    if owner == WalkOwner.Unknown { return WalkVerdict.PassUnknown; }
+    if owner == WalkOwner.MineShared || owner == WalkOwner.SystemShared {
+        return if sticky { WalkVerdict.PassSticky } else { WalkVerdict.RefuseShared };
+    }
+    return WalkVerdict.RefuseOwner;
+}
+
+// What the folder a verdict passed lets through below it; `Trusted` for anything else (the walk stops there).
+fn walk_gate_below(v: WalkVerdict) -> WalkGate {
+    if v == WalkVerdict.PassSticky { return WalkGate.Sticky; }
+    if v == WalkVerdict.PassUnknown { return WalkGate.Unchecked; }
+    return WalkGate.Trusted;
+}
+
+// The most links the walk follows; one more and the place is refused (a loop ends here too).
+let WALK_MOST_LINKS = 40;
+
+// The walk's debug line for one component into `out`: where it is, what it is, and the verdict.
+fn walk_line(out: u8[>..]&, path: const u8[:], kind: WalkKind, owner: WalkOwner, sticky: bool, v: WalkVerdict) {
+    out.clear();
+    format(out, "cache folder walk: ", path, ": ");
+    if kind == WalkKind.Missing {
+        out.append("missing");
+    } else if kind == WalkKind.Link {
+        out.append("a link");
+    } else if kind == WalkKind.Other {
+        out.append("not a folder");
+    } else {
+        out.append(match owner {
+            Mine => "yours alone",
+            MineShared => "yours, others may write",
+            System => "the system's alone",
+            SystemShared => "the system's, others may write",
+            Someone => "another user's",
+            Unknown => "owner unknown",
+        });
+        if sticky { out.append(", sticky"); }
+    }
+    out.append(" -> ");
+    out.append(match v {
+        Pass => "passes",
+        PassSticky => "passes (only a folder of yours or the system's below)",
+        PassUnknown => "used with a warning",
+        Follow => "followed",
+        Make => "made",
+        Missing => "this place does not apply",
+        RefuseShared => "refused (others may write to it)",
+        RefuseOwner => "refused (not yours)",
+        RefuseLink => "refused (a link in a folder others may write to, or of unknown owner)",
+        RefuseLastLink => "refused (the profiles folder is a link)",
+        RefuseNotFolder => "refused (not a folder)",
+        RefuseInSticky => "refused (in a folder others may add to, and not yours or the system's alone)",
+    });
+}
+
 fn cache_places() -> const CachePlace[:] { return detail_CACHE_PLACES[..]; }
 
 fn browser_names() -> const u8[:][:] { return detail_BROWSER_NAMES[..]; }

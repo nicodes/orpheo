@@ -111,19 +111,22 @@ fn detail_absolute(path: const u8[:]) -> bool {
         && detail_separator(path[2]);
 }
 
-// The per-user folder for profiles: the first of `orpheo::cache_places` that applies, made if missing. False, with
-// `why`, when there is none; the shared temporary folder is never used, since other users can write there.
+// The per-user folder for profiles: the first of `orpheo::cache_places` that applies, made if missing, with links on
+// the way resolved. False, with `why`, when there is none; the shared temporary folder is never used, since other
+// users can write there. `trace` gets one line per component the walk looked at (`orpheo::walk_line`).
 //
-// Someone else who can write to the profiles folder, or to a folder above it, could delete a lock file this run
-// holds, so that another Orpheo removes a live profile, or rename a profile away and put a folder of theirs in its
-// place. So every folder on the way down from the place's root (HOME, XDG_CACHE_HOME or LOCALAPPDATA, the root
-// itself included) that Orpheo did not just make must be the user's alone (`aukio::path_owner`): one that others may
-// write to, or that another user owns, is refused with a way to fix it, and so is a link anywhere on the way (where it
-// leads is not checked). Where ownership cannot be established (a network or Windows drive, a FUSE file system, a
-// sandbox), Orpheo goes on and `note` says so once. The folders Orpheo makes are made private to the user
-// (`aukio::create_private_dir`). Not checked: the folders above the root. A root under a folder other users can write
-// (a non-sticky shared folder) can still be renamed away with everything in it; the guide says so.
-fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&) -> bool {
+// Someone else who can write to the profiles folder, or to any folder above it, could delete a lock file this run
+// holds, so that another Orpheo removes a live profile, or rename a folder away and put one of theirs in its place. So
+// every component of the path, from the file-system root down, is checked (`aukio::path_owner`) and judged by
+// `orpheo::walk_step`: folders of the user's or the system's alone pass; a sticky folder others may add to (/tmp)
+// passes when the next component is a folder of the user's or the system's alone; a link is followed, at most
+// `orpheo::WALK_MOST_LINKS` of them, only when it is in a folder of the user's or the system's alone; anything else is
+// refused with a way to fix it. Where ownership cannot be established (a network, Windows, FUSE or overlay drive, a
+// rootless container, a sandbox), Orpheo goes on and `note` says so once; no link below such a folder is followed. The
+// folders Orpheo makes are made private to the user (`aukio::create_private_dir`). Every link followed is read again
+// after the walk, and one that changed is refused. Not covered: mount points and bind mounts (only root can make them),
+// and changes made after the walk.
+fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&, trace: u8[>..]&) -> bool {
     out.clear();
     note.clear();
     var root: u8[>..] = [];
@@ -147,94 +150,307 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&) -> bool {
         }
         path.clear();
         path.append(root[..]);
-        var made = false;
-        if place.own_root { made = aukio::create_private_dir(path[..]).err == aukio::Err.Ok; }
-        if !made {
-            let v = detail_trust(path[..], false, why, note);
-            if v == detail_REFUSED { return false; }
-            if v == detail_MISSING { continue; }
-        }
-        // Down the place's path a component at a time: the ones before `make` must already be there (`needs`), the
-        // one `make` names and the last are made when missing; each one that was already there is checked.
-        var at = 0;
-        var skip = false;
-        while at < place.path.len && !skip {
-            var end = at + 1;
-            while end < place.path.len && !detail_separator(place.path[end]) { end += 1; }
-            path.append(place.path[at..end]);
-            at = end;
-            let last = at >= place.path.len;
-            let mine = last || (place.make.len > 0 && place.make.len == path.len - root.len);
-            var fresh = false;
-            if mine {
-                let c = aukio::create_private_dir(path[..]);
-                fresh = c.err == aukio::Err.Ok;
-                if !fresh && !c.existed {
-                    format(why, "the folder for the browser's private profile, ", path[..], ", could not be made");
-                    return false;
-                }
-            }
-            if !fresh {
-                let v = detail_trust(path[..], last, why, note);
-                if v == detail_REFUSED { return false; }
-                if v == detail_MISSING { skip = true; }
-            }
-        }
-        if skip { continue; }
-        out.append(path[..]);
-        return true;
+        // A root that is a file-system root (`/`, `C:\`) already ends with its separator.
+        let joined = detail_separator(root[root.len - 1]) && place.path.len > 0 && detail_separator(place.path[0]);
+        path.append(if joined { place.path[1..] } else { place.path });
+        let make_at = if place.make.len > 0 { root.len + place.make.len - (if joined { 1 } else { 0 }) } else { -1 };
+        let v = detail_walk(path[..], if place.own_root { root.len } else { -1 }, make_at, out, why, note, trace);
+        if v == detail_WALKED { return true; }
+        if v == detail_REFUSED { return false; }
     }
     why.append("no folder of your own was found for the browser's private profile (set XDG_CACHE_HOME or HOME to an absolute path)");
     return false;
 }
 
-// What `detail_trust` found.
-let detail_TRUSTED = 0;
+// What `detail_walk` found.
+let detail_WALKED = 0;
 let detail_MISSING = 1;
 let detail_REFUSED = 2;
 
-// Whether the existing folder at `path` on the way to the profiles may be used: TRUSTED when it is the user's alone
-// (or that cannot be established: then `note` says so, once), MISSING when nothing is there, REFUSED with `why`
-// otherwise. A link is refused wherever it is, the root included: the paths below it would lead wherever it points,
-// which is not checked (the standard library cannot resolve a link), so the user names the real folder instead.
-fn detail_trust(path: const u8[:], last: bool, why: u8[>..]&, note: u8[>..]&) -> i64 {
-    let o = aukio::path_owner(path);
-    if o.err != aukio::Err.Ok {
-        format(why, "Orpheo could not check ", path, ", on the way to the browser's private profile (", o.err, ")");
-        return detail_REFUSED;
+// A component still to walk: its name in the walk's text, and whether Orpheo makes it when it is missing.
+struct detail_Part { at: i64, len: i64, make: bool }
+
+// The length of the file-system root at the start of absolute `path`: `C:\` (3), `\\server\share` (to the end of the
+// share's name), or one separator; 0 when it has none of those forms (`\\?\` paths included).
+fn detail_root_len(path: const u8[:]) -> i64 {
+    if path.len >= 3 && path[1] == ':' && detail_separator(path[2]) { return 3; }
+    if path.len >= 2 && detail_separator(path[0]) && detail_separator(path[1]) {
+        if path.len >= 3 && (path[2] == '?' || path[2] == '.') { return 0; }
+        var at = 2;
+        var names = 0;
+        while names < 2 {
+            let start = at;
+            while at < path.len && !detail_separator(path[at]) { at += 1; }
+            if at == start { return 0; }
+            names += 1;
+            if names < 2 {
+                if at >= path.len { return 0; }
+                at += 1;
+            }
+        }
+        return at;
     }
-    if o.kind == aukio::PathKind.Missing { return detail_MISSING; }
-    if o.kind == aukio::PathKind.Link && last {
-        format(why, "the folder for the browser's private profile, ", path, ", is a link; Orpheo uses only a folder of its own there");
-        return detail_REFUSED;
+    if path.len >= 1 && detail_separator(path[0]) { return 1; }
+    return 0;
+}
+
+// Pushes the components of `path` (from `from`) onto `parts`, last first so the first is popped first, with their
+// text in `text`. A component that ends at `make_a` or `make_b` in `path`, and the last one when `make_last`, is
+// Orpheo's to make.
+fn detail_push_parts(parts: detail_Part[>..]&, text: u8[>..]&, path: const u8[:], from: i64, make_a: i64, make_b: i64,
+                     make_last: bool) {
+    var found: detail_Part[>..] = [];
+    var at = from;
+    while at < path.len {
+        while at < path.len && detail_separator(path[at]) { at += 1; }
+        let start = at;
+        while at < path.len && !detail_separator(path[at]) { at += 1; }
+        if at > start {
+            found.push(detail_Part { text.len, at - start, at == make_a || at == make_b });
+            text.append(path[start..at]);
+        }
     }
-    if o.kind == aukio::PathKind.Link {
-        format(why, path, ", on the way to the browser's private profile, is a link, and Orpheo does not check where a ",
-               "link leads; set XDG_CACHE_HOME to the real folder it points to");
-        return detail_REFUSED;
+    if make_last && found.len > 0 { found[found.len - 1].make = true; }
+    var k = found.len - 1;
+    while k >= 0 {
+        parts.push(found[k]);
+        k -= 1;
     }
-    if o.kind != aukio::PathKind.Folder {
-        format(why, path, ", on the way to the browser's private profile, is not a folder");
-        return detail_REFUSED;
+}
+
+// The walk's view of what `aukio::path_owner` says.
+fn detail_walk_kind(k: aukio::PathKind) -> orpheo::WalkKind {
+    return match k {
+        Missing => orpheo::WalkKind.Missing,
+        File => orpheo::WalkKind.Other,
+        Folder => orpheo::WalkKind.Folder,
+        Link => orpheo::WalkKind.Link,
+        Other => orpheo::WalkKind.Other,
+    };
+}
+
+fn detail_walk_owner(o: aukio::Owner) -> orpheo::WalkOwner {
+    return match o {
+        Private => orpheo::WalkOwner.Mine,
+        Shared => orpheo::WalkOwner.MineShared,
+        Other => orpheo::WalkOwner.Someone,
+        Unknown => orpheo::WalkOwner.Unknown,
+        System => orpheo::WalkOwner.System,
+        SystemShared => orpheo::WalkOwner.SystemShared,
+    };
+}
+
+// Walks `path` (absolute) from its file-system root down to the profiles folder, its last component, as
+// `detail_cache_folder` describes: the components that end at `make_root` and `make_at` (offsets in `path`, or -1),
+// and the last, are made when missing. WALKED with the folder, links resolved, in `out`; MISSING when a component
+// Orpheo may not make is missing (the place does not apply); REFUSED with `why`.
+fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, why: u8[>..]&, note: u8[>..]&,
+               trace: u8[>..]&) -> i64 {
+    var text:  u8[>..]          = [];
+    var parts: detail_Part[>..] = [];
+    var cur:   u8[>..]          = [];
+    // The folders walked so far: the length of `cur` at each, and what it lets through below it.
+    var lens:  i64[>..]              = [];
+    var gates: orpheo::WalkGate[>..] = [];
+    var line:  u8[>..]               = [];
+    var links = 0;
+    var start: u8[>..] = [];
+    start.append(path);
+    var first = true;
+    var target: u8[>..] = [];
+    // Each link followed and what it pointed to, NUL after each: read again once the walk is done.
+    var followed: u8[>..] = [];
+    while true {
+        if first {
+            // The file-system root, checked like any folder (nothing is above it).
+            let n = detail_root_len(start[..]);
+            if n == 0 {
+                format(why, "Orpheo cannot walk ", start[..], ", on the way to the browser's private profile; set ",
+                       "XDG_CACHE_HOME to the real folder");
+                return detail_REFUSED;
+            }
+            cur.clear();
+            cur.append(start[..n]);
+            lens.clear();
+            gates.clear();
+            first = false;
+            let o = aukio::path_owner(cur[..]);
+            if o.err != aukio::Err.Ok {
+                format(why, "Orpheo could not check ", cur[..], ", on the way to the browser's private profile (", o.err, ")");
+                return detail_REFUSED;
+            }
+            let kind = detail_walk_kind(o.kind);
+            let owner = detail_walk_owner(o.owner);
+            let v = orpheo::walk_step(orpheo::WalkGate.Trusted, kind, owner, o.sticky, false, false);
+            line.clear();
+            orpheo::walk_line(line, cur[..], kind, owner, o.sticky, v);
+            trace.append(line[..]);
+            trace.push('\n');
+            if !detail_walk_passes(v, cur[..], owner, why, note) {
+                return if v == orpheo::WalkVerdict.Missing { detail_MISSING } else { detail_REFUSED };
+            }
+            lens.push(cur.len);
+            gates.push(orpheo::walk_gate_below(v));
+            if parts.len == 0 { detail_push_parts(parts, text, path, n, make_root, make_at, true); }
+        }
+        if parts.len == 0 { break; }
+        let part = parts[parts.len - 1];
+        parts.resize(parts.len - 1);
+        let name = text[part.at..part.at + part.len];
+        if name == "." { continue; }
+        if name == ".." {
+            if lens.len > 1 {
+                lens.resize(lens.len - 1);
+                gates.resize(gates.len - 1);
+                cur.resize(lens[lens.len - 1]);
+            }
+            continue;
+        }
+        let parent = cur.len;
+        if !detail_separator(cur[cur.len - 1]) { cur.push(detail_sep(path)); }
+        cur.append(name);
+        let last = parts.len == 0;
+        let gate = gates[gates.len - 1];
+        let o = aukio::path_owner(cur[..]);
+        if o.err != aukio::Err.Ok {
+            format(why, "Orpheo could not check ", cur[..], ", on the way to the browser's private profile (", o.err, ")");
+            return detail_REFUSED;
+        }
+        let kind = detail_walk_kind(o.kind);
+        let owner = detail_walk_owner(o.owner);
+        var v = orpheo::walk_step(gate, kind, owner, o.sticky, last, part.make);
+        if v == orpheo::WalkVerdict.Make {
+            let c = aukio::create_private_dir(cur[..]);
+            if c.err != aukio::Err.Ok && !c.existed {
+                line.clear();
+                orpheo::walk_line(line, cur[..], kind, owner, o.sticky, v);
+                trace.append(line[..]);
+                trace.push('\n');
+                format(why, "the folder for the browser's private profile, ", cur[..], ", could not be made");
+                return detail_REFUSED;
+            }
+            if c.existed {
+                // Something appeared there meanwhile: walk it again, never making it.
+                cur.resize(parent);
+                parts.push(detail_Part { part.at, part.len, false });
+                continue;
+            }
+        }
+        line.clear();
+        orpheo::walk_line(line, cur[..], kind, owner, o.sticky, v);
+        trace.append(line[..]);
+        trace.push('\n');
+        if v == orpheo::WalkVerdict.Follow {
+            links += 1;
+            if links > orpheo::WALK_MOST_LINKS {
+                format(why, "there are more than ", orpheo::WALK_MOST_LINKS, " links on the way to the browser's private ",
+                       "profile (at ", cur[..], "; a loop?); set XDG_CACHE_HOME to the real folder");
+                return detail_REFUSED;
+            }
+            target.clear();
+            let e = aukio::read_link(cur[..], target);
+            if e != aukio::Err.Ok || target.len == 0 {
+                format(why, "Orpheo could not read where the link ", cur[..], " leads (", e, "); set XDG_CACHE_HOME to the ",
+                       "real folder");
+                return detail_REFUSED;
+            }
+            followed.append(cur[..]);
+            followed.push(0);
+            followed.append(target[..]);
+            followed.push(0);
+            cur.resize(parent);
+            let at = text.len;
+            text.append(target[..]);
+            if detail_separator(target[0]) || detail_absolute(target[..]) {
+                // An absolute target: the walk starts again from its root, then goes on with the rest.
+                let n = detail_root_len(text[at..]);
+                if n == 0 {
+                    format(why, cur[..], " is a link to ", target[..], ", which Orpheo cannot follow; set XDG_CACHE_HOME ",
+                           "to the real folder");
+                    return detail_REFUSED;
+                }
+                detail_push_parts(parts, text, text[at..], n, -1, -1, part.make);
+                first = true;
+                start.clear();
+                start.append(text[at..at + n]);
+            } else {
+                detail_push_parts(parts, text, text[at..], 0, -1, -1, part.make);
+            }
+            continue;
+        }
+        if v == orpheo::WalkVerdict.Missing { return detail_MISSING; }
+        if !detail_walk_passes(v, cur[..], owner, why, note) { return detail_REFUSED; }
+        lens.push(cur.len);
+        gates.push(orpheo::walk_gate_below(v));
     }
-    if o.owner == aukio::Owner.Shared {
+    // Whoever may write to a link's folder could have pointed it elsewhere while the walk went on: every link is read
+    // again, and one that changed is refused.
+    var k = 0;
+    while k < followed.len {
+        var e = k;
+        while followed[e] != 0 { e += 1; }
+        var t = e + 1;
+        while followed[t] != 0 { t += 1; }
+        target.clear();
+        let err = aukio::read_link(followed[k..e], target);
+        if err != aukio::Err.Ok || target[..] != followed[e + 1..t] {
+            format(why, "the link ", followed[k..e], " changed while Orpheo checked the way to the browser's private ",
+                   "profile; set XDG_CACHE_HOME to the real folder");
+            return detail_REFUSED;
+        }
+        k = t + 1;
+    }
+    out.append(cur[..]);
+    return detail_WALKED;
+}
+
+// The separator the walk joins components of `path` with: the first one in it.
+fn detail_sep(path: const u8[:]) -> u8 {
+    for c in path { if detail_separator(c) { return c; } }
+    return '/';
+}
+
+// Whether verdict `v` on `path` lets the walk go on (a folder that passed, or one just made); if not, `why` says why
+// (nothing for MISSING). A folder whose owner could not be established is noted once in `note`.
+fn detail_walk_passes(v: orpheo::WalkVerdict, path: const u8[:], owner: orpheo::WalkOwner, why: u8[>..]&,
+                      note: u8[>..]&) -> bool {
+    if v == orpheo::WalkVerdict.Pass || v == orpheo::WalkVerdict.PassSticky || v == orpheo::WalkVerdict.Make {
+        return true;
+    }
+    if v == orpheo::WalkVerdict.PassUnknown {
+        if note.len == 0 {
+            format(note, "Orpheo could not establish who may change ", path, " (a network, Windows, FUSE or overlay ",
+                   "drive, a rootless container or a sandbox), and uses it anyway");
+        }
+        return true;
+    }
+    if v == orpheo::WalkVerdict.RefuseShared && owner == orpheo::WalkOwner.SystemShared {
+        format(why, "others can write to ", path, ", on the way to the browser's private profile, and it is not ",
+               "sticky, so they could remove or replace what is in it; set XDG_CACHE_HOME to a folder of your own");
+    } else if v == orpheo::WalkVerdict.RefuseShared {
         format(why, "others can write to ", path, ", on the way to the browser's private profile, so they could ",
                "remove or replace it; make it writable by you alone (on Linux and macOS chmod go-w, and no access-list ",
                "entries that let others write), or set XDG_CACHE_HOME to a folder of your own");
-        return detail_REFUSED;
-    }
-    // Anything but the user's own (Private) and what cannot be established (Unknown) is refused, so an owner value a
-    // newer Aukio adds is refused until Orpheo is changed to read it.
-    if o.owner != aukio::Owner.Private && o.owner != aukio::Owner.Unknown {
+    } else if v == orpheo::WalkVerdict.RefuseOwner && owner == orpheo::WalkOwner.System {
+        format(why, "the folder for the browser's private profile, ", path, ", belongs to the system; set ",
+               "XDG_CACHE_HOME to a folder of your own");
+    } else if v == orpheo::WalkVerdict.RefuseOwner {
         format(why, path, ", on the way to the browser's private profile, belongs to another user; set ",
                "XDG_CACHE_HOME to a folder of your own");
-        return detail_REFUSED;
+    } else if v == orpheo::WalkVerdict.RefuseInSticky {
+        format(why, path, ", on the way to the browser's private profile, is in a folder others can add to, and is ",
+               "not a folder of yours or the system's alone; set XDG_CACHE_HOME to a folder of your own");
+    } else if v == orpheo::WalkVerdict.RefuseLink {
+        format(why, path, ", on the way to the browser's private profile, is a link in a folder others can write to ",
+               "or whose owner Orpheo could not establish, so where it leads could change; set XDG_CACHE_HOME to the ",
+               "real folder it points to");
+    } else if v == orpheo::WalkVerdict.RefuseLastLink {
+        format(why, "the folder for the browser's private profile, ", path, ", is a link; Orpheo uses only a folder ",
+               "of its own there");
+    } else if v == orpheo::WalkVerdict.RefuseNotFolder {
+        format(why, path, ", on the way to the browser's private profile, is not a folder");
     }
-    if o.owner == aukio::Owner.Unknown && note.len == 0 {
-        format(note, "Orpheo could not establish that ", path, " is private to you (a network, Windows or FUSE ",
-               "drive, or a sandbox), and uses it anyway");
-    }
-    return detail_TRUSTED;
+    return false;
 }
 
 // Removes the profile at `profile` (inside the profiles folder) with everything in it, never following a link and
@@ -397,9 +613,16 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
         detail_fail(host, "no browser was found; name one with --browser PATH or ORPHEO_BROWSER=PATH");
         return;
     }
-    var why:  u8[>..] = [];
-    var note: u8[>..] = [];
-    if !detail_cache_folder(detail_cache, why, note) {
+    var why:   u8[>..] = [];
+    var note:  u8[>..] = [];
+    var trace: u8[>..] = [];
+    let found = detail_cache_folder(detail_cache, why, note, trace);
+    // The walk's verdict on each component, so that a refusal can be understood from the log.
+    if trace.len > 0 {
+        orpheo::strudel_note(orpheo::strudel_browser, orpheo::LogLevel.Debug, trace[..trace.len - 1], host.inbox,
+                             host.inbox_text);
+    }
+    if !found {
         detail_fail(host, why[..]);
         return;
     }
