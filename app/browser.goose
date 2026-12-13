@@ -617,8 +617,9 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
     var note:  u8[>..] = [];
     var trace: u8[>..] = [];
     let found = detail_cache_folder(detail_cache, why, note, trace);
-    // The walk's verdict on each component, so that a refusal can be understood from the log.
-    if trace.len > 0 {
+    // The walk's verdict on each component, so that a refusal or the warning can be understood from the log. A walk that
+    // passed cleanly says nothing: its lines would push the session's own lines out of a small log at every start.
+    if trace.len > 0 && (!found || note.len > 0) {
         orpheo::strudel_note(orpheo::strudel_browser, orpheo::LogLevel.Debug, trace[..trace.len - 1], host.inbox,
                              host.inbox_text);
     }

@@ -719,7 +719,8 @@ class Profiles(Journeys):
         self.environment['XDG_CACHE_HOME'] = str(self.path / 'loop-a')
         self.start_and_quit('more than 40 links')
         for count, line in ((41, 'more than 40 links'), (40, None)):
-            chain = self.path / f'chain-{count}'
+            # Under the resolved folder, so that no link on the way to it (macOS's /var) counts towards the 40.
+            chain = Path(os.path.realpath(self.path)) / f'chain-{count}'
             chain.mkdir()
             real = chain / 'real'
             real.mkdir(mode=0o700)
@@ -763,7 +764,8 @@ class Profiles(Journeys):
         subprocess.run([*how, plant], check=True)
         self.addCleanup(subprocess.run, [*how, f"rm -rf '{theirs}'"], check=False)
         self.environment['XDG_CACHE_HOME'] = str(theirs / 'cache')
-        self.start_and_quit('belongs to another user', f'cache folder walk: {theirs}: another user')
+        # The walk names folders as it resolved them (on macOS the temporary folder is under the /var link).
+        self.start_and_quit('belongs to another user', f'cache folder walk: {os.path.realpath(theirs)}: another user')
 
     def test_a_home_cache_that_is_a_link_to_the_users_own_folder_is_used(self):
         # ~/.cache a link to a folder of the user's elsewhere, as dotfile managers make it.
