@@ -117,6 +117,16 @@ struct Session {
     loudness:       f32[LOUDNESS_POINTS]             = [0.0; LOUDNESS_POINTS],
     loudness_next:  i64                              = 0,
     loudness_count: i64                              = 0,
+    // The focused pattern's own sound, from the engine's tap for it (`TelemetryFrame.taps`): which pattern it follows
+    // (by id), whether the latest frame had its tap, and its smoothed spectrum and loudness history. Started over when
+    // the focus moves to another pattern.
+    tap_pattern:        i32                         = 0,
+    tap_found:          bool                        = false,
+    tap:                PatternTap                  = PatternTap { .. },
+    tap_bars:           charts::BarLevel[MAX_BANDS] = [charts::BarLevel { .. }; MAX_BANDS],
+    tap_loudness:       f32[LOUDNESS_POINTS]        = [0.0; LOUDNESS_POINTS],
+    tap_loudness_next:  i64                         = 0,
+    tap_loudness_count: i64                         = 0,
     // The cycle the traits are judged at: the clock while playing, frozen while not.
     trait_clock: f64 = 0.0,
 }

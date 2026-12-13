@@ -14,7 +14,7 @@ fn null_engine_lifecycle() {
     var host = orpheo::EngineHost { .. };
     let caps = orpheo::engine_caps(host);
     assert(caps.name == "null" && caps.unit == orpheo::EvalUnit.Block && caps.tempo);
-    assert(caps.dialect == orpheo::Dialect.Strudel && caps.telemetry.spectrum && !caps.telemetry.pattern_audio);
+    assert(caps.dialect == orpheo::Dialect.Strudel && caps.telemetry.spectrum && caps.telemetry.pattern_audio);
 
     var out:   orpheo::EngineMessage[>..<] = [];
     var texts: u8[>..<]                    = [];
@@ -173,8 +173,44 @@ fn key_table() {
     assert(orpheo::command_for(release) == orpheo::Command.None);
 }
 
+// The null engine taps each labelled pattern: its own spectrum, samples and levels, summed into the mix. Muted patterns
+// have no tap; the taps differ with the patterns' content.
+fn null_taps() {
+    var engine = orpheo::NullEngine { .. };
+    var out:   orpheo::EngineMessage[>..<] = [];
+    var texts: u8[>..<]                    = [];
+    orpheo::null_handle(engine, orpheo::EngineRequest.Start, "", out, texts);
+    let text = "$: s(\"bd sd\")\n\nbass: note(\"c2 e2\")\n\n_$: s(\"hh\")\n";
+    orpheo::null_handle(engine, orpheo::EngineRequest.Evaluate { orpheo::EvalUnit.Document, 1, 5 }, text, out, texts);
+    var frame = orpheo::TelemetryFrame { .. };
+    assert(orpheo::null_telemetry(engine, 1000000000, frame));
+    // Ten milliseconds into the first step of both patterns.
+    assert(orpheo::null_telemetry(engine, 1010000000, frame));
+    assert(frame.running && frame.taps.len == 2);
+    assert(frame.taps[0].pattern_line == 1 && frame.taps[1].pattern_line == 3);
+    let drums = frame.taps[0];
+    let bass = frame.taps[1];
+    assert(drums.rms > 0.01 && bass.rms > 0.01 && drums.peak >= drums.rms);
+    // Different content, different sound: the bass is lowest in the spectrum, the drums spread wider.
+    var differ = 0.0;
+    for b in orpheo::MAX_BANDS {
+        differ += abs(drums.bands[b] - bass.bands[b]);
+        // The mix holds at least as much energy in every band as either pattern.
+        assert(frame.bands[b] + 0.0001 >= drums.bands[b] && frame.bands[b] + 0.0001 >= bass.bands[b]);
+    }
+    assert(differ > 0.5);
+    var samples_differ = false;
+    for i in orpheo::MAX_SAMPLES { if drums.samples[i] != bass.samples[i] { samples_differ = true; } }
+    assert(samples_differ);
+    // Deterministic: the same time gives the same taps.
+    var again = orpheo::TelemetryFrame { .. };
+    assert(orpheo::null_telemetry(engine, 1010000000, again));
+    assert(again.taps.len == 2 && again.taps[1].rms == bass.rms && again.taps[0].bands[3] == drums.bands[3]);
+}
+
 fn main() {
     null_engine_lifecycle();
+    null_taps();
     long_messages();
     blocks();
     key_table();

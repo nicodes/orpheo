@@ -137,13 +137,12 @@ fn strudel_reset() {
 }
 
 fn strudel_caps() -> EngineCaps {
-    // Each frame also carries a tap per pattern (`TelemetryFrame.taps`), but the pattern-level spectrum and scope still
-    // draw the master bus, so `pattern_audio` stays off until they read the taps.
+    // Each frame also carries a tap per pattern (`TelemetryFrame.taps`), which the Pattern level's sound panels read.
     return EngineCaps {
         name: line_of("strudel"), unit: EvalUnit.Document, tempo: true, dialect: Dialect.Strudel,
         telemetry: TelemetryCaps { clock: true, levels: true, stereo: true, spectrum: true, waveform: true, ranges: true,
                                    events: true, pitch: true, sounds: true, params: true, health: true,
-                                   pattern_audio: false },
+                                   pattern_audio: true },
     };
 }
 

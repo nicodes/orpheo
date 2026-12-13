@@ -24,8 +24,9 @@ import std;
 //     `square`, `rand` or `perlin` varies over `.range(low, high)` (a default per parameter otherwise), once every
 //     `.slow(k)` cycles (1 by default, `.fast(k)` divides).
 //
-// The spectrum, waveform and levels are made from the steps sounding now; sounding ranges point at the words' places
-// in the text. A call `setcps(x)` or `setcpm(x)` with a plain number, anywhere in the evaluated text outside a comment
+// The spectrum, waveform and levels are made from the steps sounding now, first for each pattern on its own (a tap per
+// labelled pattern, up to MAX_TAPS, in `TelemetryFrame.taps`) and then summed into the mix; sounding ranges point at
+// the words' places in the text. A call `setcps(x)` or `setcpm(x)` with a plain number, anywhere in the evaluated text outside a comment
 // line, sets the tempo as Strudel does (x cycles per second, or per minute; Orpheo counts four beats to a cycle, so
 // 0.5 cps is 120 bpm); the last such call wins. Hush silences it until the next evaluation, and stopping silences it.
 
@@ -81,7 +82,7 @@ fn null_caps() -> EngineCaps {
         name: line_of("null"), unit: EvalUnit.Block, tempo: true, dialect: Dialect.Strudel,
         telemetry: TelemetryCaps { clock: true, levels: true, stereo: true, spectrum: true, waveform: true,
                                    ranges: true, events: true, pitch: true, sounds: true, params: true,
-                                   health: true, pattern_audio: false },
+                                   health: true, pattern_audio: true },
     };
 }
 
@@ -434,14 +435,14 @@ fn detail_band_of(frame: const TelemetryFrame&, hz: f64) -> f64 {
     return log(hz / frame.low_hz) / log(frame.high_hz / frame.low_hz) * (frame.band_count - 1);
 }
 
-fn detail_add_bump(frame: TelemetryFrame&, centre: f64, width: f64, amount: f64, cutoff: f64) {
+fn detail_add_bump(frame: const TelemetryFrame&, bands: f32[:], centre: f64, width: f64, amount: f64, cutoff: f64) {
     for b in frame.band_count {
         let d = (b - centre) / width;
         if d > 4.0 || d < -4.0 { continue; }
         let ratio: f64 = frame.high_hz / frame.low_hz;
         let hz = frame.low_hz * pow(ratio, b / ((frame.band_count - 1) as f64));
         let filter = if cutoff > 0.0 { 1.0 / (1.0 + (hz / cutoff) * (hz / cutoff)) } else { 1.0 };
-        frame.bands[b] += (amount * exp(-d * d) * filter) as f32;
+        bands[b] += (amount * exp(-d * d) * filter) as f32;
     }
 }
 
@@ -472,6 +473,8 @@ fn null_telemetry(engine: NullEngine&, now_ns: i64, frame: TelemetryFrame&) -> b
     for v in engine.voices.len {
         let voice = engine.voices[v];
         let n = voice.steps.len;
+        // Each voice is a pattern; its sound is gathered into its own tap and then added to the mix.
+        var tap = PatternTap { pattern_line: voice.pattern_line, .. };
         for round in 2 {
             for k in n {
                 let step = voice.steps[k];
@@ -507,40 +510,53 @@ fn null_telemetry(engine: NullEngine&, now_ns: i64, frame: TelemetryFrame&) -> b
                 let cutoff = detail_param_value(voice, Param.Lpf, cycle, 0.0);
                 if step.has_note {
                     let hz = 440.0 * pow(2.0, ((step.note as f64) - 69.0) / 12.0);
-                    for h in 1..5 { detail_add_bump(frame, detail_band_of(frame, hz * h), 1.2, amp / h, cutoff); }
+                    for h in 1..5 { detail_add_bump(frame, tap.bands[..], detail_band_of(frame, hz * h), 1.2, amp / h, cutoff); }
                     for i in MAX_SAMPLES {
                         let t = i / (MAX_SAMPLES * 1.0) * 0.02;
-                        frame.samples[i] += (amp * sin(TAU * hz * t + start * 17.0)) as f32;
+                        tap.samples[i] += (amp * sin(TAU * hz * t + start * 17.0)) as f32;
                     }
                 } else {
                     let hz, width = detail_sound_band(step.sound[..]);
-                    detail_add_bump(frame, detail_band_of(frame, hz), width, amp, cutoff);
+                    detail_add_bump(frame, tap.bands[..], detail_band_of(frame, hz), width, amp, cutoff);
                     let seed = hash(step.sound[..]) ^ (floor(start * 64.0) as! u64);
                     for i in MAX_SAMPLES {
-                        frame.samples[i] += (amp * 0.7 * detail_noise(seed + i as! u64)) as f32;
+                        tap.samples[i] += (amp * 0.7 * detail_noise(seed + i as! u64)) as f32;
                     }
                 }
             }
         }
+        for b in MAX_BANDS { frame.bands[b] += tap.bands[b]; }
+        for i in MAX_SAMPLES { frame.samples[i] += tap.samples[i]; }
+        detail_finish(tap.samples[..], tap.bands[..], tap.peak, tap.rms);
+        if voice.pattern_line > 0 && frame.taps.len < MAX_TAPS { frame.taps.push(tap); }
     }
-    var sum = 0.0;
-    var peak = 0.0;
-    for i in MAX_SAMPLES {
-        let s = tanh(frame.samples[i] as f64);
-        frame.samples[i] = s as f32;
-        sum += s * s;
-        peak = max(peak, abs(s));
-    }
-    let rms = sqrt(sum / MAX_SAMPLES);
+    var peak: f32 = 0.0;
+    var rms:  f32 = 0.0;
+    detail_finish(frame.samples[..], frame.bands[..], peak, rms);
     let total = max(left + right, 0.000001);
     for c in 2 {
         let share = (if c == 0 { left } else { right }) / total * 2.0;
         frame.rms[c] = clamp(rms * share, 0.0, 1.0) as f32;
         frame.peak[c] = clamp(peak * share, 0.0, 1.0) as f32;
     }
-    for b in MAX_BANDS {
-        let v = frame.bands[b] as f64 + 0.02;
-        frame.bands[b] = clamp(1.0 - exp(-1.6 * v), 0.0, 1.0) as f32;
-    }
     return true;
+}
+
+// Shapes summed samples and band energies as an output would: samples soft-clipped, bands compressed to 0..1 with a
+// floor; gives the peak and RMS of the samples.
+fn detail_finish(samples: f32[:], bands: f32[:], peak: f32&, rms: f32&) {
+    var sum = 0.0;
+    var high = 0.0;
+    for &sample in samples {
+        let s = tanh(sample as f64);
+        sample = s as f32;
+        sum += s * s;
+        high = max(high, abs(s));
+    }
+    peak = high as f32;
+    rms = sqrt(sum / max(samples.len, 1)) as f32;
+    for &band in bands {
+        let v = band as f64 + 0.02;
+        band = clamp(1.0 - exp(-1.6 * v), 0.0, 1.0) as f32;
+    }
 }
