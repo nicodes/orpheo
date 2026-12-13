@@ -1,0 +1,72 @@
+name: Verify install
+
+# Runs the documented one-line installs from their public addresses, the way a user does, on every release platform,
+# and checks the version installed. Run it by hand after a release, once the documentation site serves the installers.
+# It also checks that the addresses serve exactly the installers of the release tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release tag the installers should install as the latest, such as v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: One-line install (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: Linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: Linux-arm64
+          - runner: macos-15-intel
+            target: Darwin-x86_64
+          - runner: macos-15
+            target: Darwin-arm64
+          - runner: windows-2025
+            target: Windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Require a release tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: '[[ "$TAG" =~ ^v0\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: The public addresses serve the tag's installers
+        shell: bash
+        run: |
+          curl -fsSL https://nicodes.github.io/orpheo/install | cmp - install.sh
+          curl -fsSL https://nicodes.github.io/orpheo/install.ps1 | cmp - install.ps1
+      - name: Install with the documented command
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          curl -fsSL https://nicodes.github.io/orpheo/install | sh
+          [[ "$("$HOME/.local/bin/orpheo" --version)" == "orpheo ${TAG#v}" ]]
+          curl -fsSL https://nicodes.github.io/orpheo/install | sh -s -- --uninstall
+          [[ ! -e "$HOME/.local/bin/orpheo" ]]
+      - name: Install with the documented command
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          powershell -ExecutionPolicy Bypass -c "irm https://nicodes.github.io/orpheo/install.ps1 | iex"
+          if ($LASTEXITCODE -ne 0) { throw 'the one-line install failed' }
+          $reported = & (Join-Path $env:LOCALAPPDATA 'Programs\orpheo\orpheo.exe') --version
+          if ($reported -ne "orpheo $($env:TAG.TrimStart('v'))") { throw "unexpected version: $reported" }
+          & ([scriptblock]::Create((irm https://nicodes.github.io/orpheo/install.ps1))) -Uninstall
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\orpheo\orpheo.exe')) { throw 'orpheo.exe is still there' }

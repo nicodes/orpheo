@@ -69,7 +69,7 @@ try {
         foreach ($name in @('checksums.txt', $Asset)) {
             $uri = [Uri]"$Base/$name"
             if ($uri.Scheme -ne 'https') { Fail 'Downloads must use HTTPS.' }
-            Invoke-WebRequest -Uri $uri -OutFile (Join-Path $Work $name) -UseBasicParsing -MaximumRedirection 5
+            (New-Object System.Net.WebClient).DownloadFile($uri, (Join-Path $Work $name))
         }
     }
 
@@ -79,7 +79,14 @@ try {
     if ($lines.Count -ne 1) { Fail 'The archive needs exactly one valid release checksum.' }
     $expected = ($lines[0] -split '\s+')[0].ToLowerInvariant()
     if ($expected -notmatch '^[0-9a-f]{64}$') { Fail 'The archive needs exactly one valid release checksum.' }
-    $actual = (Get-FileHash -LiteralPath (Join-Path $Work $Asset) -Algorithm SHA256).Hash.ToLowerInvariant()
+    # .NET rather than Get-FileHash, which Windows PowerShell cannot load when started from PowerShell 7.
+    $stream = [System.IO.File]::OpenRead((Join-Path $Work $Asset))
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $actual = -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $stream.Dispose()
+    }
     if ($actual -ne $expected) { Fail 'Checksum verification failed; the installed executable was not changed.' }
 
     # Take only orpheo.exe out of the archive, and only when it is there exactly once.

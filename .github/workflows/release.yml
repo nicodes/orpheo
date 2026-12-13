@@ -188,6 +188,10 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -InstallDir $bin -Uninstall
           if ($LASTEXITCODE -ne 0) { throw 'install.ps1 -Uninstall failed' }
           if (Test-Path (Join-Path $bin 'orpheo.exe')) { throw 'orpheo.exe is still there' }
+          # The documented form that runs the downloaded text as a script block with options (here in PowerShell 7).
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -From (Join-Path $env:RUNNER_TEMP 'release') -InstallDir $bin
+          $reported = & (Join-Path $bin 'orpheo.exe') --version
+          if ($reported -ne "orpheo $env:VERSION") { throw "unexpected version: $reported" }
 
   publish:
     needs: [source, archives, installers]
