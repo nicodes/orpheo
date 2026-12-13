@@ -34,8 +34,8 @@ var detail_swept = false;
 // When the browser was started, for the timings in the log.
 var detail_started_ns: i64 = 0;
 
-// How deep and how far one removal of a profile goes (`aukio::remove_tree`'s limits); a browser profile is far smaller.
-// What is beyond them stays, and a later start's sweep has another go.
+// How deep and how far a removal of a profile goes in all (`aukio::remove_tree`'s limits); a browser profile is far
+// smaller. What is beyond them stays, and a later start's sweep has another go.
 let detail_REMOVE_DEPTH = 24;
 let detail_REMOVE_ENTRIES = 100000;
 
@@ -160,38 +160,55 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
 }
 
 // Removes the profile at `profile` (inside the profiles folder) with everything in it, never following a link and
-// never leaving the profile, within `detail_REMOVE_ENTRIES` entries and `detail_REMOVE_DEPTH` levels. True when
-// nothing is left there.
-fn detail_remove_tree(profile: const u8[:]) -> bool {
+// never leaving the profile, `step` entries a call and `detail_REMOVE_DEPTH` levels deep, calling again while a call
+// got somewhere and the clock is before `until`, and at most `detail_REMOVE_ENTRIES` entries in all. True when nothing
+// is left there; false leaves the rest, which a later start's sweep goes on with.
+fn detail_remove_tree(profile: const u8[:], step: i64, until: i64) -> bool {
     var failure: u8[512] = [0; 512];
-    let r = aukio::remove_tree(profile, aukio::TreeLimits { detail_REMOVE_ENTRIES, detail_REMOVE_DEPTH }, failure[..]);
-    return r.end == aukio::TreeEnd.Done || r.end == aukio::TreeEnd.Missing;
+    var done = 0;
+    while true {
+        let r = aukio::remove_tree(profile, aukio::TreeLimits { step, detail_REMOVE_DEPTH }, failure[..]);
+        if r.end == aukio::TreeEnd.Done || r.end == aukio::TreeEnd.Missing { return true; }
+        done += step;
+        if r.end != aukio::TreeEnd.EntryLimit || done >= detail_REMOVE_ENTRIES || aukio::now() >= until { return false; }
+    }
+    return false;
 }
 
 // Removes profiles that Orpheos which are no longer running left in `cache` (a crash, kill -9, a power cut): each
 // profile whose lock file this run can lock is removed, then its lock file. A profile whose lock another Orpheo holds
 // is never touched, nor is anything that is not a folder (a link is refused by its kind, whether or not its lock can
-// be taken), nor anything outside `cache`. At most `orpheo::SWEEP_MOST_PROFILES` profiles and about
-// `orpheo::SWEEP_BUDGET_MS` per start; the rest waits for the next. Returns the line to log, empty when there was
-// nothing to say.
+// be taken), nor anything outside `cache`. Bounded by `orpheo::SWEEP_BUDGET_MS` from before the listing, and by
+// `orpheo::SWEEP_MOST_PROFILES` locks tried; refused entries count only towards the time. It starts at a random
+// candidate, so that what it cannot remove does not hide the same profiles at every start, and a profile it removed
+// only in part keeps its (unlocked) lock file and is gone on with at a later start. Returns the line to log, empty when
+// there was nothing to say.
 fn detail_sweep(cache: const u8[:], out: u8[>..]&) {
     out.clear();
-    var names: u8[>..] = [];
-    if !list_dir(cache, names) { return; }
-    var stems: u8[>..] = [];
-    let taken, more = orpheo::sweep_candidates(names[..], "", orpheo::SWEEP_MOST_PROFILES, stems);
-    if taken == 0 { return; }
     let until = aukio::now() + orpheo::SWEEP_BUDGET_MS * 1000000;
-    var cleaned = 0;
-    var held = 0;
-    var refused = 0;
-    var left = 0;
+    var names: u8[>..] = [];
+    if !list_dir(cache, names) {
+        // A folder the user may write in but not read (mode 0300, say): no sweep, and this run's own profile cannot be
+        // removed at quit either.
+        format(out, "the folder for the browser's private profiles, ", cache, ", cannot be read, so profiles left in ",
+               "it are never removed (give yourself read permission on it)");
+        return;
+    }
+    var random: u8[4] = [0; 4];
+    random_bytes(random[..]);
+    var start = 0;
+    for b in random { start = start * 256 + b; }
+    var stems: u8[>..] = [];
+    let found = orpheo::sweep_candidates(names[..], "", start, stems);
+    if found == 0 { return; }
+    var c = orpheo::SweepCount { .. };
+    var tried = 0;
     var profile:   u8[>..] = [];
     var lock_path: u8[>..] = [];
     each_split(stems[..], '\n') {
         if it.len > 0 {
-            if aukio::now() >= until {
-                left += 1;
+            if tried >= orpheo::SWEEP_MOST_PROFILES || aukio::now() >= until {
+                c.unseen += 1;
             } else {
                 profile.clear();
                 format(profile, cache, "/", it);
@@ -199,40 +216,37 @@ fn detail_sweep(cache: const u8[:], out: u8[>..]&) {
                 format(lock_path, profile[..], orpheo::LOCK_SUFFIX);
                 let before = aukio::path_kind(profile[..]).kind;
                 if before != aukio::PathKind.Folder && before != aukio::PathKind.Missing {
-                    refused += 1;
+                    c.refused += 1;
                 } else {
+                    tried += 1;
                     let locked = aukio::try_lock_file(lock_path[..]);
                     if locked.err == aukio::Err.Again {
-                        held += 1;
+                        c.held += 1;
                     } else if locked.err != aukio::Err.Ok {
-                        refused += 1;
+                        c.refused += 1;
                     } else {
                         var lock = locked.lock;
                         // Looked at again under the lock: only a folder (or nothing, for a lone lock file) is removed.
                         let kind = aukio::path_kind(profile[..]).kind;
-                        if kind == aukio::PathKind.Folder || kind == aukio::PathKind.Missing {
-                            if kind == aukio::PathKind.Missing || detail_remove_tree(profile[..]) {
-                                aukio::remove_locked_file(lock, lock_path[..]);
-                                if kind == aukio::PathKind.Folder { cleaned += 1; }
-                            } else {
-                                aukio::remove_locked_file(lock, lock_path[..]);
-                                left += 1;
-                            }
+                        if kind == aukio::PathKind.Missing {
+                            aukio::remove_locked_file(lock, lock_path[..]);
+                            c.lone += 1;
+                        } else if kind != aukio::PathKind.Folder {
+                            aukio::unlock_file(lock);
+                            c.refused += 1;
+                        } else if detail_remove_tree(profile[..], orpheo::SWEEP_REMOVE_STEP, until) {
+                            aukio::remove_locked_file(lock, lock_path[..]);
+                            c.removed += 1;
                         } else {
                             aukio::unlock_file(lock);
-                            refused += 1;
+                            c.partly += 1;
                         }
                     }
                 }
             }
         }
     };
-    left += more;
-    if cleaned == 0 && left == 0 && refused == 0 && held == 0 { return; }
-    format(out, "stale browser profiles in ", cache, ": ", cleaned, " removed");
-    if held > 0 { format(out, ", ", held, " in use by another Orpheo"); }
-    if left > 0 { format(out, ", ", left, " left for the next start"); }
-    if refused > 0 { format(out, ", ", refused, " not touched (not a profile folder of yours)"); }
+    orpheo::sweep_line(out, cache, c);
 }
 
 fn detail_hex(out: u8[>..]&, bytes: const u8[:]) {
@@ -362,8 +376,11 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
 // its lock file unlocked, for a later start's sweep.
 fn detail_remove_profile() {
     if detail_profile.len == 0 { return; }
-    detail_remove_tree(detail_profile[..]);
-    aukio::remove_locked_file(detail_lock, detail_lock_path[..]);
+    if detail_remove_tree(detail_profile[..], detail_REMOVE_ENTRIES, aukio::now() + 1000000000 * 10) {
+        aukio::remove_locked_file(detail_lock, detail_lock_path[..]);
+    } else {
+        aukio::unlock_file(detail_lock);
+    }
     detail_profile.clear();
     detail_lock_path.clear();
 }

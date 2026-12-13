@@ -774,15 +774,41 @@ fn stale_profiles() {
     listing.append("browser-aaaaaaaaaaaaaaaa\nbrowser-aaaaaaaaaaaaaaaa.lock\nnotes.txt\nbrowser-bbbbbbbbbbbbbbbb.lock\n");
     listing.append("browser-cccccccccccccccc\nbrowser-dddddddddddddddd\nbrowser-dddddddddddddddd.beat\n");
     var out: u8[>..] = [];
-    var taken, more = orpheo::sweep_candidates(listing[..], "browser-cccccccccccccccc", 8, out);
-    assert(taken == 3 && more == 0);
+    assert(orpheo::sweep_candidates(listing[..], "browser-cccccccccccccccc", 0, out) == 3);
     assert(out[..] == "browser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\nbrowser-dddddddddddddddd\n");
-    // The cap: the rest is counted, for the next start.
-    taken, more = orpheo::sweep_candidates(listing[..], "", 2, out);
-    assert(taken == 2 && more == 2);
-    assert(out[..] == "browser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\n");
-    taken, more = orpheo::sweep_candidates("", "", 8, out);
-    assert(taken == 0 && more == 0 && out.len == 0);
+    // A sweep starts somewhere else each time and wraps round, so what it refuses cannot hide the same profiles.
+    assert(orpheo::sweep_candidates(listing[..], "", 1, out) == 4);
+    assert(out[..] == "browser-bbbbbbbbbbbbbbbb\nbrowser-cccccccccccccccc\nbrowser-dddddddddddddddd\nbrowser-aaaaaaaaaaaaaaaa\n");
+    assert(orpheo::sweep_candidates(listing[..], "", 7, out) == 4);
+    assert(out[..] == "browser-dddddddddddddddd\nbrowser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\nbrowser-cccccccccccccccc\n");
+    assert(orpheo::sweep_candidates("", "", 5, out) == 0 && out.len == 0);
+    // Tens of thousands of planted lock files: one pass, comparing each name with the one before only.
+    var many: u8[>..] = [];
+    for i in 50000 {
+        many.append("browser-");
+        var digits: u8[16] = [0; 16];
+        var v = i;
+        for k in 16 {
+            digits[15 - k] = "0123456789abcdef"[(v % 16)];
+            v = v / 16;
+        }
+        many.append(digits[..]);
+        many.append(".lock\n");
+    }
+    assert(orpheo::sweep_candidates(many[..], "", 49999, out) == 50000);
+    assert(out[..25] == "browser-000000000000c34f\n");
+    // The log line says what was removed, lone lock files included, and is empty when there is nothing to say.
+    var line: u8[>..] = [];
+    orpheo::sweep_line(line, "X", orpheo::SweepCount { .. });
+    assert(line.len == 0);
+    var lone = orpheo::SweepCount { .. };
+    lone.lone = 3;
+    orpheo::sweep_line(line, "X", lone);
+    assert(line[..] == "stale browser profiles in X: 0 removed, 3 lone lock files removed");
+    orpheo::sweep_line(line, "X", orpheo::SweepCount { 1, 0, 1, 2, 4, 5 });
+    assert(line[..] == str("stale browser profiles in X: 1 removed, 1 partly removed (the next start goes on), ",
+                           "2 in use by another Orpheo, 5 left for the next start, 4 not touched (not a profile folder ",
+                           "of yours)")[..]);
     // What the sweep found is said to every session waiting on the browser.
     fresh();
     send(0, orpheo::EngineRequest.Start);

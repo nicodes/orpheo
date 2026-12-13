@@ -410,9 +410,21 @@ class Profiles(Journeys):
             terminal.contains('engine strudel: failed', 30)
             terminal.send(F3 + F3)
             terminal.contains('layout: Plain', 5)
-            terminal.contains(failed_line, 5)
+            self.logged(terminal, failed_line)
             terminal.send(CTRL_Q)
             terminal.restored()
+
+    def logged(self, terminal, text, seconds=5):
+        """Waits for `text` in the screen's lines joined with spaces, borders and padding dropped, so that a log line
+        the panel wraps (a long cache path, as on macOS) is still found."""
+        end = time.monotonic() + seconds
+        while True:
+            terminal.pump()
+            joined = ' '.join(line.strip('│ ') for line in terminal.display().split('\n'))
+            if text in joined:
+                return
+            if time.monotonic() >= end:
+                raise AssertionError(f'Missing {text!r}:\n{terminal.display()}')
 
     def assert_untouched(self, cache, victim, before):
         self.assertEqual(sorted(str(p.relative_to(victim)) for p in victim.rglob('*')), before)
@@ -496,8 +508,7 @@ class Profiles(Journeys):
                 self.assertTrue(set(mine) <= set(both), 'the second Orpheo removed the first one\'s profile')
                 second.send(F3 + F3)
                 second.contains('layout: Plain', 5)
-                # The line can wrap after 'in use by' where the cache path is long (macOS).
-                second.contains('0 removed, 1 in use by', 5)
+                self.logged(second, '0 removed, 1 in use by another Orpheo')
                 second.send(CTRL_Q)
                 second.restored()
             self.assertEqual(self.profiles(), mine)
@@ -505,6 +516,84 @@ class Profiles(Journeys):
             first.send(CTRL_Q)
             first.restored()
         self.assertEqual(self.profiles(), [])
+
+    def timed_start(self, failed_line):
+        """As start_and_quit, with a stand-in that notes when it starts; returns the seconds from Enter to the browser
+        starting, which is when the start-up sweep is over."""
+        started = self.path / 'started-at'
+        self.environment['ORPHEO_BROWSER'] = str(self.stand_in('browser', f'echo $$ >> "{started}"\nexit 1\n'))
+        before = len(started.read_text().split()) if started.exists() else 0
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            began = time.monotonic()
+            terminal.send(DOWN + '\r')
+            end = began + 60
+            while time.monotonic() < end and not (started.exists() and len(started.read_text().split()) > before):
+                terminal.pump()
+            took = time.monotonic() - began
+            terminal.contains('engine strudel: failed', 30)
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            self.logged(terminal, failed_line)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        print(f'\nstart-up with the sweep: {took * 1000:.0f} ms', file=sys.stderr)
+        return took
+
+    def test_many_planted_lock_files_do_not_hold_the_start_up(self):
+        # 30,000 lock files without profiles, as anyone who can write in the folder could plant: the sweep reads the
+        # names in one pass, tries 8 locks and stops, inside its 250 ms; before, this start took seconds.
+        folder = self.cache / 'orpheo'
+        folder.mkdir(parents=True)
+        for i in range(30000):
+            (folder / f'browser-{i:016x}.lock').touch()
+        took = self.timed_start('8 lone lock files removed')
+        self.assertLess(took, 1.5)
+        self.assertEqual(len(self.profiles()), 30000 - 8)
+
+    def test_refused_entries_do_not_hide_a_stale_profile(self):
+        # More links with profile names than the sweep tries locks, ahead of a stale profile in the listing: refused
+        # entries count only towards the time, so the stale profile is removed at the first start.
+        folder = self.cache / 'orpheo'
+        folder.mkdir(parents=True)
+        for i in range(12):
+            os.symlink('/nonexistent', folder / f'browser-{i:016x}')
+        stale = folder / 'browser-ffffffffffffffff'
+        (stale / 'Default').mkdir(parents=True)
+        (stale / 'Default' / 'Cookies').write_text('x')
+        self.timed_start(': 1 removed')
+        self.assertFalse(os.path.lexists(stale))
+        self.assertEqual(len(self.profiles()), 12)
+
+    def test_a_large_stale_profile_is_removed_over_several_starts(self):
+        # 100,000 files take longer to remove than a start may spend: the sweep removes what it can in its time, a few
+        # thousand entries a call, leaves the rest with its lock file unlocked, and the next starts go on until it is
+        # gone.
+        stale = self.cache / 'orpheo' / 'browser-eeeeeeeeeeeeeeee'
+        for d in range(100):
+            (stale / f'd{d}').mkdir(parents=True)
+            for f in range(1000):
+                (stale / f'd{d}' / f'f{f}').touch()
+        took = self.timed_start('1 partly removed')
+        self.assertLess(took, 1.5)
+        self.assertTrue(stale.is_dir())
+        self.assertEqual(self.profiles(), ['browser-eeeeeeeeeeeeeeee', 'browser-eeeeeeeeeeeeeeee.lock'])
+        for attempt in range(20):
+            if not stale.exists():
+                break
+            took = self.timed_start('stale browser profiles in')
+            self.assertLess(took, 1.5)
+        self.assertEqual(self.profiles(), [])
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can read any folder')
+    def test_a_profiles_folder_orpheo_cannot_read_is_said(self):
+        # Write and search permission without read (mode 0300): profiles can be made but not listed, so none is ever
+        # removed by a sweep; the log says so once.
+        folder = self.cache / 'orpheo'
+        folder.mkdir(parents=True)
+        folder.chmod(0o300)
+        self.addCleanup(folder.chmod, 0o700)
+        self.start_and_quit('cannot be read, so profiles')
 
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can write in any folder')
     def test_a_cache_orpheo_cannot_write_is_refused(self):
