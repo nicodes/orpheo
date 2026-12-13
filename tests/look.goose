@@ -93,11 +93,11 @@ fn visible_cells(frame: const loon::Frame&, model: const orpheo::Model&, panel: 
     assert(orpheo::solve_view(model, placement));
     let i = orpheo::placed_index(placement, panel);
     assert(i >= 0);
-    let r = placement.leaves[i].rect;
+    let r = orpheo::panel_body(model, placement.leaves[i]);
     var count = 0;
-    // Inside the border, below the title.
-    for y in r.y + 1..r.y + r.height - 1 {
-        for x in r.x + 1..r.x + r.width - 1 {
+    // Inside the border or below the label.
+    for y in r.y..r.y + r.height {
+        for x in r.x..r.x + r.width {
             let glyph = loon::glyph_at(frame, x, y);
             let cell, _ = loon::cell_at(frame, x, y);
             if cell.style.reverse || (glyph != " " && !is_text(glyph)) { count += 1; }
@@ -106,14 +106,13 @@ fn visible_cells(frame: const loon::Frame&, model: const orpheo::Model&, panel: 
     return count;
 }
 
-// The rectangle inside a placed panel's border.
+// The rectangle a placed panel draws in: inside its border, or below its label.
 fn panel_inside(model: const orpheo::Model&, panel: orpheo::PanelKind) -> loon::Rect {
     var placement = orpheo::Placement { .. };
     assert(orpheo::solve_view(model, placement));
     let i = orpheo::placed_index(placement, panel);
     assert(i >= 0);
-    let r = placement.leaves[i].rect;
-    return loon::Rect { r.x + 1, r.y + 1, r.width - 2, r.height - 2 };
+    return orpheo::panel_body(model, placement.leaves[i]);
 }
 
 // True when the panel shows at least two different glyphs (blank cells left out).
@@ -347,7 +346,7 @@ fn main() {
         for profile in PROFILES {
             // File, deck: tempo, beat, levels, code, piano roll, strips, spectrum, log.
             model.level = orpheo::Level.File;
-            model.layouts[1] = 0;
+            model.layouts[1] = 1;
             paint(model, frame, profile, width, height);
             labels_readable(frame, profile, "deck");
             highlights_show(model.theme);
@@ -360,11 +359,12 @@ fn main() {
             assert(visible_cells(frame, model, orpheo::PanelKind.BeatBar) > 0);
             assert(visible_cells(frame, model, orpheo::PanelKind.PatternStrips) > 0);
             if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrum) > 0); }
-            // File, stage: big tempo, spectrogram, waveform, spectrum, stereo field.
-            model.layouts[1] = 1;
+            // File, stage (the first): big tempo, spectrogram, waveform, spectrum, stereo field; at 80 columns the code
+            // keeps the room and the visuals go.
+            model.layouts[1] = 0;
             paint(model, frame, profile, width, height);
             labels_readable(frame, profile, "stage");
-            assert(visible_cells(frame, model, orpheo::PanelKind.Spectrogram) > 0);
+            if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrogram) > 0); }
             if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrum) > 0); }
             // Pattern: bass (notes) and the first drums pattern (step lanes, the structure strip).
             model.level = orpheo::Level.Pattern;

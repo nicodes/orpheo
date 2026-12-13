@@ -312,7 +312,11 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
         },
         ReloadConfig => { model.effects.push(Effect.ReadConfig { true }); },
         EditConfig => { edit_config(model, -1); },
-        MoreKeys => { model.hint_page += 1; },
+        Help => {
+            field_set(model.prompt, "");
+            model.help_selected = 0;
+            model.dialog = Dialog.Help;
+        },
         NextPattern => { detail_step_pattern(model, 1); },
         PreviousPattern => { detail_step_pattern(model, -1); },
         Mute => { detail_mute(model, detail_current_pattern(model)); },
@@ -365,6 +369,26 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
             }
         },
         Picker => { picker_key(model, event, key, payload); },
+        Help => {
+            if escape { model.dialog = Dialog.None; return; }
+            var entries: i64[..MAX_HELP] = [];
+            help_entries(model, entries);
+            match key.code {
+                Up => { model.help_selected = max(0, model.help_selected - 1); return; },
+                Down => { model.help_selected = min(max(0, entries.len - 1), model.help_selected + 1); return; },
+                PageUp => { model.help_selected = max(0, model.help_selected - 8); return; },
+                PageDown => { model.help_selected = min(max(0, entries.len - 1), model.help_selected + 8); return; },
+                Enter => {
+                    if entries.len == 0 { return; }
+                    let action = ACTIONS[entries[clamp(model.help_selected, 0, entries.len - 1)]];
+                    model.dialog = Dialog.None;
+                    detail_command(model, action.command, loon_terminal::Key { code: loon_terminal::KeyCode.Character, .. });
+                    return;
+                },
+                _ => {},
+            }
+            if field_handle(model.prompt, event, payload) { model.help_selected = 0; }
+        },
         SaveLayout => {
             if escape { model.dialog = Dialog.None; return; }
             if key.code == loon_terminal::KeyCode.Enter {
@@ -447,8 +471,8 @@ fn tile_columns(model: const Model&) -> i64 {
     if !solve_view(model, placement) { return 1; }
     let i = placed_index(placement, PanelKind.FileTiles);
     if i < 0 { return 1; }
-    let r = placement.leaves[i].rect;
-    let columns, _rows, _width, _height = tile_grid(loon::Rect { r.x + 1, r.y + 1, r.width - 2, r.height - 2 }, model.files.len);
+    if model.sessions.len == 0 { return 1; }
+    let columns, _rows, _width, _height = tile_grid(panel_body(model, placement.leaves[i]), model.files.len);
     return columns;
 }
 
@@ -547,9 +571,61 @@ fn detail_panel_at(model: const Model&, x: i32, y: i32, placement: Placement&) -
 }
 
 // A click focuses the panel under it; the editor also gets clicks, drags and the wheel; the log scrolls with the wheel.
+// A click on the top line goes to that part of the breadcrumb; on the bottom line it runs the hint under it; on a file
+// it selects it, and on the selected one opens it.
+fn detail_click(model: Model&, mouse: loon_terminal::Mouse, placement: const Placement&, at: i64) -> bool {
+    if mouse.action != loon_terminal::MouseAction.Press || mouse.button != loon_terminal::MouseButton.Left { return false; }
+    if mouse.y == 0 {
+        let c = crumbs(model);
+        if mouse.x >= c.workspace && mouse.x < c.workspace_end {
+            while model.level != Level.Workspace { detail_zoom_out(model); }
+        } else if c.file >= 0 && mouse.x >= c.file && mouse.x < c.file_end && model.level == Level.Pattern {
+            detail_zoom_out(model);
+        }
+        return true;
+    }
+    if mouse.y == model.size.height - 1 {
+        if model.dialog != Dialog.None || model.arranging { return true; }
+        var hints: Hint[..MAX_HINTS] = [];
+        line_hints(model, hints);
+        var columns: i32[..MAX_HINTS] = [];
+        hint_columns(hints[..], 0, model.size.width, min(24, model.size.width / 3), columns);
+        for i in hints.len {
+            if columns[i] < 0 { continue; }
+            if mouse.x >= columns[i] && mouse.x < columns[i] + detail_hint_width(hints[i]) as i32 {
+                detail_command(model, hints[i].command, loon_terminal::Key { code: loon_terminal::KeyCode.Character, .. });
+            }
+        }
+        return true;
+    }
+    if at < 0 || placement.leaves[at].panel != PanelKind.FileTiles || model.files.len == 0 { return false; }
+    let body = panel_body(model, placement.leaves[at]);
+    if !loon::contains(body, mouse.x, mouse.y) { return false; }
+    var file = -1;
+    if model.sessions.len == 0 {
+        let row: i64 = (mouse.y - body.y) - LAUNCHER_TOP;
+        if row >= 0 { file = launcher_first(model, body) + row; }
+    } else {
+        let columns, rows_shown, width, height = tile_grid(body, model.files.len);
+        let first_row = max(0, model.selected / columns - rows_shown + 1);
+        let column: i64 = (mouse.x - body.x) / max(1, width);
+        let row: i64 = (mouse.y - body.y) / max(1, height) + first_row;
+        if column < columns { file = row * columns + column; }
+    }
+    if file < 0 || file >= model.files.len { return true; }
+    model.focus = PanelKind.FileTiles;
+    if file == model.selected && model.level == Level.Workspace { detail_open_selected(model); }
+    else { model.selected = file; }
+    return true;
+}
+
 fn detail_mouse(model: Model&, event: loon_terminal::Event, mouse: loon_terminal::Mouse, payload: const u8[:]) {
     if model.dialog != Dialog.None && model.dialog != Dialog.Find { return; }
     var placement = Placement { .. };
+    if !(has_open_file(model) && model.level != Level.Workspace && current_view(model).dragging) {
+        let under = detail_panel_at(model, mouse.x, mouse.y, placement);
+        if detail_click(model, mouse, placement, under) { return; }
+    }
     let at = detail_panel_at(model, mouse.x, mouse.y, placement);
     let dragging = has_open_file(model) && model.level != Level.Workspace && current_view(model).dragging;
     if at < 0 && !dragging { return; }
@@ -587,7 +663,7 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
         },
         Paste => {
             if model.dialog == Dialog.NewFile || model.dialog == Dialog.Tempo || model.dialog == Dialog.Find
-                || model.dialog == Dialog.Picker || model.dialog == Dialog.SaveLayout {
+                || model.dialog == Dialog.Picker || model.dialog == Dialog.SaveLayout || model.dialog == Dialog.Help {
                 field_handle(model.prompt, event, payload);
             } else if editing(model) { detail_code_event(model, event, payload); }
         },
@@ -641,6 +717,13 @@ fn detail_listed(model: Model&, ok: bool, text: const u8[:]) {
     each_split(text, '\n') { if it.len > 0 && config_lists(model.config, it) { model.files.push(FileEntry { line_of(it) }); } };
     let again = file_index(model, selected_name[..]);
     model.selected = if again >= 0 { again } else { max(0, min(model.selected, model.files.len - 1)) };
+    // First start: a workspace with one pattern file opens it.
+    let first = !model.listed_once;
+    model.listed_once = true;
+    if first && model.open_lone && model.files.len == 1 && model.sessions.len == 0 && model.level == Level.Workspace {
+        model.selected = 0;
+        detail_open_selected(model);
+    }
 }
 
 // A file was read for `target`: it becomes a new session, in the editor, with its engine starting.
@@ -787,12 +870,8 @@ fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: co
     var name_at = path.len;
     while name_at > 0 && path[name_at - 1] != '/' && path[name_at - 1] != '\\' { name_at -= 1; }
     let name = path[name_at..];
-    // The whole path once, at the first reading; later lines name the file, or write the path short.
-    if !model.config_loaded && path.len > 0 && (found || part == 0) {
-        let key = command_key(config_bindings(model.config_next), Command.EditConfig);
-        log_add(model, LogLevel.Info, str("configuration: ", display_path(model, path[..], false)[..], if found { "" } else { " (not there yet; " },
-                                          if found { "" } else { key[..] }, if found { "" } else { " makes it)" }));
-    }
+    // The paths are not said at start (they are chatter there): the help list and F6 lead to the files, and a note
+    // about a file names it with its line.
     if part == 0 {
         model.config_next = Config { .. };
         if found { config_read(model.config_next, text, name, notes); }

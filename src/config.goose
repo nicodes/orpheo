@@ -87,6 +87,8 @@ struct Config {
     rules:           TraitRule[..MAX_RULES]              = [],
     // The colours; the profile is the terminal's, set when the theme is applied (`config_theme`).
     theme: Theme = Theme { .. },
+    // [look] borders: every panel in a rounded box, as before the borderless look.
+    borders: bool = false,
 }
 
 // True when the workspace lists a file of this name: by its extension, compared without case.
@@ -168,6 +170,12 @@ fn config_layout(config: const Config&, level: Level, index: i64) -> Layout {
         k += 1;
     }
     return level_layout(level, 0);
+}
+
+// True when the user's configuration replaces the built-in layout with this id.
+fn config_overrides(config: const Config&, id: const u8[:]) -> bool {
+    for l in config.layouts { if l.id[..] == id { return true; } }
+    return false;
 }
 
 // The index of the layout of `level` with `id`, or -1.
@@ -279,6 +287,19 @@ fn config_read(config: Config&, input: const u8[:], file: const u8[:], notes: u8
             if expect(top, toml::Kind.Table, "workspace") { detail_read_workspace(config, doc, top, notes, file); }
         } else if key == "keys" {
             if expect(top, toml::Kind.Table, "keys") { detail_read_keys(config, doc, top, notes, file); }
+        } else if key == "look" {
+            if expect(top, toml::Kind.Table, "look") {
+                var c = doc.values[top].first;
+                while c >= 0 {
+                    if toml::key_of(doc, c) == "borders" {
+                        if doc.values[c].kind == toml::Kind.Boolean { config.borders = doc.values[c].boolean; }
+                        else { note(c, "borders is true or false; it is ignored"); }
+                    } else {
+                        unknown(c, "look setting");
+                    }
+                    c = doc.values[c].next;
+                }
+            }
         } else {
             unknown(top, "setting");
         }
@@ -822,6 +843,8 @@ fn config_print(out: u8[>..]&) {
         out.append(action.about);
         out.push('\n');
     }
+    format(out, "\n# The look: borders = true draws every panel in a box; by default a panel is a label and space.\n",
+           "[look]\nborders = false\n");
     format(out, "\n# Colours, as \"#rrggbb\". Terminals with fewer colours get the nearest they have.\n", "[theme]\n");
     var theme = Theme { .. };
     for i in detail_THEME_KEYS.len {

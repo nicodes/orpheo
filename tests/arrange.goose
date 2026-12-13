@@ -11,7 +11,7 @@ let PATTERNS = "setcps(0.5)\n\n$: s(\"bd sd\")\n\nbass: note(\"c2 e2 g2\")\n  .l
 
 fn shows(model: orpheo::Model&, text: const u8[:]) -> bool {
     let screen = check::screen(model, 160, 45);
-    return check::has(screen[..], text);
+    return check::shown(screen[..], text);
 }
 
 fn kind_at(model: const orpheo::Model&, node: i64) -> orpheo::PanelKind { return orpheo::leaf_panel(model.arrange.nodes[node]); }
@@ -50,7 +50,10 @@ fn main() {
         }
     }
     play(40);
-    assert(model.level == orpheo::Level.File && orpheo::view_layout(model).id[..] == "deck");
+    // The File level starts in Stage; F3 goes on to Deck, the layout these checks rearrange.
+    assert(model.level == orpheo::Level.File && orpheo::view_layout(model).id[..] == "stage");
+    check::press(model, host, check::function(3));
+    assert(orpheo::view_layout(model).id[..] == "deck");
     let text_before = check::text(model);
 
     // F4 enters on the focused panel, the code.
@@ -208,9 +211,12 @@ fn main() {
     model.arrange_cell = orpheo::find_leaf(model.arrange, orpheo::PanelKind.Log);
     check::press(model, host, check::char('+'));
     check::press(model, host, check::escape());
-    assert(model.edited_on[1] && shows(model, "layout: Live! (changed, not saved)"));
+    assert(model.edited_on[1] && shows(model, "stays in use until F3"));
     check::press(model, host, check::function(3));
     assert(!model.edited_on[1] && check::log_has(model, "the unsaved changes to the layout were dropped"));
+    // Round to Deck again (past Stage, the first).
+    check::press(model, host, check::function(3));
+    assert(orpheo::view_layout(model).id[..] == "deck");
 
     // t makes the layout being arranged the level's start layout, once it is saved; the hint line names the key.
     check::press(model, host, check::function(4));

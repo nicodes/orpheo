@@ -12,7 +12,7 @@ import std;
 // editor up keeps its text in `docs`, a byte arena, since a growable text cannot be an element of the sessions array.
 
 // A question or prompt that takes the keyboard until it is answered.
-enum Dialog { None, Unsaved, NewFile, Tempo, Find, Picker, SaveLayout }
+enum Dialog { None, Unsaved, NewFile, Tempo, Find, Picker, SaveLayout, Help }
 
 // What to do once the unsaved changes are saved or discarded.
 enum After { Nothing, Quit }
@@ -200,10 +200,16 @@ root struct Model {
     config_path: u8[>..] = [],
     // The user's home folder, to write paths under it as ~ (`display_path`); empty when unknown.
     home: u8[>..] = [],
-    // The page of the key hint line shown (MoreKeys), and what the line was for when it was chosen: a different
-    // level, mode or focus starts at the first page again.
+    // The page of the layout mode's key hint line shown (? or F1 there), and what the line was for when it was chosen: a
+    // different level, mode or focus starts at the first page again.
     hint_page:    i64 = 0,
     hint_context: i64 = 0,
+    // The help list (F1): the selected entry among those its filter (the prompt) matches.
+    help_selected: i64 = 0,
+    // The workspace was listed at least once; and whether its first listing opens a lone pattern file (the app's
+    // first start does; the reducer's checks start at the Workspace level).
+    listed_once: bool = false,
+    open_lone:   bool = false,
     // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
     config_notes_user:  u8[>..] = [],
     config_notes_local: u8[>..] = [],

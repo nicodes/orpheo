@@ -25,6 +25,7 @@ import .src.theme;
 import .src.config;
 import .src.arrange;
 import .src.keymap;
+import .src.help;
 import .src.model;
 import .src.sessions;
 import .src.update;

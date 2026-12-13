@@ -5,6 +5,16 @@ namespace orpheo;
 // level is the one it opens with; "plain" is what a level falls back to when the terminal is too small for the
 // others.
 
+// Panels have no boxes by default: a label line and a blank column or row between them (view.goose). The top strip
+// is the tempo in big figures and the beat across the top, four rows with its gap.
+
+// Workspace before any file is open: the list of pattern files, nothing else (view_layout picks it).
+fn preset_launcher() -> Layout {
+    var l = new_layout("launcher", "Launcher", Level.Workspace);
+    add_leaf(l, 0, PanelKind.FileTiles);
+    return l;
+}
+
 // Workspace, "mission control" (mockup G): the file tiles, and beside them the focused file's cycle radar and tempo,
 // loudness history, engine health and the log of every file.
 fn preset_mission() -> Layout {
@@ -12,10 +22,10 @@ fn preset_mission() -> Layout {
     add_split(l, 0, SplitAxis.Row);
     add_leaf(l, 1, PanelKind.FileTiles, weight(3));
     add_split(l, 1, SplitAxis.Column, weight(2));
-    add_split(l, 2, SplitAxis.Row, cells(9));
+    add_split(l, 2, SplitAxis.Row, cells(10));
     add_leaf(l, 3, PanelKind.CycleRadar, weight(3));
     add_leaf(l, 3, PanelKind.Tempo, weight(2));
-    add_leaf(l, 2, PanelKind.LoudnessHistory, cells(6));
+    add_leaf(l, 2, PanelKind.LoudnessHistory, cells(7));
     add_leaf(l, 2, PanelKind.EngineHealth, cells(6));
     add_leaf(l, 2, PanelKind.Log, weight(1), "all");
     return l;
@@ -29,12 +39,34 @@ fn preset_workspace_plain() -> Layout {
     return l;
 }
 
+// File, "stage" (mockup F), the File level's first layout: the tempo and the beat across the top; the code, the largest
+// thing on screen, with the spectrogram beside it; the waveform, spectrum and stereo field below where there is room.
+// The log is the status line at the bottom of the screen. The code comes first (`solve_view`): on a 120x30 terminal
+// this is the top strip, the code and one column of visuals.
+fn preset_stage() -> Layout {
+    var l = new_layout("stage", "Stage", Level.File);
+    add_split(l, 0, SplitAxis.Column);
+    add_split(l, 1, SplitAxis.Row, cells(4));
+    add_leaf(l, 2, PanelKind.Tempo, weight(2));
+    add_leaf(l, 2, PanelKind.BeatBar, weight(3));
+    add_split(l, 1, SplitAxis.Row, weight(3));
+    add_leaf(l, 2, PanelKind.Editor, weight(3));
+    add_split(l, 2, SplitAxis.Column, weight(2));
+    add_leaf(l, 3, PanelKind.Spectrogram, weight(3));
+    add_leaf(l, 3, PanelKind.LevelMeters, cells(4));
+    add_split(l, 1, SplitAxis.Row, cells(10));
+    add_leaf(l, 2, PanelKind.Waveform, weight(3));
+    add_leaf(l, 2, PanelKind.Spectrum, weight(2));
+    add_leaf(l, 2, PanelKind.StereoField, weight(1));
+    return l;
+}
+
 // File, "deck" (mockup E): tempo, beat and levels across the top; the code over a piano roll; the pattern strips,
-// the spectrum and the log beside them. (The scope is in "stage" and at the Pattern level.)
+// the spectrum and the log beside them.
 fn preset_deck() -> Layout {
     var l = new_layout("deck", "Deck", Level.File);
     add_split(l, 0, SplitAxis.Column);
-    add_split(l, 1, SplitAxis.Row, cells(5));
+    add_split(l, 1, SplitAxis.Row, cells(4));
     add_leaf(l, 2, PanelKind.Tempo, weight(3));
     add_leaf(l, 2, PanelKind.BeatBar, weight(2));
     add_leaf(l, 2, PanelKind.LevelMeters, weight(3));
@@ -46,24 +78,6 @@ fn preset_deck() -> Layout {
     add_leaf(l, 3, PanelKind.PatternStrips, weight(2));
     add_leaf(l, 3, PanelKind.Spectrum, weight(2));
     add_leaf(l, 3, PanelKind.Log, weight(3));
-    return l;
-}
-
-// File, "stage" (mockup F), for performing: big tempo and the beat; the code with a spectrogram beside it; the
-// waveform, spectrum and stereo field below.
-fn preset_stage() -> Layout {
-    var l = new_layout("stage", "Stage", Level.File);
-    add_split(l, 0, SplitAxis.Column);
-    add_split(l, 1, SplitAxis.Row, cells(7));
-    add_leaf(l, 2, PanelKind.Tempo, weight(2));
-    add_leaf(l, 2, PanelKind.BeatBar, weight(3));
-    add_split(l, 1, SplitAxis.Row, weight(3));
-    add_leaf(l, 2, PanelKind.Editor, weight(3));
-    add_leaf(l, 2, PanelKind.Spectrogram, weight(2));
-    add_split(l, 1, SplitAxis.Row, weight(1));
-    add_leaf(l, 2, PanelKind.Waveform, weight(3));
-    add_leaf(l, 2, PanelKind.Spectrum, weight(2));
-    add_leaf(l, 2, PanelKind.StereoField, weight(1));
     return l;
 }
 
@@ -97,7 +111,7 @@ fn level_layout(level: Level, index: i64) -> Layout {
     let i = clamp(index, 0, level_layout_count(level) - 1);
     return match level {
         Workspace => if i == 0 { preset_mission() } else { preset_workspace_plain() },
-        File => if i == 0 { preset_deck() } else if i == 1 { preset_stage() } else { preset_file_plain() },
+        File => if i == 0 { preset_stage() } else if i == 1 { preset_deck() } else { preset_file_plain() },
         Pattern => if i == 0 { preset_automatic() } else { preset_pattern_plain() },
     };
 }
@@ -128,7 +142,7 @@ fn automatic_layout(shown: u64, varying: const bool[:], code_lines: i64) -> Layo
     }
     add_split(l, 0, SplitAxis.Column);
     if has(PanelKind.Tempo) || has(PanelKind.BeatBar) {
-        add_split(l, 1, SplitAxis.Row, cells(5));
+        add_split(l, 1, SplitAxis.Row, cells(4));
         if has(PanelKind.Tempo) { add_leaf(l, 2, PanelKind.Tempo, weight(1)); }
         if has(PanelKind.BeatBar) { add_leaf(l, 2, PanelKind.BeatBar, weight(3)); }
     }

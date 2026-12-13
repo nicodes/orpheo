@@ -52,6 +52,25 @@ fn screen(model: orpheo::Model&, width: i32, height: i32) -> u8[>..] {
 
 fn has(text: const u8[:], part: const u8[:]) -> bool { return find(text, part) >= 0; }
 
+// A panel's title as the screen shows it without borders: "Spectrum · pattern bass" is a label line with SPECTRUM at
+// the left and "pattern bass" at the right; "Spectrum" alone is a label line with SPECTRUM.
+fn labelled(screen: const u8[:], title: const u8[:]) -> bool {
+    var cut = find(title, " · ");
+    let name_end = if cut < 0 { title.len } else { cut };
+    var name: u8[>..] = [];
+    for c in title[..name_end] { name.push(if c >= 'a' && c <= 'z' { c - 32 } else { c }); }
+    let detail = if cut < 0 { "" } else { title[cut + 4..] };
+    var found = false;
+    each_split(screen, '\n') {
+        let at = find(it, name[..]);
+        if at >= 0 && find(it[at + name.len..], detail) >= 0 { found = true; }
+    };
+    return found;
+}
+
+// Shown on screen, as text or as a panel's label.
+fn shown(screen: const u8[:], text: const u8[:]) -> bool { return has(screen, text) || labelled(screen, text); }
+
 // A fresh, empty folder under .artifacts (the tests run from the repository root).
 fn scratch(name: const u8[:]) -> u8[>..] {
     assert(make_dir(".artifacts"));

@@ -67,180 +67,246 @@ fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
     }
 }
 
-// The top line. In order of importance, each later item shortened or dropped before an earlier one loses anything
-// (an item with no room is left out, and a later one that fits in the room left still shows):
-//   1. the app's name;
-//   2. where you are: the workspace's folder, the file (and whether it is modified), the pattern; where the items 3
-//      to 5 (in the layout mode, also the layout's name) have no room, the folder's name gives way to "…";
-//   3. in the layout mode, "ARRANGING";
-//   4. the engine's state, at the right, in its shortest form ("playing", "silent", "stopped"; "no engine" for a
-//      configuration file);
-//   5. the details of where you are, short: "pattern 1/2 · muted" at the Pattern level, "3 files · 1 open · 1 playing"
-//      at the Workspace level;
-//   6. the layout's name ("layout: Deck");
-//   7. the engine's state with its name and tempo ("null: playing · 120 bpm");
-//   8. the rest of the details: the pattern's lines;
-//   9. the engine's state in full ("engine null: running, playing · 120 bpm");
-//  10. whether the layout was changed and not saved.
-// In the layout mode the layout is what is being arranged: its name and whether it changed ("ARRANGING Deck (changed,
-// not saved)") come right after 4.
-// So whether sound is playing outlasts the pattern's lines and the layout's name; and where the line is short, the
-// short state and the layout's name come before the engine's name, the tempo and the whole state.
-fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
-    let theme = model.theme;
-    loon::fill(frame, area, style_text(theme));
-    var x = area.x;
-    fn part(text: const u8[:], style: loon::Style) {
-        loon::text(frame, area, x, area.y, text, style);
-        x += loon::text_width(text) as i32;
-    }
-    part(" ORPHEO ", style_bar(theme));
-    part(" ", style_text(theme));
-    // The workspace by its folder's name; the full path is what Orpheo was started with.
-    var folder = model.workspace[..];
-    while folder.len > 1 && (folder[folder.len - 1] == '/' || folder[folder.len - 1] == '\\') { folder = folder[..folder.len - 1]; }
-    var cut = 0;
-    for i in folder.len { if (folder[i] == '/' || folder[i] == '\\') && i + 1 < folder.len { cut = i + 1; } }
-    folder = folder[cut..];
-    // The engine of what is shown: none, then its forms from shortest to whole (each ends in a space, the right margin).
-    var forms: u8[>..]  = [];
-    var ends:  i64[..4] = [];
-    ends.push(0);
-    let i = panel_session(model);
-    if i >= 0 {
-        let s = model.sessions[i];
-        if s.part >= 0 {
-            forms.append("no engine ");
-            ends.push(forms.len);
-            forms.append("configuration file · no engine ");
-            ends.push(forms.len);
-        } else {
-            let state = if s.status == EngineStatus.Running { if s.frame.running { "playing" } else { "silent" } } else { status_name(s.status) };
-            var tempo: u8[>..] = [];
-            let cps = session_cps(s);
-            if cps > 0.0 { format(tempo, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
-            format(forms, state, " ");
-            ends.push(forms.len);
-            format(forms, s.caps.name[..], ": ", state, tempo[..], " ");
-            ends.push(forms.len);
-            format(forms, "engine ", s.caps.name[..], ": ", status_name(s.status));
-            if s.status == EngineStatus.Running { format(forms, ", ", state); }
-            format(forms, tempo[..], " ");
-            ends.push(forms.len);
-        }
-    }
-    // The details of where you are: none, short, whole.
-    var details:       u8[>..] = [];
-    var details_short: i64     = 0;
-    let p = focused_pattern(model);
-    let deep = model.level != Level.Workspace && has_open_file(model);
-    if deep {
+// ---- The top line ----
+//
+// At the left, where you are: "Workspace › listen.strudel › bass", the current level bright and the others dim, then
+// the keys that go in and out (while the keys are not in the code) and, at the Pattern level, which pattern of how many
+// and its mute or solo. In the layout mode, ARRANGING and the layout's name. At the right, in words, what the sound is
+// doing: "● playing · 120 bpm", "silent", "stopped". The layout's name shows only in the layout mode.
+
+// Where the parts of the breadcrumb are, for drawing and for clicks: each part's first column and the column after
+// it, -1 when the part is not there.
+struct Crumbs {
+    workspace: i32 = -1, workspace_end: i32 = -1,
+    file:      i32 = -1, file_end:      i32 = -1,
+    pattern:   i32 = -1, pattern_end:   i32 = -1,
+    end: i32 = 0,
+}
+
+fn crumbs(model: const Model&, x0: i32 = 1) -> Crumbs {
+    var c = Crumbs { .. };
+    var x = x0;
+    c.workspace = x;
+    x += loon::text_width("Workspace") as i32;
+    c.workspace_end = x;
+    if model.level != Level.Workspace && has_open_file(model) {
         let s = model.sessions[model.current];
+        x += 3;
+        c.file = x;
+        x += loon::text_width(s.name[..]) as i32 + (if s.dirty { 2 } else { 0 });
+        c.file_end = x;
+        let p = focused_pattern(model);
         if model.level == Level.Pattern && p >= 0 {
-            format(details, "  pattern ", p + 1, "/", s.patterns.len);
-            if s.patterns[p].span.muted { details.append(" · muted"); }
-            if s.patterns[p].soloed { details.append(" · solo"); }
-            details_short = details.len;
-            format(details, " · lines ", s.patterns[p].span.first_line, "-", s.patterns[p].span.last_line);
+            x += 3;
+            c.pattern = x;
+            x += loon::text_width(s.patterns[p].display[..]) as i32;
+            c.pattern_end = x;
         }
-    } else {
+    }
+    c.end = x;
+    return c;
+}
+
+// What the sound is doing, in words, longest first: the forms the top line chooses from.
+fn detail_sound_state(model: const Model&, long: u8[>..]&, short: u8[>..]&) -> bool {
+    if model.level == Level.Workspace {
         var playing = 0;
         for s in model.sessions { if s.status == EngineStatus.Running && s.frame.running { playing += 1; } }
-        format(details, "  ", model.files.len, if model.files.len == 1 { " file · " } else { " files · " }, model.sessions.len,
-               " open · ", playing, " playing");
-        details_short = details.len;
+        if model.sessions.len == 0 { return false; }
+        if playing == 0 { long.append("nothing playing"); short.append("silent"); return false; }
+        format(long, "● ", playing, " playing");
+        format(short, "● ", playing);
+        return true;
     }
-    // Where the rest of the line has no room for the items 3 to 5 (in the layout mode, also the layout's name), the
-    // folder's name gives way to "…".
-    var tail: u8[>..] = [];
-    if deep {
+    if !has_open_file(model) { return false; }
+    let s = model.sessions[model.current];
+    if s.part >= 0 { long.append("configuration file"); short.append("config"); return false; }
+    let cps = session_cps(s);
+    var tempo: u8[>..] = [];
+    if cps > 0.0 { format(tempo, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
+    match s.status {
+        Running => {
+            if s.frame.running {
+                format(long, "● playing", tempo[..]);
+                short.append("● playing");
+                return true;
+            }
+            let key = command_key(config_bindings(model.config), Command.Evaluate);
+            format(long, "silent · ", key[..], " plays");
+            short.append("silent");
+        },
+        Starting => { long.append("starting the engine…"); short.append("starting"); },
+        Failed => { long.append("the engine failed · see the log"); short.append("failed"); },
+        Stopped => {
+            let key = command_key(config_bindings(model.config), Command.ToggleEngine);
+            format(long, "stopped · ", key[..], " starts");
+            short.append("stopped");
+        },
+    }
+    return false;
+}
+
+fn detail_top_line(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+    let theme = model.theme;
+    loon::fill(frame, area, style_text(theme));
+    let c = crumbs(model, area.x + 1);
+    let level = model.level;
+    fn at(x: i32, text: const u8[:], style: loon::Style) { loon::text(frame, area, x, area.y, text, style); }
+    let bright = style_accent(theme);
+    at(c.workspace, "Workspace", if level == Level.Workspace { bright } else { style_dim(theme) });
+    if c.file >= 0 {
         let s = model.sessions[model.current];
-        format(tail, " › ", s.name[..], if s.dirty { " (modified)" } else { "" });
-        if model.level == Level.Pattern && p >= 0 { format(tail, " › ", s.patterns[p].display[..]); }
-    }
-    if model.arranging { tail.append("  ARRANGING"); }
-    let shortest = if ends.len > 1 { 2 + loon::text_width(forms[..ends[1]]) as i32 } else { 0 };
-    var named: u8[>..] = [];
-    if model.arranging {
-        format(named, " ", view_layout(model).name[..]);
-        if model.arrange_changed { named.append(" (changed, not saved)"); }
-    }
-    let crowded = x + loon::text_width(folder) as i32 + loon::text_width(tail[..]) as i32 + shortest
-                  + loon::text_width(details[..details_short]) as i32 + loon::text_width(named[..]) as i32 > area.x + area.width;
-    part(if crowded { "…" } else { folder }, style_dim(theme));
-    if deep {
-        let s = model.sessions[model.current];
-        part(" › ", style_dim(theme));
-        part(s.name[..], if model.level == Level.File { style_accent(theme) } else { style_text(theme) });
-        if s.dirty { part(" (modified)", style_dim(theme)); }
-        if model.level == Level.Pattern && p >= 0 {
-            part(" › ", style_dim(theme));
-            part(s.patterns[p].display[..], style_accent(theme));
+        at(c.workspace_end, " › ", style_dim(theme));
+        at(c.file, s.name[..], if level == Level.File { bright } else { style_dim(theme) });
+        if s.dirty { at(c.file_end - 2, " ●", style_dim(theme)); }
+        if c.pattern >= 0 {
+            at(c.file_end, " › ", style_dim(theme));
+            at(c.pattern, s.patterns[focused_pattern(model)].display[..], bright);
         }
     }
-    if model.arranging { part("  ARRANGING", style_accent(theme)); }
-    // The layout's name: none, the name, the name and whether it changed.
-    let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
-    let changed = if model.arranging { model.arrange_changed } else { model.edited_on[slot] };
-    var layout: u8[>..] = [];
-    format(layout, if model.arranging { " " } else { "  layout: " }, view_layout(model).name[..]);
-    let layout_name = layout.len;
-    if changed { layout.append(" (changed, not saved)"); }
-    // The engine's form k (0: none) and its width.
-    fn engine(k: i64) -> const u8[:] { return if k <= 0 { forms[..0] } else { forms[ends[k - 1]..ends[k]] }; }
-    var e: i64 = 0;
-    var d: i64 = 0;
-    var l: i64 = 0;
-    let room = area.x + area.width - x;
-    fn used(te: i64, td: i64, tl: i64) -> i32 {
-        var w = loon::text_width(if td == 0 { "" } else if td == 1 { details[..details_short] } else { details[..] });
-        w += loon::text_width(if tl == 0 { "" } else if tl == 1 { layout[..layout_name] } else { layout[..] });
-        if te > 0 { w += 2 + loon::text_width(engine(te)); }
-        return w as i32;
+    // After the breadcrumb: the mode, or where you are among the patterns, and the keys in and out.
+    var x = c.end + 2;
+    var after: u8[>..] = [];
+    var after_style = style_dim(theme);
+    if model.arranging {
+        format(after, "ARRANGING ", view_layout(model).name[..], if model.arrange_changed { " (changed, not saved)" } else { "" });
+        after_style = bright;
+    } else {
+        let p = focused_pattern(model);
+        if level == Level.Pattern && p >= 0 {
+            let s = model.sessions[model.current];
+            format(after, "pattern ", p + 1, " of ", s.patterns.len);
+            if s.patterns[p].soloed { after.append(" · solo"); }
+            if s.patterns[p].span.muted { after.append(" · muted"); }
+        }
+        if !editing(model) && model.dialog == Dialog.None {
+            let keys = config_bindings(model.config);
+            let out = command_key(keys, Command.ZoomOut, KeyContext.Browsing);
+            let into = command_key(keys, Command.ZoomIn, KeyContext.Browsing);
+            if after.len > 0 { after.append("   "); }
+            if level == Level.Workspace { if model.files.len > 0 { format(after, into[..], " opens"); } }
+            else if level == Level.File { format(after, out[..], " ‹  ", into[..], " ›"); }
+            else { format(after, out[..], " ‹"); }
+        }
     }
-    let most = ends.len - 1;
-    // The steps, in order: [what, to]; 0 the engine, 1 the details, 2 the layout. A step the line has nothing for is skipped.
-    // In the layout mode the layout's name is what is being arranged: it comes right after the engine's shortest state.
-    let steps = if model.arranging { [[0, 1], [2, 1], [2, 2], [1, 1], [0, 2], [1, 2], [0, 3]] }
-                else { [[0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [0, 3], [2, 2]] };
-    for step in steps {
-        var ne = e;
-        var nd = d;
-        var nl = l;
-        if step[0] == 0 { if step[1] > most { continue; } ne = max(e, step[1]); }
-        else if step[0] == 1 { nd = max(d, step[1]); }
-        else { nl = max(l, step[1]); }
-        // A step that does not fit is left out; a later, narrower one may still show in the room left.
-        if used(ne, nd, nl) > room { continue; }
-        e = ne;
-        d = nd;
-        l = nl;
+    // The sound's state at the right, the longest form that leaves the breadcrumb whole.
+    var long: u8[>..] = [];
+    var short: u8[>..] = [];
+    let playing = detail_sound_state(model, long, short);
+    let right_edge = area.x + area.width - 1;
+    let room = right_edge - x - 2;
+    let state = if loon::text_width(long[..]) as i32 + loon::text_width(after[..]) as i32 <= room { long[..] }
+                else if loon::text_width(long[..]) as i32 <= room - 2 { long[..] }
+                else { short[..] };
+    let state_width = loon::text_width(state) as i32;
+    let after_room = right_edge - state_width - 2 - x;
+    if after.len > 0 && after_room > 3 {
+        let fitted = fit_text(after[..], after_room);
+        at(x, fitted[..], after_style);
     }
-    let shown_details = if d == 0 { "" } else if d == 1 { details[..details_short] } else { details[..] };
-    let shown_layout = if l == 0 { "" } else if l == 1 { layout[..layout_name] } else { layout[..] };
-    if model.arranging { part(shown_layout, style_accent(theme)); }
-    part(shown_details, style_dim(theme));
-    if !model.arranging { part(shown_layout, style_dim(theme)); }
-    if e > 0 {
-        let form = engine(e);
-        loon::text(frame, area, area.x + area.width - loon::text_width(form) as i32, area.y, form, style_dim(theme));
+    if state.len > 0 && right_edge - state_width > c.end {
+        at(right_edge - state_width, state, if playing { bright } else { style_dim(theme) });
     }
 }
 
-// One hint of a key hint line: its keys, what they do, and whether the action is unavailable here (greyed).
-struct Hint { keys: u8[..32] = [], label: u8[..48] = [], greyed: bool = false }
+// ---- The bottom line ----
+//
+// At the left the newest log line, as one quiet status line (errors red, warnings orange); at the right at most four
+// key hints for where you are, then "F1 help". Hints are clickable.
+
+struct Hint { keys: u8[..32] = [], label: u8[..48] = [], greyed: bool = false, command: Command = Command.None }
 
 let MAX_HINTS = 40;
+let MAX_LINE_HINTS = 5;
 
-fn detail_hint(out: Hint[..MAX_HINTS]&, keys: const u8[:], label: const u8[:], greyed: bool = false) {
+fn detail_hint(out: Hint[..MAX_HINTS]&, keys: const u8[:], label: const u8[:], greyed: bool = false, command: Command = Command.None) {
     if out.len >= MAX_HINTS || keys.len == 0 { return; }
-    var h = Hint { greyed: greyed, .. };
+    var h = Hint { greyed: greyed, command: command, .. };
     h.keys.append(keys[..min(keys.len, 32)]);
     h.label.append(label[..min(label.len, 48)]);
     out.push(h);
 }
 
 fn detail_hint_width(h: const Hint&) -> i64 { return loon::text_width(h.keys[..]) + 1 + loon::text_width(h.label[..]); }
+
+// The hints of the bottom line for where you are: up to four from `KEY_HELP`, then help.
+fn line_hints(model: const Model&, out: Hint[..MAX_HINTS]&) {
+    out.clear();
+    let typing = editing(model);
+    let bit = level_bit(model.level);
+    let config = editing_config(model) && model.level != Level.Workspace;
+    let keys = config_bindings(model.config);
+    for help in KEY_HELP {
+        if out.len >= MAX_LINE_HINTS - 1 { break; }
+        if (help.levels & bit) == 0 { continue; }
+        if config && (engine_command(help.command) || help.command == Command.ZoomIn) { continue; }
+        if help.context == KeyContext.Editing && !typing { continue; }
+        if help.context == KeyContext.Browsing && typing { continue; }
+        if model.level == Level.Workspace && help.command == Command.ZoomIn && model.files.len == 0 { continue; }
+        let text = hint_keys(keys, help);
+        var label = help.label;
+        if config && help.command == Command.Save { label = "save and apply"; }
+        if help.command == Command.ZoomOut { label = if model.level == Level.Pattern { "file" } else { "workspace" }; }
+        detail_hint(out, text[..], label, false, help.command);
+    }
+    let help_key = command_key(keys, Command.Help);
+    detail_hint(out, help_key[..], "help", false, Command.Help);
+}
+
+// Where each hint of `hints` starts on a line `width` wide, right-aligned with two columns between; hints that do not
+// fit before `min_left` are left out from the end, keeping the last (help). -1 for a hint left out.
+fn hint_columns(hints: const Hint[:], x0: i32, width: i32, min_left: i32, out: i32[..MAX_HINTS]&) {
+    out.clear();
+    for h in hints { out.push(-1); }
+    if hints.len == 0 { return; }
+    let last = hints.len - 1;
+    // How many of the hints before help fit.
+    var keep = last;
+    var total: i64 = 0;
+    loop {
+        total = detail_hint_width(hints[last]);
+        for j in keep { total += detail_hint_width(hints[j]) + 2; }
+        if x0 + width - 1 - total >= x0 + min_left || keep == 0 { break; }
+        keep -= 1;
+    }
+    var at: i64 = x0 + width - 1 - total;
+    for j in keep {
+        out[j] = at as i32;
+        at += detail_hint_width(hints[j]) + 2;
+    }
+    out[last] = at as i32;
+}
+
+fn detail_draw_hint(model: const Model&, frame: loon::Frame&, area: loon::Rect, h: const Hint&, at: i64) {
+    let theme = model.theme;
+    loon::text(frame, area, at as i32, area.y, h.keys[..], if h.greyed { style_dim(theme) } else { style_accent(theme) });
+    loon::text(frame, area, (at + loon::text_width(h.keys[..]) + 1) as i32, area.y, h.label[..], style_dim(theme));
+}
+
+fn detail_status_line(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+    let theme = model.theme;
+    var hints: Hint[..MAX_HINTS] = [];
+    line_hints(model, hints);
+    var columns: i32[..MAX_HINTS] = [];
+    hint_columns(hints[..], area.x, area.width, min(24, area.width / 3), columns);
+    var first: i32 = area.x + area.width;
+    for i in hints.len {
+        if columns[i] < 0 { continue; }
+        detail_draw_hint(model, frame, area, hints[i], columns[i]);
+        first = min(first, columns[i]);
+    }
+    // The newest log line of what is shown, in the room left.
+    var i = model.log.len - 1;
+    let shown = panel_session(model);
+    while i >= 0 && !(model.log[i].session < 0 || model.log[i].session == shown || model.level == Level.Workspace) { i -= 1; }
+    if i < 0 { return; }
+    let entry = model.log[i];
+    let room = first - area.x - 3;
+    if room < 8 { return; }
+    let fitted = fit_text(log_line(model, entry), room);
+    let style = match entry.level { Error => style_keyword(theme), Warning => style_accent(theme), Info => style_dim(theme) };
+    loon::text(frame, area, area.x + 1, area.y, fitted[..], style);
+}
 
 // Draws a hint line: the hints in order, most important first, and `last` (if any) pinned at the right. When they
 // do not all fit they are split into pages, in order, and a "more" hint names the key that turns the page
@@ -258,8 +324,7 @@ fn detail_draw_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect,
     var more = Hint { .. };
     if !fits {
         let typing = editing(model);
-        let key = command_key(config_bindings(model.config), Command.MoreKeys, if typing { KeyContext.Editing } else { KeyContext.Browsing });
-        more.keys.append(key[..min(key.len, 32)]);
+        more.keys.append(if typing { "F1" } else { "?" });
         right -= loon::text_width(more.keys[..]) + 1 + loon::text_width(if area.width >= 60 { "more 9/9" } else { "9/9" }) + 2;
     }
     // Pages: the hints in order, a new page where the next does not fit.
@@ -312,22 +377,7 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
                 detail_arrange_hints(model, frame, area);
                 return;
             }
-            let typing = editing(model);
-            let bit = level_bit(model.level);
-            var hints: Hint[..MAX_HINTS] = [];
-            let config = editing_config(model) && model.level != Level.Workspace;
-            for help in KEY_HELP {
-                if (help.levels & bit) == 0 { continue; }
-                if config && (engine_command(help.command) || (help.command == Command.ZoomIn && model.level == Level.File)) { continue; }
-                if help.context == KeyContext.Editing && !typing { continue; }
-                if help.context == KeyContext.Browsing && typing { continue; }
-                let greyed = help.command == Command.Tempo && has_open_file(model) && !model.sessions[model.current].caps.tempo;
-                // The user's keys when the configuration bound the command; no hint when it left it none.
-                let keys = hint_keys(config_bindings(model.config), model.config.rebound, help);
-                if keys.len == 0 { continue; }
-                detail_hint(hints, keys[..], if config && help.command == Command.Save { "save and apply" } else { help.label }, greyed);
-            }
-            detail_draw_hints(model, frame, area, hints[..], []);
+            detail_status_line(model, frame, area);
         },
         Unsaved => {
             var question: u8[>..] = [];
@@ -342,6 +392,9 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             }
             format(question, ". Save ", if count > 1 { "them" } else { "it" }, " first? y: save  n: discard  Esc: cancel");
             loon::text(frame, area, area.x, area.y, question[..], style_accent(theme));
+        },
+        Help => {
+            loon::text(frame, area, area.x + 1, area.y, "Type to filter · ↑↓ choose · Enter runs it · Esc closes", style_dim(theme));
         },
         NewFile, Tempo, Find, Picker, SaveLayout => {
             let label = match model.dialog {
@@ -424,6 +477,55 @@ fn detail_picker(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
     loon::list(frame, body, items[..], state, loon::ListOptions { style: style_text(theme), marker: "› ", .. });
 }
 
+// True when panels are drawn in boxes: in the layout mode (where the cells' outlines are the point), or when the
+// configuration asks for them (`[look] borders`).
+fn boxed(model: const Model&) -> bool { return model.arranging || model.config.borders; }
+
+// A panel without a box: its label line (dim, the accent when focused; the panel's own words at the right), then its
+// content. Panels are set apart by one blank column or row, taken from the right and bottom of a cell that has a
+// neighbour there.
+// The cell of a panel without its gaps (a blank column at its right and row at its bottom where it has a neighbour).
+fn detail_cell(area: loon::Rect, placed: Placed) -> loon::Rect {
+    var r = placed.rect;
+    if r.x + r.width < area.x + area.width { r.width -= 1; }
+    if r.y + r.height < area.y + area.height { r.height -= 1; }
+    return r;
+}
+
+// Where a placed panel's content is drawn: inside its box, or below its label line.
+fn panel_body(model: const Model&, placed: Placed) -> loon::Rect {
+    if boxed(model) {
+        let r = placed.rect;
+        return loon::Rect { r.x + 1, r.y + 1, max(0, r.width - 2), max(0, r.height - 2) };
+    }
+    let r = detail_cell(view_area(model), placed);
+    if !panel_info(placed.panel).labelled { return r; }
+    return loon::Rect { r.x, r.y + 1, r.width, max(0, r.height - 1) };
+}
+
+fn detail_open_panel(model: const Model&, frame: loon::Frame&, area: loon::Rect, placed: Placed, focused: bool) -> loon::Rect {
+    let theme = model.theme;
+    let r = detail_cell(area, placed);
+    if !panel_info(placed.panel).labelled { return r; }
+    var title: u8[>..] = [];
+    detail_title(model, placed, title);
+    // The name in capitals at the left, what follows " · " at the right.
+    var cut = find(title[..], " · ");
+    if cut < 0 { cut = title.len; }
+    var name: u8[>..] = [];
+    for c in title[..cut] { name.push(if c >= 'a' && c <= 'z' { c - 32 } else { c }); }
+    let label_style = if focused { style_accent(theme) } else { style_dim(theme) };
+    let line = loon::Rect { r.x, r.y, r.width, 1 };
+    if focused { name.append(" ◂"); }
+    loon::text(frame, line, r.x, r.y, name[..], label_style);
+    let used = loon::text_width(name[..]) as i32 + 2;
+    if cut < title.len && r.width - used > 6 {
+        let rest = fit_text(title[cut + 4..], r.width - used);
+        loon::text(frame, line, r.x + r.width - loon::text_width(rest[..]) as i32, r.y, rest[..], style_dim(theme));
+    }
+    return loon::Rect { r.x, r.y + 1, r.width, max(0, r.height - 1) };
+}
+
 fn paint(model: const Model&, frame: loon::Frame&) {
     let area = frame.area;
     let theme = model.theme;
@@ -433,28 +535,44 @@ fn paint(model: const Model&, frame: loon::Frame&) {
         loon::text(frame, area, area.x, area.y, str("Orpheo needs at least ", MIN_WIDTH, "x", MIN_HEIGHT)[..], style_text(theme));
         return;
     }
-    detail_breadcrumb(model, frame, loon::Rect { area.x, area.y, area.width, 1 });
+    detail_top_line(model, frame, loon::Rect { area.x, area.y, area.width, 1 });
     detail_hints(model, frame, loon::Rect { area.x, area.y + area.height - 1, area.width, 1 });
     var placement = Placement { .. };
     if !solve_view(model, placement) {
         loon::text(frame, area, area.x + 1, area.y + 2, "The terminal is too small for this level's panels.", style_dim(theme));
         return;
     }
+    let view = view_area(model);
     let session = panel_session(model);
     let p = focused_pattern(model);
     let shown = view_layout(model);
+    let boxes = boxed(model);
+    // The one panel that says how to start the sound: the largest chart shown.
+    var cue_panel = PanelKind.Editor;
+    var cue_area: i64 = 0;
+    for placed in placement.leaves {
+        if !panel_info(placed.panel).chart { continue; }
+        let size: i64 = placed.rect.width * placed.rect.height;
+        if size > cue_area { cue_area = size; cue_panel = placed.panel; }
+    }
     for placed in placement.leaves {
         // In the layout mode the selected cell is outlined instead of the focused panel.
         let inside = model.arranging && placed.node >= model.arrange_cell
                      && (placed.node) < subtree_end(shown, model.arrange_cell);
         let marked = model.arranging && placed.node == model.arrange_mark;
         let focused = if model.arranging { inside } else { placed.panel == model.focus && model.dialog == Dialog.None };
-        var ctx = PanelContext { panel: placed.panel, option: placed.option, focused: focused, session: session, .. };
+        var ctx = PanelContext { panel: placed.panel, option: placed.option, focused: focused, session: session,
+                                 cue: cue_area > 0 && placed.panel == cue_panel, .. };
         if model.level == Level.Pattern && p >= 0 {
             ctx.pattern = p;
             ctx.pattern_line = model.sessions[model.current].patterns[p].eval_line as i32;
             // A pattern never evaluated has no events yet; name it by a line no event has.
             if ctx.pattern_line == 0 { ctx.pattern_line = -1; }
+        }
+        if !boxes {
+            let body = detail_open_panel(model, frame, view, placed, focused && placed.panel != PanelKind.Editor);
+            draw_panel(placed.panel, model, frame, body, ctx);
+            continue;
         }
         var title: u8[>..] = [];
         if focused { title.push('['); }
@@ -470,6 +588,52 @@ fn paint(model: const Model&, frame: loon::Frame&) {
         draw_panel(placed.panel, model, frame, body, ctx);
     }
     if model.arranging && model.dialog == Dialog.Picker { detail_picker(model, frame, area); }
+    if model.dialog == Dialog.Help { detail_help(model, frame, area); }
+}
+
+// The help list (F1) over the middle of the screen: every action the filter matches, what it does and its keys.
+fn detail_help(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
+    let theme = model.theme;
+    var entries: i64[..MAX_HELP] = [];
+    help_entries(model, entries);
+    let width = min(area.width - 4, 84);
+    // A margin row, the title, the filter, a blank row, the entries, a margin row.
+    let height = min(area.height - 3, max(1, entries.len) as i32 + 5);
+    if width < 30 || height < 6 { return; }
+    let box = loon::Rect { area.x + (area.width - width) / 2, area.y + 1, width, height };
+    loon::fill(frame, box, loon::Style { fg: color(theme.text), bg: color(theme.unlit), .. });
+    let inner = loon::Rect { box.x + 2, box.y + 1, box.width - 4, box.height - 2 };
+    let panel_style = loon::Style { fg: color(theme.dim), bg: color(theme.unlit), .. };
+    var head: u8[>..] = [];
+    format(head, "HELP · every action and its key");
+    let filter = field_text(model.prompt);
+    loon::text(frame, inner, inner.x, inner.y, head[..], loon::Style { fg: color(theme.accent), bg: color(theme.unlit), .. });
+    var query: u8[>..] = [];
+    format(query, "› ", filter, "▏");
+    loon::text(frame, inner, inner.x, inner.y + 1, query[..], loon::Style { fg: color(theme.text), bg: color(theme.unlit), .. });
+    if entries.len == 0 {
+        loon::text(frame, inner, inner.x, inner.y + 3, "no action matches", panel_style);
+        return;
+    }
+    let rows = max(1, inner.height - 3);
+    let selected = clamp(model.help_selected, 0, entries.len - 1);
+    let first = max(0, selected - rows + 1);
+    for k in rows {
+        let i = first + k;
+        if i >= entries.len { break; }
+        let action = ACTIONS[entries[i]];
+        let keys = help_keys(model, action.command);
+        let y = inner.y + 3 + k;
+        let chosen = i == selected;
+        let bg = if chosen { theme.selection } else { theme.unlit };
+        loon::fill(frame, loon::Rect { inner.x - 1, y, inner.width + 2, 1 }, loon::Style { fg: color(theme.text), bg: color(bg), .. });
+        let key_width: i32 = 24;
+        let about = fit_text(action.about, inner.width - key_width - 2);
+        loon::text(frame, inner, inner.x, y, about[..], loon::Style { fg: color(if chosen { theme.text } else { theme.dim }), bg: color(bg), .. });
+        let shown_keys = fit_text(if keys.len > 0 { keys[..] } else { "no key" }, key_width);
+        loon::text(frame, inner, inner.x + inner.width - loon::text_width(shown_keys[..]) as i32, y, shown_keys[..],
+                   loon::Style { fg: color(if keys.len > 0 { theme.accent } else { theme.dim }), bg: color(bg), .. });
+    }
 }
 
 // In the layout mode a title also gives the cell's size: " · w2" for a weight, " · 5 cells" for a fixed size.

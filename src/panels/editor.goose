@@ -109,6 +109,7 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
         if has_mark { marks.push(mark); }
     }
     loon::code_draw(frame, area, editor, options, spans[..], marks[..], model.now);
+    detail_pattern_meters(model, frame, editor, first, end);
     // Under the pattern's lines, why there is nothing else to see for it, when the automatic layout has nothing more.
     if range_first > 0 && body.height - area.height >= 3 {
         var note: u8[>..] = [];
@@ -123,6 +124,29 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
     // The error's message after the end of its line, where there is room; a configuration file's problems the same way.
     if error_line > 0 && s.error_text.len > 0 { detail_line_message(model, frame, editor, first, end, error_line, s.error_text[..]); }
     for i in problem_lines.len { detail_line_message(model, frame, editor, first, end, problem_lines[i], s.problems[i].text[..]); }
+}
+
+// A small level meter at the end of each pattern's first line (mockup F), where the line leaves room for it: how
+// much the pattern is playing now, in the signal colours; nothing for a muted pattern or one that is quiet.
+let PATTERN_METER = 10;
+
+fn detail_pattern_meters(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64) {
+    let theme = model.theme;
+    let s = model.sessions[model.current];
+    if editor.wrap || !(s.status == EngineStatus.Running && s.frame.running) { return; }
+    let view = editor.view;
+    let x = view.x + view.width - PATTERN_METER - 1;
+    for p in s.patterns {
+        let line = p.span.first_line - 1;
+        if line < first || line >= end || p.span.muted { continue; }
+        let level = clamp(p.traits.activity, 0.0, 1.0);
+        if level < 0.02 { continue; }
+        let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
+        if view.x + width - editor.scroll_x + 3 > x { continue; }
+        let y = view.y + (line - editor.scroll_line);
+        charts::meter(frame, loon::Rect { x, y as i32, PATTERN_METER, 1 }, level, -1.0,
+                      charts::Meter { scale: scale(theme), track: color(theme.ground), peak: color(theme.text), ground: style_text(theme), .. });
+    }
 }
 
 fn detail_line_message(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64,

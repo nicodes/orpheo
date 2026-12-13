@@ -14,6 +14,8 @@ struct PanelContext {
     session:      i64 = -1,
     pattern:      i64 = -1,
     pattern_line: i32 = 0,
+    // This panel says what to press when the file has not played yet; the others shown stay empty (one cue a screen).
+    cue: bool = false,
 }
 
 fn put(frame: loon::Frame&, body: loon::Rect, row: i64, text: const u8[:], style: loon::Style, column: i64 = 0) {
@@ -83,12 +85,45 @@ fn panel_live(model: const Model&, ctx: PanelContext) -> bool {
     return s.status == EngineStatus.Running && s.frames > 0;
 }
 
-// Draws the reason a panel has no data, and returns true when it has some.
+// True for a session nothing was ever played from: no pattern of it was evaluated and it is not playing.
+fn never_played(s: const Session&) -> bool {
+    if s.frame.running { return false; }
+    for p in s.patterns { if p.eval_line > 0 { return false; } }
+    return true;
+}
+
+// A cue in the middle of a panel saying which key brings it to life ("Ctrl+Enter plays this file"): the key in the
+// accent, the words dim; cut to what fits.
+fn panel_cue(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, key: const u8[:], words: const u8[:]) {
+    let whole = loon::text_width(key) + 1 + loon::text_width(words);
+    if whole > body.width {
+        panel_note(frame, body, theme, key);
+        return;
+    }
+    let x = max(0, (body.width - whole) / 2);
+    let row = body.height / 2;
+    put(frame, body, row, key, style_accent(theme), x);
+    put(frame, body, row, words, style_dim(theme), x + loon::text_width(key) + 1);
+}
+
+// Draws the reason a panel has no data, and returns true when it has some. A file nothing was played from yet says
+// how to play it, where its visuals will be.
 fn panel_has_data(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) -> bool {
     if ctx.session < 0 { panel_note(frame, body, model.theme, "no file open"); return false; }
     let s = model.sessions[ctx.session];
-    if s.status != EngineStatus.Running { panel_note(frame, body, model.theme, "engine stopped"); return false; }
-    if s.frames == 0 { panel_note(frame, body, model.theme, "no signal yet"); return false; }
+    if s.part >= 0 { panel_note(frame, body, model.theme, "a configuration file makes no sound"); return false; }
+    if s.status == EngineStatus.Starting { panel_note(frame, body, model.theme, "starting the engine…"); return false; }
+    if s.status != EngineStatus.Running {
+        let key = command_key(config_bindings(model.config), Command.ToggleEngine);
+        if ctx.cue { panel_cue(frame, body, model.theme, key[..], "starts the engine"); }
+        return false;
+    }
+    if never_played(s) {
+        let key = command_key(config_bindings(model.config), Command.Evaluate);
+        if ctx.cue { panel_cue(frame, body, model.theme, key[..], "plays this file"); }
+        return false;
+    }
+    if s.frames == 0 { panel_note(frame, body, model.theme, "listening…"); return false; }
     return true;
 }
 

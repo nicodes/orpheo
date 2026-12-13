@@ -242,11 +242,13 @@ fn starts_and_plays() {
     assert(said()[..] == "");
     let labels = orpheo::strudel_browser.pages[0].labels;
     assert(labels.len == 4 && labels[0] == 2 && labels[1] == 3 && labels[2] == 4 && labels[3] == 5);
-    // Strudel's log lines come through the binding.
+    // Strudel's log lines come through the binding, but not its start-up chatter; a sound slow to load is not a
+    // warning.
     emit("{\"type\":\"log\",\"level\":\"info\",\"message\":\"[cyclist] start\"}");
+    emit("{\"type\":\"log\",\"level\":\"warning\",\"message\":\"[sampler] sound piano took too long to load\"}");
     emit("{\"type\":\"log\",\"level\":\"warning\",\"message\":\"[getTrigger] error: sound sawtoth not found! Is it loaded?\"}");
     emit("{\"type\":\"toggle\",\"started\":true}");
-    assert(said()[..] == "0 info [cyclist] start\n0 warning [getTrigger] error: sound sawtoth not found! Is it loaded?\n");
+    assert(said()[..] == "0 info [sampler] sound piano took too long to load\n0 warning [getTrigger] error: sound sawtoth not found! Is it loaded?\n");
 }
 
 fn telemetry() {

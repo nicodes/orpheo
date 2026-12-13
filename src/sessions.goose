@@ -251,6 +251,8 @@ fn pattern_view_note(model: const Model&, out: u8[>..]&) {
 fn view_layout(model: const Model&) -> Layout {
     // A configuration file shows only itself and the log.
     if editing_config(model) && model.level != Level.Workspace && !model.arranging { return preset_file_plain(); }
+    // Before any file is open the Workspace level is a launcher: the list of pattern files, and nothing to meter yet.
+    if model.level == Level.Workspace && model.sessions.len == 0 && !model.arranging { return preset_launcher(); }
     let index = model.layouts[match model.level { Workspace => 0, File => 1, Pattern => 2 }];
     let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
     var layout = if model.arranging { model.arrange } else if model.edited_on[slot] { model.edited[slot] }
@@ -290,20 +292,49 @@ fn detail_default_options(model: const Model&, layout: Layout&) {
 }
 
 // The area panels get: the terminal less the breadcrumb line at the top and the key hint line at the bottom.
+// Without boxes, a column of margin at each side.
 fn view_area(model: const Model&) -> loon::Rect {
     let w = model.size.width;
     let h = model.size.height;
-    return loon::Rect { 0, 1, w, max(0, h - 2) };
+    if boxed(model) { return loon::Rect { 0, 1, w, max(0, h - 2) }; }
+    return loon::Rect { 1, 1, max(0, w - 2), max(0, h - 2) };
 }
 
 // Solves the current view: its layout, else the level's plain layout. False when not even that fits.
+// At the File level the code comes first: in the first built-in layout (Stage), panels other than the code and the top strip are left
+// out, lowest priority first, until the code is as tall as the view less 8 rows (up to 18) and three fifths of
+// its width (up to 64 columns). So a 120x30 terminal shows the code, one column of visuals and the top strip.
 fn solve_view(model: const Model&, out: Placement&) -> bool {
     let area = view_area(model);
-    let mask = view_panels(model);
+    var mask = view_panels(model);
     let layout = view_layout(model);
-    if solve_layout(layout, area, mask, out) { return true; }
-    let plain = plain_layout(model.level);
-    return solve_layout(plain, area, mask, out);
+    let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
+    let code_first = model.level == Level.File && !model.arranging && !model.edited_on[slot]
+                     && detail_preset_index(Level.File, layout.id[..]) == 0 && !config_overrides(model.config, layout.id[..]);
+    if !solve_layout(layout, area, mask, out) {
+        let plain = plain_layout(model.level);
+        return solve_layout(plain, area, mask, out);
+    }
+    if !code_first { return true; }
+    for attempt in MAX_NODES {
+        let editor = placed_index(out, PanelKind.Editor);
+        if editor < 0 { return true; }
+        let r = out.leaves[editor].rect;
+        if r.height >= min(18, area.height - 8) && r.width >= min(64, area.width * 3 / 5) { return true; }
+        var victim = -1;
+        for i in out.leaves.len {
+            let kind = out.leaves[i].panel;
+            if kind == PanelKind.Editor || kind == PanelKind.Tempo || kind == PanelKind.BeatBar { continue; }
+            if victim < 0 || panel_info(kind).priority < panel_info(out.leaves[victim].panel).priority { victim = i; }
+        }
+        if victim < 0 { return true; }
+        var trial = Placement { .. };
+        let without = mask & ~panel_bit(out.leaves[victim].panel);
+        if !solve_layout(layout, area, without, trial) { return true; }
+        mask = without;
+        out = trial;
+    }
+    return true;
 }
 
 // The visible sessions: every open one at the Workspace level, else the current one.

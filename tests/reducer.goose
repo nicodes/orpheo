@@ -47,9 +47,9 @@ fn starts_and_opens() {
     check::press(model, host, check::ctrl('j'));
     assert(check::log_has(model, "open a file"));
 
-    // Tab moves the focus through the panels shown, and back.
+    // Before a file is open the Workspace level is the launcher: the file list alone, so Tab has nowhere to go.
     check::press(model, host, check::tab());
-    assert(model.focus != orpheo::PanelKind.FileTiles);
+    assert(model.focus == orpheo::PanelKind.FileTiles);
     check::press(model, host, check::key(loon_terminal::KeyCode.Tab, 0, false, false, true));
     assert(model.focus == orpheo::PanelKind.FileTiles);
 
@@ -66,7 +66,8 @@ fn starts_and_opens() {
     assert(model.sessions[0].status == orpheo::EngineStatus.Running && starts_with(model.sessions[0].version[..], "null"));
     assert(host.engines.len == 1);
 
-    // At 80 columns the hint line pages: F1 turns it while typing (? outside the editor), and every hint is on a page.
+    // At 80 columns the bottom line keeps to a few hints in plain words, the last always help; F1 opens the help list
+    // (every action and its key), typing filters it, Esc closes it, and Enter runs the chosen action.
     fn bottom() -> u8[>..] {
         let screen = check::screen(model, 80, 24);
         var at = screen.len - 1;
@@ -76,15 +77,24 @@ fn starts_and_opens() {
         return out;
     }
     let first = bottom();
-    assert(check::has(first[..], "C-Enter eval") && check::has(first[..], "F1 more 1/"));
-    var all: u8[>..] = [];
-    for i in 4 {
-        all.append(bottom()[..]);
-        check::press(model, host, check::function(1));
-    }
-    assert(check::has(all[..], "C-q quit") && check::has(all[..], "F6 config") && check::has(all[..], "F4 arrange"));
+    assert(check::has(first[..], "Ctrl+Enter play") && check::has(first[..], "F1 help"));
+    check::press(model, host, check::function(1));
+    assert(model.dialog == orpheo::Dialog.Help);
+    let listed = check::screen(model, 80, 40);
+    assert(check::has(listed[..], "Ctrl+Q") && check::has(listed[..], "F6") && check::has(listed[..], "F4"));
+    for c in "quit" { check::press(model, host, check::char(c)); }
+    let filtered = check::screen(model, 80, 24);
+    assert(check::has(filtered[..], "Ctrl+Q") && !check::has(filtered[..], "F6"));
     check::press(model, host, check::escape());
-    assert(check::has(bottom()[..], "? more 1/"));
+    assert(model.dialog == orpheo::Dialog.None && model.level == orpheo::Level.File);
+    // Outside the code, ? opens it too; Enter runs the chosen action (here: save the file).
+    check::press(model, host, check::escape());
+    assert(check::has(bottom()[..], "F1 help"));
+    check::press(model, host, check::char('?'));
+    assert(model.dialog == orpheo::Dialog.Help);
+    for c in "save the" { check::press(model, host, check::char(c)); }
+    check::press(model, host, check::enter());
+    assert(model.dialog == orpheo::Dialog.None);
 }
 
 fn edits_evaluate_and_save() {
@@ -412,27 +422,35 @@ fn layouts_and_focus() {
     var model = orpheo::Model { prompt: prompt, .. };
     model.editors.push(&code);
     begin(directory[..], model, host);
+    // Before a file is open the Workspace level is the launcher: the list, the selected file and what Enter does.
+    let shown1 = check::screen(model, 160, 45);
+    assert(check::has(shown1[..], "› a.strudel") && check::has(shown1[..], "Enter opens it") && !check::has(shown1[..], "CYCLE"));
+    open_tile(model, host, 0);
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    assert(model.level == orpheo::Level.Workspace);
     let shown2 = check::screen(model, 160, 45);
-    assert(check::has(shown2[..], "Files") && check::has(shown2[..], "Cycle") && check::has(shown2[..], "Engine"));
+    assert(check::has(shown2[..], "FILES") && check::has(shown2[..], "CYCLE") && check::has(shown2[..], "ENGINE"));
     // F3 cycles the Workspace layouts: mission control, then plain, then back.
     check::press(model, host, check::function(3));
     let shown3 = check::screen(model, 160, 45);
-    assert(model.layouts[0] == 1 && !check::has(shown3[..], "Cycle") && check::has(shown3[..], "layout: Plain"));
+    assert(model.layouts[0] == 1 && !check::has(shown3[..], "CYCLE"));
     check::press(model, host, check::function(3));
     assert(model.layouts[0] == 0);
     open_tile(model, host, 0);
+    // Stage (the code, the clock across the top, the spectrogram beside the code), deck, plain, each remembered per
+    // level.
     let shown4 = check::screen(model, 160, 45);
-    assert(check::has(shown4[..], "Code: a.strudel") && check::has(shown4[..], "Piano roll") && check::has(shown4[..], "Patterns"));
-    // Deck, stage, plain, each remembered per level.
+    assert(check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
     check::press(model, host, check::function(3));
     let shown5 = check::screen(model, 160, 45);
-    assert(model.layouts[1] == 1 && check::has(shown5[..], "Spectrogram") && check::has(shown5[..], "Stereo"));
+    assert(model.layouts[1] == 1 && check::has(shown5[..], "PIANO ROLL") && check::has(shown5[..], "PATTERNS"));
     check::press(model, host, check::function(3));
     let shown6 = check::screen(model, 160, 45);
-    assert(model.layouts[1] == 2 && !check::has(shown6[..], "Piano roll") && check::has(shown6[..], "Log"));
+    assert(model.layouts[1] == 2 && !check::has(shown6[..], "PIANO ROLL") && check::has(shown6[..], "LOG"));
     check::press(model, host, check::function(3));
     assert(model.layouts[1] == 0 && model.layouts[0] == 0);
-    // Tab visits every shown panel once and comes back; the focused one is bracketed. In the editor Tab indents, so
+    // Tab visits every shown panel once and comes back; the focused one's label is lit and marked. In the editor Tab indents, so
     // Esc leaves it first.
     check::press(model, host, check::escape());
     assert(model.focus != orpheo::PanelKind.Editor);
@@ -449,7 +467,9 @@ fn layouts_and_focus() {
     assert(reached);
     check::press(model, host, check::escape());
     let shown7 = check::screen(model, 160, 45);
-    assert(check::has(shown7[..], str("[", orpheo::panel_info(model.focus).title)[..]));
+    var label: u8[>..] = [];
+    for c in orpheo::panel_info(model.focus).title { label.push(if c >= 'a' && c <= 'z' { c - 32 } else { c }); }
+    assert(check::has(shown7[..], str(label[..], " ◂")[..]));
     // A panel that no longer fits after a resize gives up the focus.
     model.focus = orpheo::PanelKind.Scope;
     let shown8 = check::screen(model, 40, 10);
@@ -548,20 +568,20 @@ fn log_and_view() {
                 model.layouts[2] = layout % orpheo::level_layout_count(orpheo::Level.Pattern);
                 let text = check::screen(model, size.width, size.height);
                 // The most important hint always shows, whole.
-                assert(check::has(text[..], "ORPHEO")
-                       && check::has(text[..], if level == orpheo::Level.Workspace { "Enter open" } else { "C-Enter eval" }));
+                assert(check::has(text[..], "Workspace")
+                       && check::has(text[..], if level == orpheo::Level.Workspace { "Enter open" } else { "Ctrl+Enter play" }));
                 if level != orpheo::Level.Workspace { assert(check::has(text[..], "a.strudel")); }
             }
         }
     }
     // Playing at the File level: every pattern strip lane shows its blocks as glyphs (not only as a background
-    // colour), and the tempo from setcps(0.5) reads the same in the breadcrumb and the tempo panel.
+    // colour), and the tempo from setcps(0.5) reads 120 bpm.
     model.level = orpheo::Level.File;
-    model.layouts[1] = 0;
+    model.layouts[1] = 1;
     let deck = check::screen(model, 160, 45);
     var lanes = 0;
     each_split(deck[..], '\n') {
-        let at = find(it, "Patterns");
+        let at = find(it, "PATTERNS");
         let right = if at >= 0 { "" } else { it };
         for name in ["$1 ", "bass ", "$3 "] {
             let lane = find(right, name);
@@ -569,10 +589,10 @@ fn log_and_view() {
         }
     };
     assert(lanes >= 3);
-    assert(check::has(deck[..], "120 bpm") && check::has(deck[..], "0.500 cps") && !check::has(deck[..], "120.0"));
-    // The top line's order (see `detail_breadcrumb`): the engine's state, at least "playing", outlasts the pattern's
-    // details and the layout's name; each later item shows only where every earlier one shows too. At 60, 80, 100 and
-    // 120 columns, on every level, outside and in the layout mode.
+    assert(check::has(deck[..], "120 bpm") && !check::has(deck[..], "120.0"));
+    // The top line (see `detail_top_line`): where you are at the left, what the sound is doing in words at the right,
+    // never the engine's or the layout's name outside the layout mode. At 60, 80, 100 and 120 columns, on every level,
+    // outside and in the layout mode.
     for level in [orpheo::Level.Workspace, orpheo::Level.File, orpheo::Level.Pattern] {
         model.level = level;
         for arranging in [false, true] {
@@ -581,28 +601,21 @@ fn log_and_view() {
             for width in [60, 80, 100, 120] {
                 let screen = check::screen(model, width as i32, 30);
                 let top = screen[..find(screen[..], "\n")];
-                let named = check::has(top, "playing · 120 bpm");
-                let laid = check::has(top, str(if arranging { "ARRANGING " } else { "layout: " }, orpheo::view_layout(model).name[..])[..]);
-                assert(check::has(top, "ORPHEO") && check::has(top, "playing") && check::has(top, "ARRANGING") == arranging);
-                // In the layout mode, the layout's name comes right after the engine's shortest state.
-                if arranging { assert(laid); }
+                assert(check::has(top, "Workspace") && check::has(top, "playing") && check::has(top, "ARRANG") == arranging);
+                assert(!check::has(top, "layout:") && !check::has(top, "engine") && !check::has(top, "null"));
+                if level != orpheo::Level.Workspace { assert(check::has(top, "a.strudel")); }
                 if width >= 80 {
-                    if level == orpheo::Level.Workspace { assert(check::has(top, "1 file · 1 open · 1 playing")); }
-                    if level == orpheo::Level.Pattern { assert(check::has(top, "  pattern ") && check::has(top, "/3")); }
-                    if level != orpheo::Level.Workspace { assert(laid); }
+                    if arranging { assert(check::has(top, str("ARRANGING ", orpheo::view_layout(model).name[..])[..])); }
+                    if level == orpheo::Level.Workspace { assert(check::has(top, "● 1 playing")); }
+                    else { assert(check::has(top, "playing · 120 bpm")); }
+                    if level == orpheo::Level.Pattern && !arranging { assert(check::has(top, "pattern ") && check::has(top, " of 3")); }
                 }
-                if width >= 100 { assert(laid); }
-                // The pattern's lines and the whole state come after the layout's name; the engine's name and tempo show
-                // only beside the layout's name or where it has no room.
-                if check::has(top, "lines ") || check::has(top, "engine null") { assert(laid); }
-                if width >= 100 && level != orpheo::Level.Workspace { assert(named); }
-                if width == 80 && level == orpheo::Level.Pattern { assert(!check::has(top, "lines ")); }
             }
             if arranging { check::press(model, host, check::escape()); }
         }
     }
     let narrower = check::screen(model, 46, 24);
-    assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "engine null"));
+    assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "null"));
     let tiny = check::screen(model, 30, 8);
     assert(check::has(tiny[..], "needs at least"));
 }
@@ -780,7 +793,7 @@ fn syntax_tokens() {
 // True when the screen at 160 by 45 shows `text`.
 fn shows(model: orpheo::Model&, text: const u8[:]) -> bool {
     let screen = check::screen(model, 160, 45);
-    return check::has(screen[..], text);
+    return check::shown(screen[..], text);
 }
 
 // The sum of a pattern's smoothed bars: what its spectrum panel shows.
@@ -813,7 +826,7 @@ fn pattern_sound() {
     play(10);
     // The File level's sound panels are the mix, as always.
     model.level = orpheo::Level.File;
-    assert(shows(model, "Spectrum") && !shows(model, "Spectrum · "));
+    assert(shows(model, "Spectrum") && !shows(model, "Spectrum · pattern") && !shows(model, "Spectrum · whole mix"));
     // Into bass at the Pattern level.
     check::press(model, host, check::escape());
     check::press(model, host, check::right());
@@ -950,7 +963,7 @@ fn config_editing() {
     assert(s.problems.len == 1 && s.problems[0].line == 4 && check::has(s.problems[0].text[..], "colour"));
     let screen = check::screen(model, 100, 24);
     assert(check::has(screen[..], "◂ unknown") && check::has(screen[..], "save and apply") && !check::has(screen[..], "eval"));
-    assert(check::has(screen[..], "configuration file · no engine") && !check::has(screen[..], "engine none"));
+    assert(check::has(screen[..], "configuration file") && !check::has(screen[..], "playing"));
     // Fixed and saved again, the mark goes.
     loon::code_load(orpheo::current_code(model), "[workspace]\nall = true\n");
     check::press(model, host, check::ctrl('s'));

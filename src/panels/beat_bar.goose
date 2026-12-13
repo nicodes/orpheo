@@ -28,18 +28,8 @@ fn panel_beat_bar(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     if body.height >= 3 {
         var text: u8[>..] = [];
         if running { format(text, "beat ", lit / SUBDIVISIONS + 1, " of ", BEATS, " · ", (phase * 100.0) as! i64, "%"); }
-        else if s.status == EngineStatus.Running {
-            // The engine is up but its clock is not going: nothing was evaluated yet, or it was hushed. The longest
-            // form that fits.
-            let key = command_key(config_bindings(model.config), Command.Evaluate);
-            let long = str("not playing · ", key[..], " plays the code");
-            let short = str(key[..], " plays");
-            text.append(if loon::text_width(long[..]) <= body.width { long[..] } else if loon::text_width(short[..]) <= body.width { short[..] } else { "silent" });
-        } else {
-            let key = command_key(config_bindings(model.config), Command.ToggleEngine);
-            let long = str("engine ", status_name(s.status), " · ", key[..], " starts it");
-            text.append(if loon::text_width(long[..]) <= body.width { long[..] } else { status_name(s.status) });
-        }
+        // Silent: the top line and the largest chart say which key plays it.
+        else { text.append(if s.status == EngineStatus.Running { "silent" } else { status_name(s.status) }); }
         put(frame, body, body.height - 1, text[..], style_dim(theme));
     }
 }
