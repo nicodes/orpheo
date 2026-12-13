@@ -364,18 +364,27 @@ fn detail_key_dialog(model: Model&, event: loon_terminal::Event, key: loon_termi
         NewFile => {
             if escape { model.dialog = Dialog.None; return; }
             if key.code == loon_terminal::KeyCode.Enter {
-                let name = field_text(model.prompt);
-                let problem = name_problem(name);
+                // A name without an extension gets the workspace's default one.
+                var name: u8[>..] = [];
+                name.append(field_text(model.prompt));
+                var dot = false;
+                for c in name { if c == '.' { dot = true; } }
+                if !dot && name.len > 0 { name.append(config_default_extension(model.config)); }
+                let problem = name_problem(name[..]);
                 if problem.len > 0 {
-                    log_add(model, LogLevel.Error, str("cannot create \"", name, "\": ", problem));
+                    log_add(model, LogLevel.Error, str("cannot create \"", name[..], "\": ", problem));
                     return;
                 }
-                if file_index(model, name) >= 0 {
-                    log_add(model, LogLevel.Error, str("cannot create \"", name, "\": a file with that name already exists"));
+                if file_index(model, name[..]) >= 0 {
+                    log_add(model, LogLevel.Error, str("cannot create \"", name[..], "\": a file with that name already exists"));
                     return;
+                }
+                if !config_lists(model.config, name[..]) {
+                    log_add(model, LogLevel.Warning, str(name[..], " has an extension the workspace does not list; ",
+                                                         "it opens now, but add its extension under [workspace] to see it again"));
                 }
                 model.dialog = Dialog.None;
-                set(model.target, name);
+                set(model.target, name[..]);
                 model.effects.push(Effect.Create);
                 return;
             }
@@ -614,7 +623,7 @@ fn detail_listed(model: Model&, ok: bool, text: const u8[:]) {
     var selected_name = line_of("");
     if model.selected >= 0 && model.selected < model.files.len { selected_name = model.files[model.selected].name; }
     model.files.clear();
-    each_split(text, '\n') { if it.len > 0 { model.files.push(FileEntry { line_of(it) }); } };
+    each_split(text, '\n') { if it.len > 0 && config_lists(model.config, it) { model.files.push(FileEntry { line_of(it) }); } };
     let again = file_index(model, selected_name[..]);
     model.selected = if again >= 0 { again } else { max(0, min(model.selected, model.files.len - 1)) };
 }
@@ -675,6 +684,12 @@ fn detail_created(model: Model&, ok: bool, text: const u8[:]) {
 // A configuration file's text. The user's file starts a new configuration from the built-in one; the workspace's
 // is read over it, and then the result is put in use. A level keeps the layout it shows when that layout is still
 // there; at start, each level takes its configured start layout.
+fn detail_same_extensions(a: const Config&, b: const Config&) -> bool {
+    if a.extensions.len != b.extensions.len { return false; }
+    for i in a.extensions.len { if a.extensions[i].text[..] != b.extensions[i].text[..] { return false; } }
+    return true;
+}
+
 fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: const u8[:]) {
     var notes: u8[>..] = [];
     // Notes name a file by its name, with the line; its whole path is said once, when it is first read.
@@ -720,6 +735,12 @@ fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: co
             }
         }
         model.layouts[slot] = at;
+    }
+    // The files the workspace lists may have changed with it.
+    if model.config_loaded && (model.config_next.workspace_all != model.config.workspace_all
+                               || model.config_next.extensions.len != model.config.extensions.len
+                               || !detail_same_extensions(model.config_next, model.config)) {
+        model.effects.push(Effect.Rescan);
     }
     model.config = model.config_next;
     model.theme = config_theme(model.config, model.theme.profile);
