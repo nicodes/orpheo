@@ -5,6 +5,7 @@
     python tools/release.py package            pack .artifacts/build into dist/ and check the archive (on its runner)
     python tools/release.py checksums          check the five archives in dist/ and write dist/checksums.txt
     python tools/release.py notes TAG          print the release notes: the annotated tag's message
+    python tools/release.py installers         fail when docs/ serves an installer that differs from the source
 
 The version a release reports cannot disagree with its tag: `tools/build.py` fails unless the built executable prints
 the version in src/version.goose, `package` fails unless the packed executable prints it too, and the release
@@ -186,9 +187,18 @@ def notes(tag):
     print(text)
 
 
+def installers():
+    """The documentation site serves install.sh as docs/install and install.ps1 as docs/install.ps1, byte for byte, from
+    the release on; before that it serves neither."""
+    for served, source in (('docs/install', 'install.sh'), ('docs/install.ps1', 'install.ps1')):
+        if (ROOT / served).exists() and (ROOT / served).read_bytes() != (ROOT / source).read_bytes():
+            raise SystemExit(f'{served} differs from {source}: copy {source} over it')
+    print('The installers the site serves match the source.')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('operation', choices=['version', 'check-tag', 'package', 'checksums', 'notes'])
+    parser.add_argument('operation', choices=['version', 'check-tag', 'package', 'checksums', 'notes', 'installers'])
     parser.add_argument('tag', nargs='?')
     options = parser.parse_args()
     if options.operation in ('check-tag', 'notes') and not options.tag:
@@ -201,5 +211,7 @@ if __name__ == '__main__':
         package()
     elif options.operation == 'checksums':
         checksums()
+    elif options.operation == 'installers':
+        installers()
     else:
         notes(options.tag)

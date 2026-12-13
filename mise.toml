@@ -60,11 +60,12 @@ run = [
 ]
 
 [tasks."test:lint"]
-description = "Check Goose formatting, the headless boundary, the README digest, and that the app and every test program type-check"
+description = "Check Goose formatting, the headless boundary, the README digest, the installers the site serves, and that the app and every test program type-check"
 run = [
   "goose format --check .",
   "python tools/check_boundaries.py",
   "python tools/check_readme.py",
+  "python tools/release.py installers",
   "goose check --offline app/main.goose",
   "goose check --offline tests/cdp.goose",
   "goose check --offline tests/strudel.goose",
