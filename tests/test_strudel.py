@@ -578,11 +578,17 @@ class Profiles(Journeys):
         self.assertLess(took, 1.5)
         self.assertTrue(stale.is_dir())
         self.assertEqual(self.profiles(), ['browser-eeeeeeeeeeeeeeee', 'browser-eeeeeeeeeeeeeeee.lock'])
-        for attempt in range(20):
+        # Every start removes at least one call's worth (4,000 entries), so about 26 starts finish it on any machine;
+        # a fast one needs 3 or 4.
+        left = sum(1 for _ in stale.rglob('*'))
+        for attempt in range(30):
             if not stale.exists():
                 break
             took = self.timed_start('stale browser profiles in')
             self.assertLess(took, 1.5)
+            now = sum(1 for _ in stale.rglob('*')) if stale.exists() else 0
+            self.assertLess(now, left, 'a start made no progress')
+            left = now
         self.assertEqual(self.profiles(), [])
 
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can read any folder')
