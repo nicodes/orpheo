@@ -144,13 +144,15 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             let typing = editing(model);
             let bit = level_bit(model.level);
             var x = area.x + 1;
+            let config = editing_config(model) && model.level != Level.Workspace;
             for help in KEY_HELP {
                 if (help.levels & bit) == 0 { continue; }
+                if config && (engine_command(help.command) || (help.command == Command.ZoomIn && model.level == Level.File)) { continue; }
                 if help.context == KeyContext.Editing && !typing { continue; }
                 if help.context == KeyContext.Browsing && typing { continue; }
                 let greyed = help.command == Command.Tempo && has_open_file(model) && !model.sessions[model.current].caps.tempo;
                 var label: u8[>..] = [];
-                label.append(help.label);
+                label.append(if config && help.command == Command.Save { "save and apply" } else { help.label });
                 // A hint is shown whole or not at all; a later, shorter one may still fit.
                 let width = (loon::text_width(help.keys) + 1 + loon::text_width(label[..])) as i32;
                 if x + width > area.x + area.width - 1 { continue; }

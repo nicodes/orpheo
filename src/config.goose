@@ -64,6 +64,9 @@ let MAX_EXTENSIONS = 16;
 // which no engine of Orpheo's plays).
 let DEFAULT_EXTENSIONS = [".strudel", ".str", ".js"];
 
+// The text a new orpheo.toml starts from when it is edited in Orpheo.
+let WORKSPACE_CONFIG_START = "# This workspace's settings for Orpheo. They are read after your config.toml and change only what\n# they set. orpheo --print-config writes every setting, with its default.\n\n[workspace]\n# extensions = [\".strudel\", \".str\", \".js\"]\n";
+
 struct Config {
     // The extensions the workspace lists (`[workspace] extensions`); empty for `DEFAULT_EXTENSIONS`. With
     // `workspace_all`, every visible file is listed.

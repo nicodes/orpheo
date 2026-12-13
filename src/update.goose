@@ -176,6 +176,11 @@ fn detail_zoom_in(model: Model&) {
     match model.level {
         Workspace => { detail_open_selected(model); },
         File => {
+            if editing_config(model) {
+                model.focus = PanelKind.Editor;
+                detail_fix_focus(model, PanelKind.Editor);
+                return;
+            }
             let p = focused_pattern(model);
             if p < 0 {
                 log_add(model, LogLevel.Warning, "this file has no patterns ($: lines) to zoom into", model.current);
@@ -222,6 +227,11 @@ fn detail_step_pattern(model: Model&, step: i64) {
 }
 
 fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
+    if editing_config(model) && model.level != Level.Workspace && engine_command(command) {
+        log_add(model, LogLevel.Info, str(open_name(model), " is a configuration file, not patterns: nothing in it is played; ",
+                                          "Ctrl+S saves it and applies it"), model.current);
+        return;
+    }
     match command {
         None => {},
         FocusNext => { detail_focus_step(model, true); },
@@ -298,6 +308,7 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
             detail_fix_focus(model, model.focus);
         },
         ReloadConfig => { model.effects.push(Effect.ReadConfig { true }); },
+        EditConfig => { edit_config(model, -1); },
         NextPattern => { detail_step_pattern(model, 1); },
         PreviousPattern => { detail_step_pattern(model, -1); },
         Mute => { detail_mute(model, detail_current_pattern(model)); },
@@ -650,6 +661,78 @@ fn detail_loaded(model: Model&, ok: bool, text: const u8[:]) {
     engine_effect(model, index, EngineRequest.Start);
 }
 
+// Opens a configuration file for editing: `part` 0 the user's config.toml, 2 the workspace's orpheo.toml, or -1 for
+// the next one: the user's first, then from one to the other. An open one is switched to.
+fn edit_config(model: Model&, part: i32) {
+    var want = part;
+    if want < 0 {
+        want = if editing_config(model) && model.sessions[model.current].part == 0 { 2 } else { 0 };
+        if want == 0 && model.config_path.len == 0 { want = 2; }
+    }
+    if want == 0 && model.config_path.len == 0 {
+        log_add(model, LogLevel.Warning, "there is no place for your config.toml: none of its folders is set (see orpheo --help)");
+        return;
+    }
+    for i in model.sessions.len {
+        if model.sessions[i].part == want {
+            switch_session(model, i);
+            detail_show_config(model);
+            return;
+        }
+    }
+    model.effects.push(Effect.OpenConfig { want });
+}
+
+fn detail_show_config(model: Model&) {
+    model.level = Level.File;
+    model.focus = PanelKind.Editor;
+    detail_fix_focus(model, PanelKind.Editor);
+}
+
+fn detail_config_opened(model: Model&, part: i32, ok: bool, found: bool, text: const u8[:]) {
+    let path = config_file_path(model, part);
+    if !ok {
+        log_add(model, LogLevel.Error, str("cannot open ", path[..], ": ", text));
+        return;
+    }
+    let index = model.sessions.len;
+    var name = line_of(if part == 0 { CONFIG_FILE } else { WORKSPACE_CONFIG_FILE });
+    // A file not there yet starts from a text that is not saved: it is written only when saved.
+    model.sessions.push(Session { name: name, part: part, caps: EngineCaps { name: line_of("none"), dialect: Dialect.Plain, .. },
+                                  saved_hash: if found { text_hash(text) } else { 0 }, saved_len: if found { text.len } else { -1 }, .. });
+    detail_doc_store(model, index, text);
+    switch_session(model, index);
+    model.sessions[index].dirty = !found;
+    detail_config_problems(model, part);
+    detail_show_config(model);
+    log_add(model, LogLevel.Info, str(if found { "editing " } else { "new " }, path[..],
+                                      if found { "" } else { ", from the defaults" },
+                                      "; Ctrl+S saves it and applies it, and its mistakes are marked on their lines"), index);
+}
+
+// Puts the problems noted for configuration file `part` on the session that edits it, if one does.
+fn detail_config_problems(model: Model&, part: i32) {
+    for i in model.sessions.len {
+        if model.sessions[i].part != part { continue; }
+        model.sessions[i].problems.clear();
+        let name = model.sessions[i].name;
+        let notes = if part == 0 { model.config_notes_user[..] } else { model.config_notes_local[..] };
+        each_split(notes, '\n') {
+            // "name:line: message"
+            if it.len <= name.len + 1 || it[..name.len] != name[..] || it[name.len] != ':' { return; }
+            var at = name.len + 1;
+            var line = 0 as i64;
+            while at < it.len && it[at] >= '0' && it[at] <= '9' {
+                line = line * 10 + (it[at] - '0') as i64;
+                at += 1;
+            }
+            if at + 1 >= it.len || it[at] != ':' || line <= 0 || model.sessions[i].problems.len >= MAX_PROBLEMS { return; }
+            model.sessions[i].problems.push(Problem { line, line_of(it[at + 2..]) });
+        };
+        mark_problems(model, i);
+    }
+}
+
 fn detail_saved(model: Model&, session: i64, ok: bool, text: const u8[:]) {
     if model.saves_pending > 0 { model.saves_pending -= 1; }
     let name = model.sessions[session].name;
@@ -665,6 +748,8 @@ fn detail_saved(model: Model&, session: i64, ok: bool, text: const u8[:]) {
     if model.sessions[session].editor >= 0 { loon::code_mark_saved(session_code(model, session)); }
     model.sessions[session].dirty = false;
     log_add(model, LogLevel.Info, str("saved ", name[..]), session);
+    // A configuration file applies when it is saved.
+    if model.sessions[session].part >= 0 { model.effects.push(Effect.ReadConfig { true }); }
     if model.saves_pending == 0 && model.after == After.Quit {
         model.after = After.Nothing;
         model.effects.push(Effect.Quit);
@@ -717,6 +802,16 @@ fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: co
         config_read(model.config_next, text, name, notes);
     }
     each_split(notes[..], '\n') { if it.len > 0 { log_add(model, LogLevel.Warning, it); } };
+    if part == 0 || part == 2 {
+        if part == 0 {
+            model.config_notes_user.clear();
+            model.config_notes_user.append(notes[..]);
+        } else {
+            model.config_notes_local.clear();
+            model.config_notes_local.append(notes[..]);
+        }
+        detail_config_problems(model, part);
+    }
     if part != 2 { return; }
     for level in [Level.Workspace, Level.File, Level.Pattern] {
         let slot = detail_level_slot(level);
@@ -777,6 +872,7 @@ fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
         Saved s => { detail_saved(model, s.session, s.ok, text); },
         Created c => { detail_created(model, c.ok, text); },
         ConfigFile c => { detail_config_file(model, c.part, c.found, c.hash, text); },
+        ConfigOpened c => { detail_config_opened(model, c.part, c.ok, c.found, text); },
         LayoutsWritten w => {
             if !w.ok { log_add(model, LogLevel.Error, str("cannot write ", text, "; the layout is in use until Orpheo quits")); return; }
             let preset = detail_preset_index(model.arrange.level, model.arrange.id[..]) >= 0;

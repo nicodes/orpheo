@@ -25,6 +25,7 @@ import loon;
 enum Command {
     None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,
     ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find, ReloadConfig, ArrangeLayout,
+    EditConfig,
 }
 
 enum KeyContext { Any, Editing, Browsing }
@@ -61,6 +62,7 @@ let BINDINGS = [
     Binding { command: Command.CycleLayout, code: loon_terminal::KeyCode.Function, number: 3 },
     Binding { command: Command.ArrangeLayout, code: loon_terminal::KeyCode.Function, number: 4 },
     Binding { command: Command.Find, code: loon_terminal::KeyCode.Character, scalar: 'f', control: true },
+    Binding { command: Command.EditConfig, code: loon_terminal::KeyCode.Function, number: 6 },
     Binding { command: Command.ReloadConfig, code: loon_terminal::KeyCode.Character, scalar: 'r', control: true },
     Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab, context: KeyContext.Browsing },
     Binding { command: Command.FocusPrevious, code: loon_terminal::KeyCode.Tab, shift: true, context: KeyContext.Browsing },
@@ -116,9 +118,19 @@ let KEY_HELP = [
     KeyHelp { Command.ToggleEngine, "F2", "engine", AT_FILE | AT_PATTERN },
     KeyHelp { Command.Tempo, "C-t", "tempo", AT_FILE | AT_PATTERN },
     KeyHelp { Command.HidePanel, "H", "hide panel", AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.EditConfig, "F6", "config" },
     KeyHelp { Command.NewFile, "C-n", "new" },
     KeyHelp { Command.Quit, "C-q", "quit" },
 ];
+
+// True for the commands that act on patterns or an engine: they mean nothing in a configuration file.
+fn engine_command(command: Command) -> bool {
+    return command == Command.Evaluate || command == Command.EvaluateDocument || command == Command.Hush
+           || command == Command.Mute || command == Command.Solo || command == Command.MuteNumber
+           || command == Command.ToggleEngine || command == Command.Tempo || command == Command.NextPattern
+           || command == Command.PreviousPattern || command == Command.HidePanel || command == Command.ShowPanels
+           || command == Command.ArrangeLayout || command == Command.CycleLayout;
+}
 
 fn detail_fold(scalar: i64) -> i64 { return if scalar >= 'A' && scalar <= 'Z' { scalar + 32 } else { scalar }; }
 

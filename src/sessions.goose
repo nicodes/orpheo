@@ -207,6 +207,8 @@ fn view_panels(model: const Model&) -> u64 {
 
 // The layout the current level shows.
 fn view_layout(model: const Model&) -> Layout {
+    // A configuration file shows only itself and the log.
+    if editing_config(model) && model.level != Level.Workspace && !model.arranging { return preset_file_plain(); }
     let index = model.layouts[match model.level { Workspace => 0, File => 1, Pattern => 2 }];
     let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
     var layout = if model.arranging { model.arrange } else if model.edited_on[slot] { model.edited[slot] }

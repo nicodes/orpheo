@@ -18,6 +18,7 @@ fn usage() {
         "  --browser PATH           The Chrome, Chromium, Edge, Brave or chrome-headless-shell that runs Strudel\n",
         "                           (or set ", orpheo::BROWSER_ENV, "=PATH); by default the first one found\n",
         "  --config PATH            The configuration file to use instead of the user's own\n",
+        "  --edit-config            Start in your configuration file (F6 opens it, and the workspace's, at any time)\n",
         "  --print-config           Write the built-in configuration, as a commented file, and stop\n"));
 }
 
@@ -53,6 +54,7 @@ fn main() {
     var config:    u8[>..] = [];
     var has_config = false;
     var has_directory = false;
+    var edit_config = false;
     var i = 1;
     while i < arguments.len {
         let argument = arguments[i];
@@ -63,6 +65,11 @@ fn main() {
             orpheo::config_print(text);
             write_stdout(text[..]);
             return;
+        }
+        if argument == "--edit-config" {
+            edit_config = true;
+            i += 1;
+            continue;
         }
         if argument == "--engine" || argument == "--browser" || argument == "--config" {
             if i + 1 >= arguments.len { fail(str(argument, " needs a value. See orpheo --help.")[..]); return; }
@@ -110,5 +117,5 @@ fn main() {
     } else {
         config_path(config);
     }
-    if !orpheo_session::open(directory[..], kind, note[..], config[..]) { exit(1); }
+    if !orpheo_session::open(directory[..], kind, note[..], config[..], edit_config) { exit(1); }
 }

@@ -859,9 +859,63 @@ fn workspace_extensions() {
     assert(names()[..] == "B.STR a.strudel c.js ");
 }
 
+// The configuration files, edited in Orpheo: no engine, save applies, mistakes marked on their lines.
+fn config_editing() {
+    let directory = check::scratch("reducer-config-edit");
+    // The folder the save makes, from an earlier run, emptied first.
+    delete_file(".artifacts/unit/reducer-config-edit-home/orpheo/config.toml");
+    let home = check::scratch("reducer-config-edit-home");
+    check::write(directory, "a.strudel", "$: s(\"bd\")\n");
+    var code = orpheo::CodeBuffer { .. };
+    var code2 = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    model.editors.push(&code2);
+    let user = str(home, "/orpheo/config.toml");
+    model.config_path.append(user[..]);
+    begin(directory[..], model, host);
+    // F6 opens the user's file, not there yet: it starts from the defaults, unsaved, and is written only on save.
+    check::press(model, host, check::function(6));
+    assert(orpheo::editing_config(model) && orpheo::open_name(model) == "config.toml" && model.level == orpheo::Level.File);
+    assert(model.sessions[model.current].dirty && !file_exists(user[..]));
+    assert(check::has(check::text(model)[..], "[workspace]"));
+    // Nothing in it is played.
+    check::press(model, host, check::key(loon_terminal::KeyCode.Enter, 0, true));
+    assert(check::log_has(model, "config.toml is a configuration file, not patterns"));
+    assert(model.sessions[model.current].status == orpheo::EngineStatus.Stopped);
+    // Save writes it, creating its folder, and applies it; its mistakes go on their lines.
+    loon::code_load(orpheo::current_code(model), "[workspace]\nall = true\n\n[colour]\nx = 1\n");
+    check::press(model, host, check::ctrl('s'));
+    assert(file_exists(user[..]) && !model.sessions[model.current].dirty && model.config.workspace_all);
+    let s = model.sessions[model.current];
+    assert(s.problems.len == 1 && s.problems[0].line == 4 && check::has(s.problems[0].text[..], "colour"));
+    let screen = check::screen(model, 100, 24);
+    assert(check::has(screen[..], "◂ unknown") && check::has(screen[..], "save and apply") && !check::has(screen[..], "eval"));
+    // Fixed and saved again, the mark goes.
+    loon::code_load(orpheo::current_code(model), "[workspace]\nall = true\n");
+    check::press(model, host, check::ctrl('s'));
+    assert(model.sessions[model.current].problems.len == 0);
+    // F6 again: the workspace's orpheo.toml, then back to the open config.toml.
+    check::press(model, host, check::function(6));
+    assert(orpheo::open_name(model) == "orpheo.toml" && model.sessions.len == 2);
+    assert(check::has(check::text(model)[..], "[workspace]"));
+    check::press(model, host, check::function(6));
+    assert(orpheo::open_name(model) == "config.toml" && model.sessions.len == 2);
+    // A pattern file still opens as one; its engine starts.
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    assert(model.level == orpheo::Level.Workspace);
+    open_tile(model, host, 0);
+    assert(!orpheo::editing_config(model) && orpheo::open_name(model) == "a.strudel"
+           && model.sessions[model.current].status == orpheo::EngineStatus.Running);
+}
+
 fn main() {
     starts_and_opens();
     workspace_extensions();
+    config_editing();
     syntax_tokens();
     code_editor();
     edits_evaluate_and_save();

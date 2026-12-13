@@ -506,6 +506,14 @@ fn layouts_path(model: const Model&) -> u8[>..] {
     return path;
 }
 
+// The path of configuration file `part` (0 the user's, 1 Orpheo's layouts file, 2 the workspace's); empty when the
+// user's configuration has no place.
+fn config_file_path(model: const Model&, part: i32) -> u8[>..] {
+    if part == 0 { return copy(model.config_path); }
+    if part == 1 { return if model.config_path.len > 0 { layouts_path(model) } else { [] }; }
+    return join_path(model.workspace[..], WORKSPACE_CONFIG_FILE);
+}
+
 // Saves the working layout as `name`: into Orpheo's own layouts file (every layout saved so far, rewritten), and into
 // the configuration in use, where the level then shows it.
 fn arrange_save(model: Model&, name: const u8[:]) {

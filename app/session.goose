@@ -140,7 +140,7 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
 
 // Opens the workspace in this terminal until the user quits, with new files on the engine `kind`; `note` is a line
 // for the log at start (empty for none). False when the terminal could not be used.
-fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], config: const u8[:]) -> bool {
+fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], config: const u8[:], edit_config: bool) -> bool {
     // Aukio takes the signals before anything else starts.
     detail_begin();
     // The code editors, one per open file (orpheo::MAX_EDITORS of them; Goose cannot keep root structs in an array).
@@ -168,6 +168,7 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
         model.config_path.append(config);
         orpheo::start(model, directory, orpheo::kind_caps(kind));
         if note.len > 0 { orpheo::log_add(model, orpheo::LogLevel.Warning, note); }
+        if edit_config { orpheo::edit_config(model, 0); }
         orpheo::settle(model, host);
         var decoder = loon_terminal::EventDecoder { .. };
         let capabilities = loon_terminal::probe_capabilities(session, decoder);
