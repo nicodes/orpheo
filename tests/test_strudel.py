@@ -204,8 +204,7 @@ class Strudel(Journeys):
             quiet = self.median_db(terminal, 'bass')
             print(f'pattern levels: $1 {loud} dB, bass {quiet} dB', file=sys.stderr)
             self.assertGreaterEqual(loud - quiet, 6, f'$1 {loud} dB, bass {quiet} dB')
-            terminal.send(ESCAPE)
-            terminal.send('\r')  # back into the editor at the File level
+            terminal.send(ESCAPE)  # out to the File level
 
             # Hush stops the sound but not the engine.
             terminal.send(CTRL_DOT)
@@ -213,7 +212,7 @@ class Strudel(Journeys):
             terminal.contains('engine strudel: running', 5)
 
             # A second file plays in a page of its own; its error is reported on its line.
-            terminal.send(ESCAPE + ESCAPE)
+            terminal.send(ESCAPE)
             terminal.contains('2 files · 1 open')
             terminal.send(LEFT)
             terminal.send('\r')
