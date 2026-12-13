@@ -24,6 +24,8 @@ enum Effect {
     Load,
     Save { session: i64 },
     Create,
+    // Reads the configuration files again; `forced` reads them even when they have not changed.
+    ReadConfig { forced: bool },
     Engine { session: i64, request: EngineRequest, at: i64, len: i64 },
     Quit,
 }
@@ -39,6 +41,9 @@ enum Msg {
     Loaded { ok: bool },
     Saved { session: i64, ok: bool },
     Created { ok: bool },
+    // A configuration file's text: the user's (`workspace` false) always comes first, then the workspace's, which
+    // also carries the hash of both texts.
+    ConfigFile { workspace: bool, found: bool, hash: u64 },
 }
 
 struct FileEntry { name: Line = [] }
@@ -169,6 +174,13 @@ root struct Model {
     now: i64 = 0,
     // The editor copied text that the application may put on the terminal's clipboard (`code_clipboard`).
     copied: bool = false,
+    // The configuration in use (config.goose), the one being read, the user's file (empty for none), and the hash of
+    // the texts last read, to tell when they change.
+    config:        Config  = Config { .. },
+    config_next:   Config  = Config { .. },
+    config_path:   u8[>..] = [],
+    config_hash:   u64     = 0,
+    config_loaded: bool    = false,
 }
 
 fn log_line(model: const Model&, entry: LogEntry) -> const u8[:] { return model.log_text[entry.at..entry.at + entry.len]; }
@@ -286,5 +298,6 @@ fn start(model: Model&, workspace: const u8[:], caps: EngineCaps) {
     model.workspace.clear();
     model.workspace.append(workspace);
     model.default_caps = caps;
+    model.effects.push(Effect.ReadConfig { true });
     model.effects.push(Effect.Rescan);
 }

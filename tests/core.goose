@@ -322,8 +322,8 @@ fn layout_tree() {
     var text: u8[>..] = [];
     orpheo::layout_format(text, l);
     assert(text[..] == str("[[layout]]\nid = \"t\"\nname = \"Test\"\nlevel = \"file\"\n",
-                          "root = { column = [ { panel = \"editor\", weight = 3 }, { panel = \"scope\", weight = 1 }, ",
-                          "{ panel = \"log\", option = \"all\", cells = 7 } ], weight = 1 }\n")[..]);
+                          "root = { column = [\n  { panel = \"editor\", weight = 3 },\n  { panel = \"scope\", weight = 1 },\n",
+                          "  { panel = \"log\", option = \"all\", cells = 7 }\n], weight = 1 }\n")[..]);
     // Every preset is well formed and names only panels of its level.
     for level in [orpheo::Level.Workspace, orpheo::Level.File, orpheo::Level.Pattern] {
         for i in orpheo::level_layout_count(level) {

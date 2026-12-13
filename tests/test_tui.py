@@ -29,7 +29,7 @@ class Terminal:
     """Orpheo in a pseudo-terminal, behind tests/pty_session.py, which reports its exit status and whether it put
     the terminal's modes back. These journeys run on the null engine, whatever browser the machine has."""
 
-    def __init__(self, *args, cwd, columns=80, rows=24, engine='null'):
+    def __init__(self, *args, cwd, columns=80, rows=24, engine='null', config_home=None):
         self.master, self.slave = pty.openpty()
         self.screen = pyte.Screen(columns, rows)
         self.stream = pyte.Stream(self.screen)
@@ -45,6 +45,11 @@ class Terminal:
         self.report, reply = os.pipe()
         release, self.release = os.pipe()
         env = dict(os.environ, TERM='xterm-256color')
+        # The user's own configuration file stays out of the journeys: a folder of the test's own, empty unless given.
+        if config_home is None:
+            self.config_home = tempfile.TemporaryDirectory(prefix='orpheo-config-')
+            config_home = self.config_home.name
+        env['XDG_CONFIG_HOME'] = str(config_home)
         for name in ('WT_SESSION', 'TERM_PROGRAM', 'KITTY_WINDOW_ID', 'VTE_VERSION', 'TMUX'):
             env[name] = ''
         try:
@@ -288,6 +293,21 @@ class Journeys(unittest.TestCase):
             terminal.restored()
         self.assertEqual((self.path / 'c.strudel').read_bytes(), b'stack(s("bd"))')
         self.assertFalse((self.path / 'sub' / 'escape.strudel').exists())
+
+    def test_configuration_file_is_read_watched_and_reported(self):
+        home = self.path / 'config-home'
+        (home / 'orpheo').mkdir(parents=True)
+        config = home / 'orpheo' / 'config.toml'
+        config.write_text('[start]\nworkspace = "plain"\n', encoding='utf-8')
+        with Terminal(str(self.path), cwd=ROOT, columns=120, rows=30, config_home=home) as terminal:
+            terminal.contains('layout: Plain')
+            # A mistake is reported with its file and line, a second or so after the file changes.
+            config.write_text('[start]\nworkspace = "plain"\ncolour = 3\n', encoding='utf-8')
+            # The path is long and the log wraps it, so the file and line are what is looked for.
+            terminal.contains('config.toml:3:', 10)
+            terminal.contains('configuration read')
+            terminal.send(CTRL_Q)
+            terminal.restored()
 
     def test_log_scrolls(self):
         with Terminal(str(self.path), cwd=ROOT) as terminal:

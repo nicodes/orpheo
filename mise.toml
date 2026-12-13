@@ -75,12 +75,14 @@ run = [
   "goose check --offline tests/security.goose",
   "goose check --offline tests/charts.goose",
   "goose check --offline tests/look.goose",
+  "goose check --offline tests/toml.goose",
+  "goose check --offline tests/config.goose",
   "goose check --offline tools/measure_app.goose",
   "goose check --offline gallery/main.goose",
 ]
 
 [tasks."test:unit"]
-description = "Run the DevTools Protocol client, the Strudel engine against a scripted browser, the engine seam, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
+description = "Run the DevTools Protocol client, the Strudel engine against a scripted browser, the engine seam, the TOML reader and the configuration file, pattern, layout, reducer, workspace, view and chart checks headlessly, and render the chart gallery in memory"
 run = [
   "goose run --offline --debug tests/cdp.goose",
   "goose run --offline --debug tests/strudel.goose",
@@ -90,6 +92,8 @@ run = [
   "goose run --offline --debug tests/workspace.goose",
   "goose run --offline --debug tests/charts.goose",
   "goose run --offline --debug tests/look.goose",
+  "goose run --offline --debug tests/toml.goose",
+  "goose run --offline --debug tests/config.goose",
   "goose run --offline --debug gallery/main.goose -- --headless 30",
 ]
 

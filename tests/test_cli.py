@@ -1,4 +1,4 @@
-"""The command line works without a terminal: help, version and argument errors."""
+"""The command line works without a terminal: help, version, the built-in configuration and argument errors."""
 
 import tempfile
 import unittest
@@ -46,6 +46,32 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(done.returncode, 2)
             self.assertIn('the Strudel engine needs a browser: the browser', done.stderr)
             self.assertIn('was not found', done.stderr)
+
+    def test_print_config_and_config_option(self):
+        done = run_cli('--print-config')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.startswith('# Orpheo configuration.'), done.stdout[:200])
+        self.assertIn('[start]\nworkspace = "mission"\nfile = "deck"\npattern = "automatic"\n', done.stdout)
+        self.assertIn('[[layout]]\nid = "stage"', done.stdout)
+        self.assertIn('[theme]\nground = "#', done.stdout)
+        try:
+            import tomllib
+        except ImportError:
+            tomllib = None
+        if tomllib:
+            # Any TOML reader reads it, not only Orpheo's.
+            data = tomllib.loads(done.stdout)
+            self.assertEqual(data['start']['file'], 'deck')
+            self.assertEqual(len(data['theme']['signal']), 7)
+            self.assertEqual({layout['level'] for layout in data['layout']}, {'workspace', 'file', 'pattern'})
+        self.assertIn('--config PATH', run_cli('--help').stdout)
+        with tempfile.TemporaryDirectory(prefix='orpheo-cli-') as folder:
+            done = run_cli('--config', f'{folder}/none.toml', folder)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn('does not exist', done.stderr)
+        done = run_cli('--config')
+        self.assertEqual(done.returncode, 2)
+        self.assertIn('--config needs a value', done.stderr)
 
 
 if __name__ == '__main__':

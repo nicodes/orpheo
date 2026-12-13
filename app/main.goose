@@ -16,7 +16,9 @@ fn usage() {
         "Options:\n",
         "  --engine strudel|null    The engine for new files. Default: strudel when a browser is found, else null\n",
         "  --browser PATH           The Chrome, Chromium, Edge, Brave or chrome-headless-shell that runs Strudel\n",
-        "                           (or set ", orpheo::BROWSER_ENV, "=PATH); by default the first one found\n"));
+        "                           (or set ", orpheo::BROWSER_ENV, "=PATH); by default the first one found\n",
+        "  --config PATH            The configuration file to use instead of the user's own\n",
+        "  --print-config           Write the built-in configuration, as a commented file, and stop\n"));
 }
 
 fn fail(text: const u8[:]) {
@@ -24,20 +26,52 @@ fn fail(text: const u8[:]) {
     exit(2);
 }
 
+// The user's configuration file: the first place of `orpheo::config_places` whose variable names an absolute folder
+// (and where the folder it needs exists). Empty when none applies.
+fn config_path(out: u8[>..]&) {
+    var root:   u8[>..] = [];
+    var needed: u8[>..] = [];
+    for place in orpheo::config_places() {
+        root.clear();
+        if !env(place.root, root) || !orpheo_browser::detail_absolute(root[..]) { continue; }
+        while root.len > 1 && (root[root.len - 1] == '/' || root[root.len - 1] == '\\') { root.resize(root.len - 1); }
+        if place.needs.len > 0 {
+            needed.clear();
+            format(needed, root[..], place.needs);
+            if !is_dir(needed[..]) { continue; }
+        }
+        format(out, root[..], place.path);
+        return;
+    }
+}
+
 fn main() {
     let arguments = args();
     var directory: u8[>..] = [];
     var engine:    u8[>..] = [];
     var browser:   u8[>..] = [];
+    var config:    u8[>..] = [];
+    var has_config = false;
     var has_directory = false;
     var i = 1;
     while i < arguments.len {
         let argument = arguments[i];
         if argument == "--help" || argument == "-h" { usage(); return; }
         if argument == "--version" { write_stdout(str("orpheo ", orpheo::VERSION, "\n")); return; }
-        if argument == "--engine" || argument == "--browser" {
+        if argument == "--print-config" {
+            var text: u8[>..] = [];
+            orpheo::config_print(text);
+            write_stdout(text[..]);
+            return;
+        }
+        if argument == "--engine" || argument == "--browser" || argument == "--config" {
             if i + 1 >= arguments.len { fail(str(argument, " needs a value. See orpheo --help.")[..]); return; }
-            if argument == "--engine" { engine.append(arguments[i + 1]); } else { browser.append(arguments[i + 1]); }
+            if argument == "--engine" { engine.append(arguments[i + 1]); }
+            else if argument == "--browser" { browser.append(arguments[i + 1]); }
+            else {
+                config.append(arguments[i + 1]);
+                has_config = true;
+            }
             i += 2;
             continue;
         }
@@ -71,5 +105,10 @@ fn main() {
         }
     }
     if !is_dir(directory[..]) { fail(str(directory[..], " is not a folder")[..]); return; }
-    if !orpheo_session::open(directory[..], kind, note[..]) { exit(1); }
+    if has_config {
+        if !file_exists(config[..]) { fail(str("the configuration file ", config[..], " does not exist")[..]); return; }
+    } else {
+        config_path(config);
+    }
+    if !orpheo_session::open(directory[..], kind, note[..], config[..]) { exit(1); }
 }

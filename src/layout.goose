@@ -180,10 +180,13 @@ fn layout_swap(layout: Layout&, a: i64, b: i64) -> bool {
     return true;
 }
 
-// Writes a layout in its configuration form: one TOML table, the tree as nested inline tables.
+// Writes a layout in its configuration form: one TOML table, the tree as nested inline tables, one node a line.
 fn layout_format(out: u8[>..]&, layout: const Layout&) {
-    format(out, "[[layout]]\nid = \"", layout.id[..], "\"\nname = \"", layout.name[..], "\"\nlevel = \"",
-           level_name(layout.level), "\"\n");
+    format(out, "[[layout]]\nid = ");
+    toml::write_string(out, layout.id[..]);
+    out.append("\nname = ");
+    toml::write_string(out, layout.name[..]);
+    format(out, "\nlevel = \"", level_name(layout.level), "\"\n");
     if layout.automatic {
         out.append("automatic = true\n");
         return;
@@ -195,27 +198,37 @@ fn layout_format(out: u8[>..]&, layout: const Layout&) {
     fn size_text(size: Size) {
         match size { Weight w => { format(out, "weight = ", w.weight); }, Cells c => { format(out, "cells = ", c.cells); } }
     }
+    fn indent(depth: i32) { for k in depth { out.append("  "); } }
     fn close_to(depth: i32) {
         while open_depth.len > 0 && open_depth[open_depth.len - 1] >= depth {
-            out.append(" ], ");
+            let d = open_depth.pop();
+            out.push('\n');
+            indent(d);
+            out.append("], ");
             size_text(open.pop());
-            open_depth.pop();
             out.append(" }");
         }
     }
     for i in layout.nodes.len {
         let node = layout.nodes[i];
         close_to(node.depth);
-        if i > 0 && layout.nodes[i - 1].depth >= node.depth { out.append(", "); }
+        if i > 0 {
+            if layout.nodes[i - 1].depth >= node.depth { out.push(','); }
+            out.push('\n');
+            indent(node.depth);
+        }
         match node.kind {
             Split s => {
-                format(out, "{ ", if s.axis == SplitAxis.Row { "row" } else { "column" }, " = [ ");
+                format(out, "{ ", if s.axis == SplitAxis.Row { "row" } else { "column" }, " = [");
                 open.push(node.size);
                 open_depth.push(node.depth);
             },
             Leaf l => {
                 format(out, "{ panel = \"", panel_info(l.panel).id, "\"");
-                if node.option.len > 0 { format(out, ", option = \"", node.option[..], "\""); }
+                if node.option.len > 0 {
+                    out.append(", option = ");
+                    toml::write_string(out, node.option[..]);
+                }
                 out.append(", ");
                 size_text(node.size);
                 out.append(" }");

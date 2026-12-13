@@ -31,7 +31,7 @@ fn starts_and_opens() {
     model.editors.push(&code);
     orpheo::start(model, directory[..], orpheo::null_caps());
     // start only asks; nothing has happened yet, and no engine starts before a file is opened.
-    assert(model.effects.len == 1 && model.files.len == 0);
+    assert(model.effects.len == 2 && model.files.len == 0);
     orpheo::settle(model, host);
     assert(model.files.len == 2 && model.files[0].name == "a.strudel" && model.files[1].name == "b.tidal");
     assert(model.sessions.len == 0 && host.engines.len == 0 && !orpheo::has_open_file(model));
