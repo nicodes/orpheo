@@ -570,10 +570,37 @@ fn log_and_view() {
     };
     assert(lanes >= 3);
     assert(check::has(deck[..], "120 bpm") && check::has(deck[..], "0.500 cps") && !check::has(deck[..], "120.0"));
-    // On a narrower top line the engine's state wins over the layout name, and is written shorter where it does not
-    // fit whole.
-    let narrow = check::screen(model, 80, 24);
-    assert(check::has(narrow[..], "engine null: running") && !check::has(narrow[..], "layout: Deck"));
+    // The top line's order (see `detail_breadcrumb`): the engine's state, at least "playing", outlasts the pattern's
+    // details and the layout's name; each later item shows only where every earlier one shows too. At 60, 80, 100 and
+    // 120 columns, on every level, outside and in the layout mode.
+    for level in [orpheo::Level.Workspace, orpheo::Level.File, orpheo::Level.Pattern] {
+        model.level = level;
+        for arranging in [false, true] {
+            if arranging { check::press(model, host, check::function(4)); }
+            assert(model.arranging == arranging);
+            for width in [60, 80, 100, 120] {
+                let screen = check::screen(model, width as i32, 30);
+                let top = screen[..find(screen[..], "\n")];
+                let named = check::has(top, "playing · 120 bpm");
+                let laid = check::has(top, str(if arranging { "ARRANGING " } else { "layout: " }, orpheo::view_layout(model).name[..])[..]);
+                assert(check::has(top, "ORPHEO") && check::has(top, "playing") && check::has(top, "ARRANGING") == arranging);
+                // In the layout mode, the layout's name comes right after the engine's shortest state.
+                if arranging { assert(laid); }
+                if width >= 80 {
+                    if level == orpheo::Level.Workspace { assert(check::has(top, "1 file · 1 open · 1 playing")); }
+                    if level == orpheo::Level.Pattern { assert(check::has(top, "  pattern ") && check::has(top, "/3")); }
+                    if level != orpheo::Level.Workspace { assert(laid); }
+                }
+                if width >= 100 { assert(laid); }
+                // The pattern's lines and the whole state come after the layout's name; the engine's name and tempo show
+                // only beside the layout's name or where it has no room.
+                if check::has(top, "lines ") || check::has(top, "engine null") { assert(laid); }
+                if width >= 100 && level != orpheo::Level.Workspace { assert(named); }
+                if width == 80 && level == orpheo::Level.Pattern { assert(!check::has(top, "lines ")); }
+            }
+            if arranging { check::press(model, host, check::escape()); }
+        }
+    }
     let narrower = check::screen(model, 46, 24);
     assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "engine null"));
     let tiny = check::screen(model, 30, 8);

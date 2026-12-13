@@ -50,6 +50,10 @@ fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
                 }
             }
         },
+        EventsTable => {
+            out.append(info.title);
+            events_title(model, panel_session(model), placed.rect.height as i64 - 2, out);
+        },
         ParameterCurve => { format(out, info.title, " ", if placed.option.len > 0 { placed.option[..] } else { "" }); },
         Log => {
             out.append(info.title);
@@ -63,6 +67,25 @@ fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
     }
 }
 
+// The top line. In order of importance, each later item shortened or dropped before an earlier one loses anything
+// (an item with no room is left out, and a later one that fits in the room left still shows):
+//   1. the app's name;
+//   2. where you are: the workspace's folder, the file (and whether it is modified), the pattern; where the items 3
+//      to 5 (in the layout mode, also the layout's name) have no room, the folder's name gives way to "…";
+//   3. in the layout mode, "ARRANGING";
+//   4. the engine's state, at the right, in its shortest form ("playing", "silent", "stopped"; "no engine" for a
+//      configuration file);
+//   5. the details of where you are, short: "pattern 1/2 · muted" at the Pattern level, "3 files · 1 open · 1 playing"
+//      at the Workspace level;
+//   6. the layout's name ("layout: Deck");
+//   7. the engine's state with its name and tempo ("null: playing · 120 bpm");
+//   8. the rest of the details: the pattern's lines;
+//   9. the engine's state in full ("engine null: running, playing · 120 bpm");
+//  10. whether the layout was changed and not saved.
+// In the layout mode the layout is what is being arranged: its name and whether it changed ("ARRANGING Deck (changed,
+// not saved)") come right after 4.
+// So whether sound is playing outlasts the pattern's lines and the layout's name; and where the line is short, the
+// short state and the layout's name come before the engine's name, the tempo and the whole state.
 fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
     let theme = model.theme;
     loon::fill(frame, area, style_text(theme));
@@ -79,95 +102,128 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
     var cut = 0;
     for i in folder.len { if (folder[i] == '/' || folder[i] == '\\') && i + 1 < folder.len { cut = i + 1; } }
     folder = folder[cut..];
-    part(folder, style_dim(theme));
-    if model.level != Level.Workspace && has_open_file(model) {
-        let s = model.sessions[model.current];
-        part(" › ", style_dim(theme));
-        part(s.name[..], if model.level == Level.File { style_accent(theme) } else { style_text(theme) });
-        if s.dirty { part(" (modified)", style_dim(theme)); }
-        let p = focused_pattern(model);
-        if model.level == Level.Pattern && p >= 0 {
-            part(" › ", style_dim(theme));
-            part(s.patterns[p].display[..], style_accent(theme));
-            var info: u8[>..] = [];
-            format(info, "  pattern ", p + 1, "/", s.patterns.len);
-            if s.patterns[p].span.muted { info.append(" · muted"); }
-            if s.patterns[p].soloed { info.append(" · solo"); }
-            format(info, " · lines ", s.patterns[p].span.first_line, "-", s.patterns[p].span.last_line);
-            // In the layout mode the mode's name comes before this detail.
-            let keep = if model.arranging { loon::text_width("  ARRANGING") as i32 } else { 0 };
-            if !model.arranging || x + loon::text_width(info[..]) as i32 + keep <= area.x + area.width { part(info[..], style_dim(theme)); }
-        }
-    } else {
-        var count: u8[>..] = [];
-        var playing = 0;
-        for s in model.sessions { if s.status == EngineStatus.Running && s.frame.running { playing += 1; } }
-        format(count, "  ", model.files.len, " files · ", model.sessions.len, " open · ", playing, " playing");
-        part(count[..], style_dim(theme));
-    }
-    // In the layout mode, the mode and the layout come first: the engine is shown only where it still fits.
-    let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
-    let changed = if model.arranging { model.arrange_changed } else { model.edited_on[slot] };
-    let layout = str(if model.arranging { "  ARRANGING " } else { "  layout: " }, view_layout(model).name[..],
-                     if changed { " (changed, not saved)" } else { "" });
-    if model.arranging {
-        let room = area.x + area.width - x;
-        if loon::text_width(layout[..]) as i32 <= room { part(layout[..], style_accent(theme)); }
-        else { part("  ARRANGING", style_accent(theme)); }
-    }
-    // The engine of what is shown, at the right; then the layout shown (which F3 cycles), only where both fit.
-    // Shorter forms where the whole one does not fit: the state is the part kept last.
-    var right: u8[>..] = [];
+    // The engine of what is shown: none, then its forms from shortest to whole (each ends in a space, the right margin).
+    var forms: u8[>..]  = [];
+    var ends:  i64[..4] = [];
+    ends.push(0);
     let i = panel_session(model);
     if i >= 0 {
         let s = model.sessions[i];
-        let state = if s.status == EngineStatus.Running { if s.frame.running { "playing" } else { "silent" } } else { status_name(s.status) };
-        var tempo: u8[>..] = [];
-        let cps = session_cps(s);
-        if cps > 0.0 { format(tempo, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
-        var forms: u8[>..]  = [];
-        var ends:  i64[..3] = [];
         if s.part >= 0 {
-            forms.append("configuration file · no engine ");
-            ends.push(forms.len);
             forms.append("no engine ");
             ends.push(forms.len);
+            forms.append("configuration file · no engine ");
+            ends.push(forms.len);
         } else {
+            let state = if s.status == EngineStatus.Running { if s.frame.running { "playing" } else { "silent" } } else { status_name(s.status) };
+            var tempo: u8[>..] = [];
+            let cps = session_cps(s);
+            if cps > 0.0 { format(tempo, " · ", bpm_text(cps * 240.0)[..], " bpm"); }
+            format(forms, state, " ");
+            ends.push(forms.len);
+            format(forms, s.caps.name[..], ": ", state, tempo[..], " ");
+            ends.push(forms.len);
             format(forms, "engine ", s.caps.name[..], ": ", status_name(s.status));
             if s.status == EngineStatus.Running { format(forms, ", ", state); }
             format(forms, tempo[..], " ");
             ends.push(forms.len);
-            format(forms, s.caps.name[..], ": ", state, tempo[..], " ");
-            ends.push(forms.len);
-            format(forms, state, " ");
-            ends.push(forms.len);
-        }
-        // The whole form wins over the layout's name, which shows only where it still fits beside it. Where the whole
-        // form does not fit, the layout's name comes first and the longest shorter form that fits beside it follows
-        // (alone, when the name does not fit either).
-        let room = area.x + area.width - x - 2;
-        let beside = if model.arranging { 0 } else { loon::text_width(layout[..]) as i32 };
-        let whole = forms[..ends[0]];
-        if loon::text_width(whole) as i32 <= room {
-            right.append(whole);
-        } else {
-            let left = if beside <= room + 2 { room - beside } else { room };
-            var from = ends[0];
-            for k in 1..ends.len {
-                let form = forms[from..ends[k]];
-                if loon::text_width(form) as i32 <= left {
-                    right.append(form);
-                    break;
-                }
-                from = ends[k];
-            }
         }
     }
-    let width = loon::text_width(right[..]) as i32;
-    let fits = x + width + 2 <= area.x + area.width;
-    if fits && right.len > 0 { loon::text(frame, area, area.x + area.width - width, area.y, right[..], style_dim(theme)); }
-    if !model.arranging && x + loon::text_width(layout[..]) as i32 + (if fits { width + 2 } else { 0 }) <= area.x + area.width {
-        part(layout[..], style_dim(theme));
+    // The details of where you are: none, short, whole.
+    var details:       u8[>..] = [];
+    var details_short: i64     = 0;
+    let p = focused_pattern(model);
+    let deep = model.level != Level.Workspace && has_open_file(model);
+    if deep {
+        let s = model.sessions[model.current];
+        if model.level == Level.Pattern && p >= 0 {
+            format(details, "  pattern ", p + 1, "/", s.patterns.len);
+            if s.patterns[p].span.muted { details.append(" · muted"); }
+            if s.patterns[p].soloed { details.append(" · solo"); }
+            details_short = details.len;
+            format(details, " · lines ", s.patterns[p].span.first_line, "-", s.patterns[p].span.last_line);
+        }
+    } else {
+        var playing = 0;
+        for s in model.sessions { if s.status == EngineStatus.Running && s.frame.running { playing += 1; } }
+        format(details, "  ", model.files.len, if model.files.len == 1 { " file · " } else { " files · " }, model.sessions.len,
+               " open · ", playing, " playing");
+        details_short = details.len;
+    }
+    // Where the rest of the line has no room for the items 3 to 5 (in the layout mode, also the layout's name), the
+    // folder's name gives way to "…".
+    var tail: u8[>..] = [];
+    if deep {
+        let s = model.sessions[model.current];
+        format(tail, " › ", s.name[..], if s.dirty { " (modified)" } else { "" });
+        if model.level == Level.Pattern && p >= 0 { format(tail, " › ", s.patterns[p].display[..]); }
+    }
+    if model.arranging { tail.append("  ARRANGING"); }
+    let shortest = if ends.len > 1 { 2 + loon::text_width(forms[..ends[1]]) as i32 } else { 0 };
+    var named: u8[>..] = [];
+    if model.arranging {
+        format(named, " ", view_layout(model).name[..]);
+        if model.arrange_changed { named.append(" (changed, not saved)"); }
+    }
+    let crowded = x + loon::text_width(folder) as i32 + loon::text_width(tail[..]) as i32 + shortest
+                  + loon::text_width(details[..details_short]) as i32 + loon::text_width(named[..]) as i32 > area.x + area.width;
+    part(if crowded { "…" } else { folder }, style_dim(theme));
+    if deep {
+        let s = model.sessions[model.current];
+        part(" › ", style_dim(theme));
+        part(s.name[..], if model.level == Level.File { style_accent(theme) } else { style_text(theme) });
+        if s.dirty { part(" (modified)", style_dim(theme)); }
+        if model.level == Level.Pattern && p >= 0 {
+            part(" › ", style_dim(theme));
+            part(s.patterns[p].display[..], style_accent(theme));
+        }
+    }
+    if model.arranging { part("  ARRANGING", style_accent(theme)); }
+    // The layout's name: none, the name, the name and whether it changed.
+    let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
+    let changed = if model.arranging { model.arrange_changed } else { model.edited_on[slot] };
+    var layout: u8[>..] = [];
+    format(layout, if model.arranging { " " } else { "  layout: " }, view_layout(model).name[..]);
+    let layout_name = layout.len;
+    if changed { layout.append(" (changed, not saved)"); }
+    // The engine's form k (0: none) and its width.
+    fn engine(k: i64) -> const u8[:] { return if k <= 0 { forms[..0] } else { forms[ends[k - 1]..ends[k]] }; }
+    var e: i64 = 0;
+    var d: i64 = 0;
+    var l: i64 = 0;
+    let room = area.x + area.width - x;
+    fn used(te: i64, td: i64, tl: i64) -> i32 {
+        var w = loon::text_width(if td == 0 { "" } else if td == 1 { details[..details_short] } else { details[..] });
+        w += loon::text_width(if tl == 0 { "" } else if tl == 1 { layout[..layout_name] } else { layout[..] });
+        if te > 0 { w += 2 + loon::text_width(engine(te)); }
+        return w as i32;
+    }
+    let most = ends.len - 1;
+    // The steps, in order: [what, to]; 0 the engine, 1 the details, 2 the layout. A step the line has nothing for is skipped.
+    // In the layout mode the layout's name is what is being arranged: it comes right after the engine's shortest state.
+    let steps = if model.arranging { [[0, 1], [2, 1], [2, 2], [1, 1], [0, 2], [1, 2], [0, 3]] }
+                else { [[0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [0, 3], [2, 2]] };
+    for step in steps {
+        var ne = e;
+        var nd = d;
+        var nl = l;
+        if step[0] == 0 { if step[1] > most { continue; } ne = max(e, step[1]); }
+        else if step[0] == 1 { nd = max(d, step[1]); }
+        else { nl = max(l, step[1]); }
+        // A step that does not fit is left out; a later, narrower one may still show in the room left.
+        if used(ne, nd, nl) > room { continue; }
+        e = ne;
+        d = nd;
+        l = nl;
+    }
+    let shown_details = if d == 0 { "" } else if d == 1 { details[..details_short] } else { details[..] };
+    let shown_layout = if l == 0 { "" } else if l == 1 { layout[..layout_name] } else { layout[..] };
+    if model.arranging { part(shown_layout, style_accent(theme)); }
+    part(shown_details, style_dim(theme));
+    if !model.arranging { part(shown_layout, style_dim(theme)); }
+    if e > 0 {
+        let form = engine(e);
+        loon::text(frame, area, area.x + area.width - loon::text_width(form) as i32, area.y, form, style_dim(theme));
     }
 }
 
@@ -193,7 +249,8 @@ fn detail_draw_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect,
     let theme = model.theme;
     let left: i64 = area.x + 1;
     var right: i64 = area.x + area.width - 1;
-    if last.len > 0 { right -= detail_hint_width(last[0]) + 1; }
+    // `right` is the column after the last one a hint may use; pinned hints keep the same two-column gap as the rest.
+    if last.len > 0 { right -= detail_hint_width(last[0]) + 2; }
     var all = 0;
     for h in hints { all += detail_hint_width(h) + 2; }
     let fits = all - 2 <= right - left;
