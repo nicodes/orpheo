@@ -6,7 +6,9 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / '.artifacts' / 'build' / ('orpheo.exe' if os.name == 'nt' else 'orpheo')
+# ORPHEO_BINARY names another executable to drive, such as one unpacked from a release archive.
+BINARY = Path(os.environ.get('ORPHEO_BINARY')
+              or ROOT / '.artifacts' / 'build' / ('orpheo.exe' if os.name == 'nt' else 'orpheo'))
 if not BINARY.is_file():
     raise SystemExit(f'{BINARY} does not exist: run `mise run build` first')
 VERSION = re.search(r'^const VERSION = "(\d+\.\d+\.\d+)";$', (ROOT / 'src/version.goose').read_text(encoding='utf-8'),

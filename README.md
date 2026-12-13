@@ -1,6 +1,8 @@
-<!-- Generated from private documentation source. Do not edit directly. Source SHA256: ad0a26b3186da8fefaf846718e9668df3a5b6d1e028101d77fefd367c7ad2177 -->
+<!-- Generated from private documentation source. Do not edit directly. Source SHA256: 079a2bba75add1a1ba990124de432912cd8b11a53c9c676d2b70c48c18fab7f6 -->
 
 # Orpheo
+
+[![Build and test](https://github.com/nicodes/orpheo/actions/workflows/build-and-test.yml/badge.svg?branch=main)](https://github.com/nicodes/orpheo/actions/workflows/build-and-test.yml) [![Latest release](https://img.shields.io/github/v/release/nicodes/orpheo?sort=semver)](https://github.com/nicodes/orpheo/releases)
 
 Orpheo is a terminal control room for live-coding music. You edit pattern code in the terminal, and Orpheo drives an external live-coding engine, such as Strudel, to play it: evaluate, hush, tempo and the engine's log, side by side with your files, and live views of what plays (spectrum, scope, piano roll, step grid, levels). Orpheo makes no sound itself.
 
@@ -8,9 +10,29 @@ It is written in [Goose](https://github.com/aardappel/goose) on [Loon](https://g
 
 ## Status
 
-Early and unreleased (version 0.0.0). There are no release archives, installer or documentation site yet; build it from source. The layouts and key bindings may still change.
+Early (version 0.0.0). The first release, v0.1.0, is being prepared: until it is published, the install commands below find no release, and the [documentation](https://nicodes.github.io/orpheo/) is not online yet, so build Orpheo from source. The layouts and key bindings may still change.
 
 There are two engines. **Strudel** plays your patterns for real, in a browser that Orpheo starts and drives in the background (see [Strudel](#strudel)). The built-in **null engine** makes no sound: it logs what it is asked to evaluate and draws a synthetic signal from the evaluated text, so every key and every view works end to end with nothing installed. Like Strudel, it takes its tempo from a `setcps(x)` or `setcpm(x)` call with a plain number in the evaluated text (cycles per second or per minute); Orpheo counts four beats to a cycle, so `setcps(0.5)` is 120 bpm.
+
+## Install
+
+Release archives for Linux (x86-64 and arm64, glibc), macOS (Intel and Apple silicon) and Windows (x86-64) are on [GitHub Releases](https://github.com/nicodes/orpheo/releases), with a `checksums.txt` and build provenance attestations (`gh attestation verify FILE --repo nicodes/orpheo`). The installers download the archive for your system, check its SHA-256 against `checksums.txt`, and replace the executable in one step, so a failed install leaves the old one in place. They need no administrator rights and do not change your `PATH`; they tell you when the folder is not on it.
+
+On Linux and macOS, into `~/.local/bin`:
+
+```sh
+curl -fsSL https://nicodes.github.io/orpheo/install | sh
+```
+
+On Windows, in PowerShell, into `%LOCALAPPDATA%\Programs\orpheo`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://nicodes.github.io/orpheo/install.ps1 | iex"
+```
+
+Run the same command again to upgrade. Options: `sh -s -- --version v0.1.0 --install-dir /absolute/path` after `curl ... |`, or, on Windows, `& ([scriptblock]::Create((irm https://nicodes.github.io/orpheo/install.ps1))) -Version v0.1.0 -InstallDir C:\path`. To uninstall, pass `--uninstall` (`-Uninstall`): it removes the executable and keeps your configuration and the cache folder (see [Strudel](#strudel) and [Configuration](#configuration)).
+
+To play Strudel, Orpheo needs a Chromium-family browser (Chrome, Chromium, Edge or Brave); the installers do not install one. Without one, Orpheo starts on its silent null engine and says how to name a browser. Each archive holds the executable, `LICENSE` and `THIRD_PARTY_NOTICES.txt`, and no Strudel code.
 
 ## Build and run from source
 
@@ -195,12 +217,16 @@ mise run test           # every group below
 mise run test:lint      # formatting, layering, and a type-check of every program
 mise run test:unit      # the model, patterns, layouts, the configuration file, the layout mode, the engine seam, the Strudel engine against a scripted browser, the workspace and the charts, headlessly
 mise run test:security  # file access stays inside the workspace
-mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows)
+mise run test:e2e       # the built executable in a pseudo-terminal (ConPTY on Windows), the installer and the release checks
 
 mise run test:integration  # Strudel for real: needs a browser and the network, skips without them
 ```
 
 `mise run test` needs no network and no browser. GitHub Actions runs the setup, the build, every test group and the Strudel integration journeys on Linux (x86-64 and arm64), macOS (Intel and Apple silicon) and Windows.
+
+## Releases
+
+A release is an annotated `v0.y.z` tag on `main` whose version matches `src/version.goose`. The Release workflow builds that tag on all five systems, runs every test group there, packs and checks the archives (only the executable and its notices, no Strudel code), tests both installers against them, attests them and publishes the release, with the tag's message as its notes; then it installs the published release on every system. `mise run package` packs this system's archive from a build.
 
 ## License
 

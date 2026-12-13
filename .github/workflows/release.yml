@@ -1,0 +1,299 @@
+name: Release
+
+# A pushed annotated tag v0.y.z builds Orpheo from the tagged source on every release platform, runs the full test task
+# there, packs and checks the archives, tests both installers against them, attests them and publishes a mutable GitHub
+# release whose notes are the tag's message; then it installs the published release the way a user does.
+#
+# Anything else is a dry run: run it by hand (workflow_dispatch) on any branch, or push a branch named release/*. It
+# makes the same builds, tests, archives and installer checks, keeps the archives as workflow artifacts, and attests,
+# tags and publishes nothing. The runbook is in the private notes
+# (nicodes/orpheo/release.md).
+run-name: "${{ startsWith(github.ref, 'refs/tags/') && format('Release {0}', github.ref_name) || format('Dry run on {0}', github.ref_name) }}"
+on:
+  push:
+    tags: ['v*']
+    branches: ['release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MISE_LOCKED: "true"
+
+jobs:
+  source:
+    name: Check the source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag matches the source and is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 tools/release.py check-tag "$TAG"
+          git fetch --quiet --force origin main "+refs/tags/$TAG:refs/tags/$TAG"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main"; exit 1; }
+          python3 tools/release.py notes "$TAG" > /dev/null
+      # Releases stay mutable (owner policy). Reading the setting needs the Administration permission, which the
+      # workflow token never has: with a RELEASE_SETTINGS_TOKEN secret (read-only Administration) it is checked here and
+      # again before publishing; without it the runbook's check before tagging is the only one, and a warning says so.
+      - name: Immutable releases are off
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_SETTINGS_TOKEN }}
+        run: bash .github/immutable-releases-off.sh
+      - id: version
+        shell: bash
+        run: echo "version=$(python3 tools/release.py version)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: source
+    name: Build, test and pack (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: Linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: Linux-arm64
+          - runner: macos-15-intel
+            target: Darwin-x86_64
+          - runner: macos-15
+            target: Darwin-arm64
+          - runner: windows-2025
+            target: Windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - run: mise run build
+      - run: mise run test
+      - run: mise run package
+      - name: Start the packed executable in a terminal
+        shell: bash
+        run: |
+          archive=$(ls dist/orpheo_*)
+          mise exec -- python -c 'import shutil, sys; shutil.unpack_archive(sys.argv[1], sys.argv[2])' "$archive" "$RUNNER_TEMP/unpacked"
+          binary="$RUNNER_TEMP/unpacked/orpheo"
+          [[ "$RUNNER_OS" != Windows ]] || binary="$binary.exe"
+          "$binary" --version
+          "$binary" --help > /dev/null
+          "$binary" --print-config > /dev/null
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            ORPHEO_BINARY="$binary" mise exec -- python tests/test_conpty.py
+          else
+            ORPHEO_BINARY="$binary" mise exec -- python tests/test_tui.py \
+              Journeys.test_start_lists_pattern_files_and_opening_one_starts_its_engine \
+              Journeys.test_edit_evaluate_hush_and_save Levels.test_levels_layouts_mute_and_solo_at_80_by_24
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: orpheo-${{ github.sha }}-${{ matrix.target }}
+          path: dist/orpheo_*
+          if-no-files-found: error
+
+  archives:
+    needs: build
+    name: Check the archive set
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: orpheo-${{ github.sha }}-*
+          path: dist
+          merge-multiple: true
+      - name: Check every archive and write checksums.txt
+        run: python3 tools/release.py checksums
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: orpheo-release-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+
+  installers:
+    needs: [source, archives]
+    name: Installer (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: Linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: Linux-arm64
+          - runner: macos-15-intel
+            target: Darwin-x86_64
+          - runner: macos-15
+            target: Darwin-arm64
+          - runner: windows-2025
+            target: Windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: orpheo-release-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+      - name: Install, upgrade and uninstall from the release archives
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          for _ in install upgrade; do
+            sh install.sh --from "$RUNNER_TEMP/release" --install-dir "$bin"
+            [[ "$("$bin/orpheo" --version)" == "orpheo $VERSION" ]]
+          done
+          "$bin/orpheo" --help | grep -q 'orpheo \[DIR\]'
+          sh install.sh --install-dir "$bin" --uninstall
+          [[ ! -e "$bin/orpheo" ]]
+      - name: Install, upgrade and uninstall from the release archives
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'bin'
+          foreach ($round in 'install', 'upgrade') {
+            powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -From (Join-Path $env:RUNNER_TEMP 'release') -InstallDir $bin
+            if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+            $reported = & (Join-Path $bin 'orpheo.exe') --version
+            if ($reported -ne "orpheo $env:VERSION") { throw "unexpected version: $reported" }
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -InstallDir $bin -Uninstall
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 -Uninstall failed' }
+          if (Test-Path (Join-Path $bin 'orpheo.exe')) { throw 'orpheo.exe is still there' }
+          # The documented form that runs the downloaded text as a script block with options (here in PowerShell 7).
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -From (Join-Path $env:RUNNER_TEMP 'release') -InstallDir $bin
+          $reported = & (Join-Path $bin 'orpheo.exe') --version
+          if ($reported -ne "orpheo $env:VERSION") { throw "unexpected version: $reported" }
+
+  publish:
+    needs: [source, archives, installers]
+    if: startsWith(github.ref, 'refs/tags/')
+    name: Attest and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: orpheo-release-${{ github.sha }}
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: dist/*
+      - name: Publish a mutable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETTINGS_TOKEN: ${{ secrets.RELEASE_SETTINGS_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          GH_TOKEN="$SETTINGS_TOKEN" bash .github/immutable-releases-off.sh
+          git fetch --quiet --force origin "+refs/tags/$TAG:refs/tags/$TAG"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" == tag ]]
+          [[ "$(git rev-parse "$TAG^{commit}")" == "$GITHUB_SHA" ]]
+          (cd dist && sha256sum --check --strict checksums.txt)
+          for asset in dist/*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA" > /dev/null
+          done
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "A release named $TAG already exists"; exit 1
+          fi
+          python3 tools/release.py notes "$TAG" > "$RUNNER_TEMP/notes.txt"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Orpheo $TAG" --notes-file "$RUNNER_TEMP/notes.txt" dist/*
+          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          uploaded=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" --paginate \
+            --jq '.[] | "\(.digest | sub("^sha256:"; ""))  \(.name)"' | LC_ALL=C sort)
+          expected=$(cd dist && sha256sum -- * | LC_ALL=C sort)
+          [[ "$uploaded" == "$expected" ]] || { echo "The uploaded files differ from the checked ones"; exit 1; }
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,isImmutable \
+            | jq -e '(.isDraft | not) and (.isPrerelease | not) and (.isImmutable | not)' > /dev/null \
+            || { echo "The published release $TAG is not a mutable, published release"; exit 1; }
+
+  verify:
+    needs: [source, publish]
+    name: Install the published release (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: Linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: Linux-arm64
+          - runner: macos-15-intel
+            target: Darwin-x86_64
+          - runner: macos-15
+            target: Darwin-arm64
+          - runner: windows-2025
+            target: Windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the published release with the installer from the tag
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          sh install.sh --version "$TAG" --install-dir "$RUNNER_TEMP/bin"
+          [[ "$("$RUNNER_TEMP/bin/orpheo" --version)" == "orpheo $VERSION" ]]
+          sh install.sh --install-dir "$RUNNER_TEMP/latest"
+          [[ "$("$RUNNER_TEMP/latest/orpheo" --version)" == "orpheo $VERSION" ]]
+      - name: Install the published release with the installer from the tag
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          foreach ($version in $env:TAG, 'latest') {
+            $bin = Join-Path $env:RUNNER_TEMP "bin-$version"
+            powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Version $version -InstallDir $bin
+            if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+            $reported = & (Join-Path $bin 'orpheo.exe') --version
+            if ($reported -ne "orpheo $env:VERSION") { throw "unexpected version: $reported" }
+          }
