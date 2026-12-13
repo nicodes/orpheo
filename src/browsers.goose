@@ -62,8 +62,59 @@ let detail_CACHE_PLACES = [
     CachePlace { "HOME", false, "", "/.cache", "/.cache/orpheo" },
 ];
 
-// A profile's name in that folder: this prefix and 16 random hex digits.
+// A profile's name in that folder: this prefix and 16 random hex digits. Beside each profile is its lock file, the
+// same name with LOCK_SUFFIX, which the Orpheo that made the profile holds for as long as it runs.
 let PROFILE_PREFIX = "browser-";
+let LOCK_SUFFIX = ".lock";
+
+// What a start-up sweep of stale profiles may do at most: look at this many profiles, and spend about this long.
+// Profiles beyond either are left for the next start.
+let SWEEP_MOST_PROFILES = 8;
+let SWEEP_BUDGET_MS = 250;
+
+// The length of the profile name an entry of the profiles folder is about: `name` itself for a profile
+// (`browser-` and 16 lowercase hex digits), the name without LOCK_SUFFIX for its lock file, 0 for anything else.
+fn profile_stem(name: const u8[:]) -> i64 {
+    let n = PROFILE_PREFIX.len + 16;
+    if name.len != n && name.len != n + LOCK_SUFFIX.len { return 0; }
+    if name[..PROFILE_PREFIX.len] != PROFILE_PREFIX { return 0; }
+    for i in 16 {
+        let c = name[PROFILE_PREFIX.len + i];
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return 0; }
+    }
+    if name.len == n + LOCK_SUFFIX.len && name[n..] != LOCK_SUFFIX { return 0; }
+    return n;
+}
+
+// The profiles a sweep looks at, from a listing of the profiles folder (names separated by newlines): each profile
+// name once, whether the listing had the profile, its lock file or both, never `own` (this run's profile, if any), in
+// listing order, at most `most`. They go into `out`, newline-separated; returns how many, and how many more there were.
+fn sweep_candidates(listing: const u8[:], own: const u8[:], most: i64, out: u8[>..]&) -> i64, i64 {
+    out.clear();
+    var taken = 0;
+    var more = 0;
+    var seen: u8[>..] = [];
+    each_split(listing, '\n') {
+        let n = profile_stem(it);
+        if n > 0 && it[..n] != own {
+            let stem = it[..n];
+            var known = false;
+            each_split(seen[..], '\n') { if it == stem { known = true; } };
+            if !known {
+                seen.append(stem);
+                seen.push('\n');
+                if taken < most {
+                    out.append(stem);
+                    out.push('\n');
+                    taken += 1;
+                } else {
+                    more += 1;
+                }
+            }
+        }
+    };
+    return taken, more;
+}
 
 fn cache_places() -> const CachePlace[:] { return detail_CACHE_PLACES[..]; }
 

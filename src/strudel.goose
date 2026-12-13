@@ -282,6 +282,13 @@ fn strudel_feed(b: StrudelBrowser&, bytes: const u8[:], now_ns: i64) {
     cdp::feed(strudel_client, bytes, now_ns);
 }
 
+// A line about the browser for every session waiting on it or using it (the start-up sweep of stale profiles says
+// what it cleaned this way).
+fn strudel_note(b: StrudelBrowser&, level: LogLevel, text: const u8[:], messages: EngineMessage[>..<]&,
+                texts: u8[>..<]&) {
+    for i in b.pages.len { if detail_live(b.pages[i].phase) { detail_say(messages, texts, i, EngineEvent.Log { level }, text); } }
+}
+
 // The browser exited or its pipe closed: every page it had has failed.
 fn strudel_exited(b: StrudelBrowser&, why: const u8[:], messages: EngineMessage[>..<]&, texts: u8[>..<]&) {
     let expected = b.phase == BrowserPhase.Closing;

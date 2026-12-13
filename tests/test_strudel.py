@@ -326,14 +326,40 @@ class Strudel(Journeys):
             print(f'\nafter killing Orpheo: browser processes left {left}, profile left {self.profiles()}',
                   file=sys.stderr)
             self.assertEqual(left, [], 'the browser outlived a killed Orpheo')
-            # Let the pseudo-terminal's session end as it does after a quit: it reports the exit, then waits to be released.
-            terminal.wait_for_report()
-            terminal.wait_for_report()
-            os.write(terminal.release, b'1')
-            # Keep reading the terminal: macOS holds the session's exit until its output has been read.
-            end = time.monotonic() + 10
-            while terminal.process.poll() is None and time.monotonic() < end:
-                terminal.pump()
+            ended_after_kill(terminal)
+        # The profile and its lock file are left; the next start removes them, and says so.
+        self.assertEqual(len(self.profiles()), 2, self.profiles())
+        self.environment['ORPHEO_BROWSER'] = str(stand_in(self.path, 'browser', 'exit 1\n'))
+        with self.terminal() as terminal:
+            terminal.contains('live.strudel')
+            terminal.send(DOWN + '\r')
+            terminal.contains('engine strudel: failed', 30)
+            terminal.send(F3 + F3)
+            terminal.contains('layout: Plain', 5)
+            terminal.contains(': 1 removed', 5)
+            terminal.send(CTRL_Q)
+            terminal.restored()
+        self.assertEqual(self.profiles(), [])
+
+
+def stand_in(folder, name, script):
+    """A shell script standing in for the browser."""
+    program = folder / name
+    program.write_text('#!/bin/sh\n' + script, encoding='utf-8')
+    program.chmod(0o755)
+    return program
+
+
+def ended_after_kill(terminal):
+    """Lets the pseudo-terminal's session end after Orpheo was killed, as it does after a quit: it reports the exit,
+    then waits to be released."""
+    terminal.wait_for_report()
+    terminal.wait_for_report()
+    os.write(terminal.release, b'1')
+    # Keep reading the terminal: macOS holds the session's exit until its output has been read.
+    end = time.monotonic() + 10
+    while terminal.process.poll() is None and time.monotonic() < end:
+        terminal.pump()
 
 
 @unittest.skipIf(os.name == 'nt', 'the journeys use a POSIX pseudo-terminal (Linux and macOS)')
@@ -341,10 +367,21 @@ class Profiles(Journeys):
     """No browser or network needed: a stand-in browser that never answers."""
 
     def stand_in(self, name, script):
-        program = self.path / name
-        program.write_text('#!/bin/sh\n' + script, encoding='utf-8')
-        program.chmod(0o755)
-        return program
+        return stand_in(self.path, name, script)
+
+    def waiting_browser(self, started):
+        """A stand-in that, like Chromium, runs until the pipe Orpheo writes to (descriptor 3) is closed, which happens
+        when Orpheo ends, however it ends."""
+        return self.stand_in('browser', f'echo $$ >> "{started}"\nexec cat <&3 >/dev/null\n')
+
+    def start_waiting(self, terminal, started):
+        terminal.contains('live.strudel')
+        terminal.send(DOWN + '\r')
+        terminal.contains('engine strudel: starting', 10)
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not (started.exists() and started.read_text().strip()):
+            terminal.pump()
+        return int(started.read_text().split()[-1])
 
     def planted(self, cache):
         """A stale-looking profile in `cache`/orpheo that is a link to another folder (here a scratch one), as someone
@@ -378,11 +415,89 @@ class Profiles(Journeys):
         self.assertEqual((cache / 'orpheo' / 'browser-0123456789abcdef.beat').read_text(), '1')
 
     def test_planted_profiles_are_never_touched(self):
-        # Orpheo removes only the profile it made in this run; it sweeps nothing.
+        # The sweep refuses a profile that is a link by its kind: the link, the old heartbeat file beside it and the
+        # folder it points to stay; only this run's own profile comes and goes.
         victim, before = self.planted(self.cache)
-        self.start_and_quit('the browser exited with status 1')
+        self.start_and_quit('1 not touched')
         self.assert_untouched(self.cache, victim, before)
         self.assertEqual(self.profiles(), ['browser-0123456789abcdef', 'browser-0123456789abcdef.beat'])
+
+    def test_a_linked_profile_with_a_lock_it_can_take_is_refused(self):
+        # As above, with a lock file beside the link that nobody holds: the sweep could lock it, and still refuses the
+        # link by its kind; the lock file is not touched either.
+        victim, before = self.planted(self.cache)
+        (self.cache / 'orpheo' / 'browser-0123456789abcdef.lock').write_text('')
+        self.start_and_quit('1 not touched')
+        self.assert_untouched(self.cache, victim, before)
+        self.assertEqual(self.profiles(), ['browser-0123456789abcdef', 'browser-0123456789abcdef.beat',
+                                           'browser-0123456789abcdef.lock'])
+
+    def linked_cache(self, read_only):
+        """`<cache>/orpheo` is itself a link to another folder, which holds what looks like a stale profile."""
+        victim = self.path / 'victim-root'
+        (victim / 'browser-0123456789abcdef' / 'Default').mkdir(parents=True)
+        (victim / 'browser-0123456789abcdef' / 'Default' / 'precious.txt').write_text('keep me')
+        (victim / 'browser-0123456789abcdef.lock').write_text('')
+        os.symlink(victim, self.cache / 'orpheo')
+        before = sorted(str(p.relative_to(victim)) for p in victim.rglob('*'))
+        if read_only:
+            self.cache.chmod(0o555)
+            self.addCleanup(self.cache.chmod, 0o755)
+        self.start_and_quit('is a link; Orpheo uses only')
+        self.assertEqual(sorted(str(p.relative_to(victim)) for p in victim.rglob('*')), before)
+        self.assertTrue((self.cache / 'orpheo').is_symlink())
+
+    def test_a_cache_folder_that_is_a_link_is_refused(self):
+        self.linked_cache(False)
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can write in any folder')
+    def test_a_cache_folder_that_is_a_link_in_a_read_only_cache_is_refused(self):
+        self.linked_cache(True)
+
+    def test_the_next_start_removes_a_killed_orpheos_profile(self):
+        # Orpheo is killed outright while its browser runs: the browser ends too (on Linux the kernel ends it with
+        # Orpheo; on macOS it ends when the pipe from Orpheo closes, as Chromium does), so nothing keeps using the
+        # profile, which is left with its lock file, unlocked. The next start removes both, and says so.
+        started = self.path / 'started'
+        self.environment['ORPHEO_BROWSER'] = str(self.waiting_browser(started))
+        with self.terminal() as terminal:
+            browser = self.start_waiting(terminal, started)
+            self.assertEqual(len(self.profiles()), 2, self.profiles())
+            os.kill(terminal.child, signal.SIGKILL)
+            end = time.monotonic() + 10
+            while time.monotonic() < end and alive(browser):
+                time.sleep(0.1)
+            self.assertFalse(alive(browser), 'the browser outlived a killed Orpheo')
+            ended_after_kill(terminal)
+        left = self.profiles()
+        self.assertEqual(len(left), 2, left)
+        self.start_and_quit(': 1 removed')
+        self.assertEqual(self.profiles(), [])
+
+    def test_two_orpheos_at_once_keep_their_own_profiles(self):
+        # A second Orpheo starting while the first runs must not remove the first one's profile: its lock is held.
+        started = self.path / 'started'
+        self.environment['ORPHEO_BROWSER'] = str(self.waiting_browser(started))
+        with self.terminal() as first:
+            browser = self.start_waiting(first, started)
+            mine = self.profiles()
+            self.assertEqual(len(mine), 2, mine)
+            with self.terminal() as second:
+                other = self.start_waiting(second, started)
+                self.assertNotEqual(browser, other)
+                both = self.profiles()
+                self.assertEqual(len(both), 4, both)
+                self.assertTrue(set(mine) <= set(both), 'the second Orpheo removed the first one\'s profile')
+                second.send(F3 + F3)
+                second.contains('layout: Plain', 5)
+                second.contains('1 in use by another Orpheo', 5)
+                second.send(CTRL_Q)
+                second.restored()
+            self.assertEqual(self.profiles(), mine)
+            self.assertTrue(alive(browser), 'the first Orpheo\'s browser was ended')
+            first.send(CTRL_Q)
+            first.restored()
+        self.assertEqual(self.profiles(), [])
 
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root can write in any folder')
     def test_a_cache_orpheo_cannot_write_is_refused(self):

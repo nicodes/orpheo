@@ -23,15 +23,19 @@ var detail_child: aukio::Child = aukio::Child {};
 var detail_live = false;
 var detail_program: u8[>..] = [];
 var detail_profile: u8[>..] = [];
+// The lock on this run's profile, held from before the profile is made until after it is removed (or until Orpheo
+// ends, however it ends: the system then drops it, and a later start's sweep may remove the profile).
+var detail_lock:      aukio::FileLock = aukio::FileLock {};
+var detail_lock_path: u8[>..]         = [];
 // The per-user folder the profiles live in (see `orpheo::cache_places`), once found.
 var detail_cache: u8[>..] = [];
+// Whether this run has swept stale profiles yet (once, at the first browser start).
+var detail_swept = false;
 // When the browser was started, for the timings in the log.
 var detail_started_ns: i64 = 0;
 
-// WORKAROUND (library gap: Goose's os module cannot ask whether a path is a link or remove without following one,
-// and neither Goose nor Aukio can tell whether another process is alive or hold a lock): profiles a killed Orpheo
-// left behind are not swept. Only the profile this run made is removed.
-// How deep and how far removal goes into a profile; a browser profile is far smaller.
+// How deep and how far one removal of a profile goes (`aukio::remove_tree`'s limits); a browser profile is far smaller.
+// What is beyond them stays, and a later start's sweep has another go.
 let detail_REMOVE_DEPTH = 24;
 let detail_REMOVE_ENTRIES = 100000;
 
@@ -130,9 +134,23 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
         }
         path.clear();
         format(path, root[..], place.path);
-        if make_dir(path[..]) && is_dir(path[..]) {
+        // Made private to the user; one that is already there must be a folder, never a link to somewhere else.
+        let made = aukio::create_private_dir(path[..]);
+        if made.err == aukio::Err.Ok {
             out.append(path[..]);
             return true;
+        }
+        if made.existed {
+            let kind = aukio::path_kind(path[..]).kind;
+            if kind == aukio::PathKind.Folder {
+                out.append(path[..]);
+                return true;
+            }
+            if kind == aukio::PathKind.Link {
+                format(why, "the folder for the browser's private profile, ", path[..],
+                       ", is a link; Orpheo uses only a folder of its own there");
+                return false;
+            }
         }
         format(why, "the folder for the browser's private profile, ", path[..], ", could not be made");
         return false;
@@ -141,69 +159,80 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&) -> bool {
     return false;
 }
 
-// Proves that Orpheo can write in `folder`: it creates an empty file under a random name there and removes it.
-fn detail_can_write(folder: const u8[:]) -> bool {
-    var random: u8[8] = [0; 8];
-    random_bytes(random[..]);
-    var probe: u8[>..] = [];
-    format(probe, folder, "/.orpheo-probe-");
-    detail_hex(probe, random[..]);
-    if file_exists(probe[..]) || is_dir(probe[..]) || !write_file(probe[..], "") { return false; }
-    return delete_file(probe[..]);
+// Removes the profile at `profile` (inside the profiles folder) with everything in it, never following a link and
+// never leaving the profile, within `detail_REMOVE_ENTRIES` entries and `detail_REMOVE_DEPTH` levels. True when
+// nothing is left there.
+fn detail_remove_tree(profile: const u8[:]) -> bool {
+    var failure: u8[512] = [0; 512];
+    let r = aukio::remove_tree(profile, aukio::TreeLimits { detail_REMOVE_ENTRIES, detail_REMOVE_DEPTH }, failure[..]);
+    return r.end == aukio::TreeEnd.Done || r.end == aukio::TreeEnd.Missing;
 }
 
-// Removes the profile this run made (`root`, inside the per-user folder `cache`) with everything in it. WORKAROUND
-// (library gap: Goose's os module has no recursive removal, and no way to ask whether a path is a link).
-//
-// Every path removed lies inside this run's own profile, which the browser made private, in a folder Orpheo proved it
-// can write at launch. A link there is unlinked by `delete_file` on Linux and macOS (and removed by `delete_dir` on
-// Windows) before anything would list it; a path that could not be unlinked or removed is listed only when it is the
-// profile or was found by listing a folder of it, and never deeper than `detail_REMOVE_DEPTH` or past
-// `detail_REMOVE_ENTRIES` paths.
-fn detail_remove(cache: const u8[:], root: const u8[:]) {
-    if cache.len == 0 || root.len <= cache.len + 1 || root[..cache.len] != cache || !detail_separator(root[cache.len]) {
-        return;
-    }
-    // Paths still to remove, as a stack with each one's depth, and the folders to remove once they are empty, in the
-    // order found.
-    var paths:       u8[>..]  = [];
-    var ends:        i64[>..] = [];
-    var depths:      i64[>..] = [];
-    var folders:     u8[>..]  = [];
-    var folder_ends: i64[>..] = [];
-    paths.append(root);
-    ends.push(paths.len);
-    depths.push(0);
-    var visited = 0;
-    while ends.len > 0 && visited < detail_REMOVE_ENTRIES {
-        visited += 1;
-        let from = if ends.len > 1 { ends[ends.len - 2] } else { 0 };
-        var path: u8[>..] = [];
-        path.append(paths[from..ends[ends.len - 1]]);
-        let depth = depths[depths.len - 1];
-        paths.resize(from);
-        ends.resize(ends.len - 1);
-        depths.resize(depths.len - 1);
-        if delete_file(path[..]) || delete_dir(path[..]) { continue; }
-        if depth >= detail_REMOVE_DEPTH { continue; }
-        var names: u8[>..] = [];
-        if !list_dir(path[..], names) { continue; }
-        folders.append(path[..]);
-        folder_ends.push(folders.len);
-        each_split(names[..], '\n') {
-            if it.len > 0 {
-                format(paths, path[..], "/", it);
-                ends.push(paths.len);
-                depths.push(depth + 1);
+// Removes profiles that Orpheos which are no longer running left in `cache` (a crash, kill -9, a power cut): each
+// profile whose lock file this run can lock is removed, then its lock file. A profile whose lock another Orpheo holds
+// is never touched, nor is anything that is not a folder (a link is refused by its kind, whether or not its lock can
+// be taken), nor anything outside `cache`. At most `orpheo::SWEEP_MOST_PROFILES` profiles and about
+// `orpheo::SWEEP_BUDGET_MS` per start; the rest waits for the next. Returns the line to log, empty when there was
+// nothing to say.
+fn detail_sweep(cache: const u8[:], out: u8[>..]&) {
+    out.clear();
+    var names: u8[>..] = [];
+    if !list_dir(cache, names) { return; }
+    var stems: u8[>..] = [];
+    let taken, more = orpheo::sweep_candidates(names[..], "", orpheo::SWEEP_MOST_PROFILES, stems);
+    if taken == 0 { return; }
+    let until = aukio::now() + orpheo::SWEEP_BUDGET_MS * 1000000;
+    var cleaned = 0;
+    var held = 0;
+    var refused = 0;
+    var left = 0;
+    var profile:   u8[>..] = [];
+    var lock_path: u8[>..] = [];
+    each_split(stems[..], '\n') {
+        if it.len > 0 {
+            if aukio::now() >= until {
+                left += 1;
+            } else {
+                profile.clear();
+                format(profile, cache, "/", it);
+                lock_path.clear();
+                format(lock_path, profile[..], orpheo::LOCK_SUFFIX);
+                let before = aukio::path_kind(profile[..]).kind;
+                if before != aukio::PathKind.Folder && before != aukio::PathKind.Missing {
+                    refused += 1;
+                } else {
+                    let locked = aukio::try_lock_file(lock_path[..]);
+                    if locked.err == aukio::Err.Again {
+                        held += 1;
+                    } else if locked.err != aukio::Err.Ok {
+                        refused += 1;
+                    } else {
+                        var lock = locked.lock;
+                        // Looked at again under the lock: only a folder (or nothing, for a lone lock file) is removed.
+                        let kind = aukio::path_kind(profile[..]).kind;
+                        if kind == aukio::PathKind.Folder || kind == aukio::PathKind.Missing {
+                            if kind == aukio::PathKind.Missing || detail_remove_tree(profile[..]) {
+                                aukio::remove_locked_file(lock, lock_path[..]);
+                                if kind == aukio::PathKind.Folder { cleaned += 1; }
+                            } else {
+                                aukio::remove_locked_file(lock, lock_path[..]);
+                                left += 1;
+                            }
+                        } else {
+                            aukio::unlock_file(lock);
+                            refused += 1;
+                        }
+                    }
+                }
             }
-        };
-    }
-    var i = folder_ends.len;
-    while i > 0 {
-        i -= 1;
-        let from = if i > 0 { folder_ends[i - 1] } else { 0 };
-        delete_dir(folders[from..folder_ends[i]]);
-    }
+        }
+    };
+    left += more;
+    if cleaned == 0 && left == 0 && refused == 0 && held == 0 { return; }
+    format(out, "stale browser profiles in ", cache, ": ", cleaned, " removed");
+    if held > 0 { format(out, ", ", held, " in use by another Orpheo"); }
+    if left > 0 { format(out, ", ", left, " left for the next start"); }
+    if refused > 0 { format(out, ", ", refused, " not touched (not a profile folder of yours)"); }
 }
 
 fn detail_hex(out: u8[>..]&, bytes: const u8[:]) {
@@ -250,28 +279,48 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
         detail_fail(host, why[..]);
         return;
     }
-    // Orpheo removes only what it made, in a folder it can write: proved here, before the browser starts.
-    if !detail_can_write(detail_cache[..]) {
-        detail_fail(host, str("Orpheo cannot write in ", detail_cache[..], ", the folder for the browser's private profile")[..]);
-        return;
+    if !detail_swept {
+        // Once per run, before this run's own profile exists: profiles left by Orpheos that are gone.
+        detail_swept = true;
+        var line: u8[>..] = [];
+        detail_sweep(detail_cache[..], line);
+        if line.len > 0 {
+            orpheo::strudel_note(orpheo::strudel_browser, orpheo::LogLevel.Info, line[..], host.inbox, host.inbox_text);
+        }
     }
-    // The browser makes the profile itself, private to the user (Goose's os module cannot set a folder's mode, and
-    // `make_dir` succeeds on a folder that is already there); Orpheo picks a fresh random name.
+    // A fresh random name; its lock is taken first, so no sweep can remove the profile from the moment it exists, then
+    // the profile is made private to the user, empty, by Orpheo (the browser uses it as it finds it).
     var random: u8[8] = [0; 8];
     var fresh = false;
+    var denied = false;
     for attempt in 4 {
         random_bytes(random[..]);
         detail_profile.clear();
         format(detail_profile, detail_cache[..], "/", orpheo::PROFILE_PREFIX);
         detail_hex(detail_profile, random[..]);
-        if !is_dir(detail_profile[..]) && !file_exists(detail_profile[..]) {
-            fresh = true;
+        detail_lock_path.clear();
+        format(detail_lock_path, detail_profile[..], orpheo::LOCK_SUFFIX);
+        let locked = aukio::try_lock_file(detail_lock_path[..]);
+        if locked.err == aukio::Err.Ok {
+            detail_lock = locked.lock;
+            if aukio::create_private_dir(detail_profile[..]).err == aukio::Err.Ok {
+                fresh = true;
+                break;
+            }
+            aukio::remove_locked_file(detail_lock, detail_lock_path[..]);
+        } else if locked.err != aukio::Err.Again {
+            denied = true;
             break;
         }
     }
     if !fresh {
         detail_profile.clear();
-        detail_fail(host, str("the browser's private profile could not be made in ", detail_cache[..])[..]);
+        detail_lock_path.clear();
+        if denied {
+            detail_fail(host, str("Orpheo cannot write in ", detail_cache[..], ", the folder for the browser's private profile")[..]);
+        } else {
+            detail_fail(host, str("the browser's private profile could not be made in ", detail_cache[..])[..]);
+        }
         return;
     }
     var cmd = aukio::command(detail_program[..]);
@@ -309,11 +358,14 @@ fn detail_launch(host: orpheo::Host&, now_ns: i64) {
     aukio::notify_one(orpheo_browser_wake);
 }
 
-// Removes the profile this run made.
+// Removes the profile this run made, then its lock file through the lock. Whatever could not be removed is left with
+// its lock file unlocked, for a later start's sweep.
 fn detail_remove_profile() {
     if detail_profile.len == 0 { return; }
-    detail_remove(detail_cache[..], detail_profile[..]);
+    detail_remove_tree(detail_profile[..]);
+    aukio::remove_locked_file(detail_lock, detail_lock_path[..]);
     detail_profile.clear();
+    detail_lock_path.clear();
 }
 
 fn detail_fail(host: orpheo::Host&, why: const u8[:]) {
@@ -389,7 +441,8 @@ fn close<TT>(tasks: TT&, host: orpheo::Host&, grace_ms: i64) {
         return;
     }
     // Still not reaped: the waiting task keeps the process handle, which must not be released under it (Aukio stops
-    // the program on a stale handle). Orpheo is quitting; the profile stays on disk.
+    // the program on a stale handle). Orpheo is quitting; the profile stays on disk, locked until Orpheo has ended, and
+    // a later start's sweep removes it.
     orpheo_browser_generation += 1;
     aukio::notify_all(orpheo_browser_wake);
     detail_live = false;

@@ -754,7 +754,46 @@ fn positions() {
     assert(l5 == 2 && c5 == 2);
 }
 
+// The start-up sweep's choices, without touching a file: which names are profiles or their lock files, and which
+// profiles a sweep looks at.
+fn stale_profiles() {
+    assert(orpheo::profile_stem("browser-0123456789abcdef") == 24);
+    assert(orpheo::profile_stem("browser-0123456789abcdef.lock") == 24);
+    // Not Orpheo's: other names, upper-case or short hex, other suffixes, the old heartbeat files.
+    assert(orpheo::profile_stem("browser-0123456789ABCDEF") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcde") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdef0") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdef.beat") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdef.lockx") == 0);
+    assert(orpheo::profile_stem("Browser-0123456789abcdef") == 0);
+    assert(orpheo::profile_stem("browser-0123456789abcdeg") == 0);
+    assert(orpheo::profile_stem(".orpheo-probe-0011223344556677") == 0);
+    assert(orpheo::profile_stem("") == 0);
+    // A profile with its lock file is one candidate; a lone lock file or profile is one too; this run's is never one.
+    var listing: u8[>..] = [];
+    listing.append("browser-aaaaaaaaaaaaaaaa\nbrowser-aaaaaaaaaaaaaaaa.lock\nnotes.txt\nbrowser-bbbbbbbbbbbbbbbb.lock\n");
+    listing.append("browser-cccccccccccccccc\nbrowser-dddddddddddddddd\nbrowser-dddddddddddddddd.beat\n");
+    var out: u8[>..] = [];
+    var taken, more = orpheo::sweep_candidates(listing[..], "browser-cccccccccccccccc", 8, out);
+    assert(taken == 3 && more == 0);
+    assert(out[..] == "browser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\nbrowser-dddddddddddddddd\n");
+    // The cap: the rest is counted, for the next start.
+    taken, more = orpheo::sweep_candidates(listing[..], "", 2, out);
+    assert(taken == 2 && more == 2);
+    assert(out[..] == "browser-aaaaaaaaaaaaaaaa\nbrowser-bbbbbbbbbbbbbbbb\n");
+    taken, more = orpheo::sweep_candidates("", "", 8, out);
+    assert(taken == 0 && more == 0 && out.len == 0);
+    // What the sweep found is said to every session waiting on the browser.
+    fresh();
+    send(0, orpheo::EngineRequest.Start);
+    messages.clear();
+    orpheo::strudel_note(orpheo::strudel_browser, orpheo::LogLevel.Info, "stale browser profiles in X: 1 removed",
+                         messages, texts);
+    assert(said()[..] == "0 info stale browser profiles in X: 1 removed\n");
+}
+
 fn main() {
+    stale_profiles();
     starts_and_plays();
     telemetry();
     controls_and_errors();
