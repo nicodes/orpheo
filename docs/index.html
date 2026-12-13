@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A terminal control room for live-coding music: edit Strudel patterns, play them, and watch them as spectrum, scope, piano roll and step grid.">
+  <meta name="theme-color" content="#101419">
+  <meta property="og:title" content="Orpheo">
+  <meta property="og:description" content="A terminal control room for live-coding music: edit Strudel patterns, play them, and watch them as spectrum, scope, piano roll and step grid.">
+
+  <title>Orpheo</title>
+  <link rel="canonical" href="https://nicodes.github.io/orpheo/">
+
+  <link rel="stylesheet" href="./assets/site.css">
+  <script src="./assets/site.js" defer></script>
+
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="./" aria-label="Orpheo home"><span class="brand-icon" aria-hidden="true">O</span>Orpheo</a>
+      <nav class="navigation" aria-label="Main navigation"><a href="./start/">Install</a><a href="./guide/">Guide</a><a href="./configure/">Configure</a><a href="./reference/">Reference</a><a href="https://github.com/nicodes/orpheo">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+<style>/* Orpheo site-local styles. The shared theme files stay untouched: Orpheo's own palette (the app's theme: ground
+   #0b0b0c, accent #f8a21c, highlight #fde68a, keyword #fb7185 and the signal scale from #1b1030 to #fde68a) replaces
+   the template's colour variables on these pages only. Contrast on the ground: text 15.7, muted 7.8, accent 9.5, ink on accent 8.7. */
+:root {
+  --bg: #0b0b0c;
+  --panel: #141213;
+  --raised: #1f1b19;
+  --line: #2f2a27;
+  --text: #e7e5e4;
+  --muted: #a8a29e;
+  --mint: #f8a21c;
+  --mint-ink: #1b1030;
+  --gold: #fde68a;
+  --lavender: #fb7185;
+  --signal: linear-gradient(90deg, #1b1030, #45125a, #86195d, #c62a4a, #ee5f2c, #f8a21c, #fde68a);
+}
+.masthead { background: rgb(11 11 12 / 96%); border-bottom: 2px solid transparent; border-image: var(--signal) 1; }
+.hero::before { background: radial-gradient(ellipse at 68% 48%, rgb(134 25 93 / 24%), transparent 62%); }
+.primary:hover { background: #fde68a; }
+.showcase { border-color: #44403c; background: #0b0b0c; }
+.output { border-color: #5c3a12; }
+.output pre { color: var(--text); }
+.output figcaption:not(.command-bar) { background: #1f160a; }
+.listing figcaption, .output figcaption { background: var(--raised); }
+.note { background: #18130f; }
+.docs-layout summary:hover { color: #fff; }
+/* Ids, keys and values never break inside their chip; a wide table scrolls instead. */
+.article td code, .article th code, .article td kbd, .article th kbd, .article dt code { white-space: nowrap; overflow-wrap: normal; }
+/* The home page's feature grid. */
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: .9rem; margin-top: 1.2rem; }
+.feature { padding: 1rem 1.1rem 1.1rem; border: 1px solid var(--line); border-top: 3px solid var(--mint); border-radius: .6rem; background: var(--panel); }
+.feature:nth-child(6n+1) { border-top-color: #86195d; }
+.feature:nth-child(6n+2) { border-top-color: #c62a4a; }
+.feature:nth-child(6n+3) { border-top-color: #ee5f2c; }
+.feature:nth-child(6n+4) { border-top-color: #f8a21c; }
+.feature:nth-child(6n+5) { border-top-color: #fbbf24; }
+.feature:nth-child(6n+6) { border-top-color: #fde68a; }
+.feature h3 { margin: 0 0 .45rem; color: var(--text); font-size: 1.12rem; letter-spacing: -.02em; }
+.home-body .feature p { margin: 0; color: var(--muted); font-size: .96rem; }
+.article table { width: 100%; border-collapse: collapse; margin: 1.1rem 0; font-size: .94rem; }
+.article th, .article td { text-align: left; vertical-align: top; padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
+.article th { color: var(--text); background: var(--raised); font-weight: 650; }
+.article td { color: var(--muted); background: var(--panel); }
+.article td code, .article th code, .article li code, .article dd code, .article dt code {
+  color: var(--text); background: var(--raised); border-radius: .2em; padding: .1em .25em; font-size: .92em;
+}
+.article .table-scroll { overflow-x: auto; }
+.article ul, .article ol { color: var(--muted); max-width: 75ch; padding-left: 1.3rem; }
+.article li + li { margin-top: .35rem; }
+.article h3 { margin-top: 1.8rem; margin-bottom: .75rem; font-size: clamp(1.3rem, 2vw, 1.65rem); letter-spacing: -.025em; }
+.article section > h3:first-of-type { margin-top: 1.4rem; }
+.article dl { max-width: 75ch; }
+.article dt { margin-top: .85rem; color: var(--text); font-weight: 650; }
+.article dd { margin: .2rem 0 0; color: var(--muted); }
+.article .api-map { max-width: none; }
+.article .api-map dt { margin-top: 0; }
+.article .api-map dd a { color: inherit; }
+.api-entry { margin: 1rem 0; border: 1px solid var(--line); border-radius: .65rem; background: var(--panel); overflow: hidden; scroll-margin-top: 6rem; }
+.api-entry:target { border-color: var(--mint); }
+.api-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .7rem; padding: .55rem .9rem; background: var(--raised); font: 650 .95rem/1.4 var(--mono); }
+.api-head a:not(.api-source) { color: var(--text); text-decoration: none; }
+.api-kind { color: var(--lavender); font-weight: 500; }
+.api-source { margin-left: auto; font-weight: 400; font-size: .8rem; color: var(--muted); }
+.api-entry pre { overflow-x: auto; padding: .8rem .9rem; font: .88rem/1.6 var(--mono); border-bottom: 1px solid var(--line); }
+.api-entry p { padding: .75rem .9rem; max-width: none; }
+.sound-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .8rem; margin: 1.1rem 0; }
+.sound { padding: .8rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel); }
+.sound strong { display: block; color: var(--text); margin-bottom: .1rem; }
+.sound span { display: block; color: var(--muted); font-size: .88rem; margin-bottom: .55rem; }
+.sound audio { width: 100%; height: 2.4rem; }
+.home-body { padding-block: 1rem 4rem; }
+.home-body > section + section { margin-top: 3rem; padding-top: 2.4rem; border-top: 1px solid var(--line); }
+.home-body h2 { margin-bottom: .9rem; font-size: clamp(1.7rem, 3vw, 2.28rem); letter-spacing: -.044em; }
+.home-body p { max-width: 75ch; color: var(--muted); }
+.home-body p + p { margin-top: .85rem; }
+.home-body p code, .home-body dd code { color: var(--text); background: var(--raised); border-radius: .2em; padding: .1em .25em; font-size: .92em; }
+/* Screens captured from the real binary (capture.py): one cell per character, colours inline. */
+.screen { margin: 1.1rem 0; padding: .7rem .8rem; overflow-x: auto; border: 1px solid var(--line); border-radius: .65rem;
+  background: #0b0b0c; color: #e7e5e4; font: .74rem/1.18 var(--mono); white-space: pre; tab-size: 8; }
+.screen span { display: inline; }
+figure.screen-figure { margin: 1.3rem 0; }
+figure.screen-figure figcaption { color: var(--muted); font-size: .9rem; margin-top: .35rem; }
+.swatch { display: inline-block; width: .9em; height: .9em; margin-right: .3em; vertical-align: -.1em; border: 1px solid var(--line); border-radius: .15em; }
+.hero.hero-single { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-block: 3.5rem 1.5rem; }
+.home-screen { padding-bottom: 1rem; }
+.note { padding: .8rem 1rem; border-left: 3px solid var(--mint); background: #18130f; color: var(--muted); max-width: 75ch; }
+</style>
+<section class="hero hero-single wrap">
+  <div class="hero-copy">
+    <h1>Live-code music <em>in your terminal.</em></h1>
+    <p class="lede">Orpheo is a control room for live-coding music. You edit Strudel patterns in the terminal, evaluate them with Ctrl+Enter, and watch what plays: spectrum, scope, piano roll, step grid and levels, for the whole mix or one pattern at a time. Strudel makes the sound, in a browser Orpheo starts and drives in the background.</p>
+    <div class="actions">
+      <a class="button primary" href="./start/">Install</a>
+      <a class="button secondary" href="./guide/">Read the guide</a>
+    </div>
+  </div>
+</section>
+<div class="wrap home-screen">
+  <figure class="screen-figure">
+    <pre class="screen" tabindex="0"><span style="color:#0b0b0c;background:#f8a21c;font-weight:700"> ORPHEO </span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">set › </span><span style="color:#f8a21c;font-weight:700">bass.strudel</span><span style="color:#8a8580">  layout: Deck</span><span style="color:#e7e5e4">                                       </span><span style="color:#8a8580">engine null: running, playing · 120 bpm </span>
+<span style="color:#292524">╭</span><span style="color:#8a8580">Tempo</span><span style="color:#292524">──────────────────────────────────────╮╭</span><span style="color:#8a8580">Beat</span><span style="color:#292524">────────────────────────╮╭</span><span style="color:#8a8580">Level</span><span style="color:#292524">──────────────────────────────────────╮</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4"> ▄  ▄▄▄ ▄▄▄      </span><span style="color:#f8a21c;font-weight:700">cycle 0  beat 4/4</span><span style="color:#e7e5e4">         </span><span style="color:#292524">││</span><span style="color:#d23a41">█</span><span style="color:#79185c">██████</span><span style="color:#d23a41">█</span><span style="color:#79185c">██████</span><span style="color:#d23a41">█</span><span style="color:#79185c">██████</span><span style="color:#d23a41">█</span><span style="color:#fde68a">██</span><span style="color:#1c1917">████</span><span style="color:#292524">││</span><span style="color:#8a8580">L</span><span style="color:#e7e5e4"> </span><span style="color:#1b1030;background:#1c1917">█</span><span style="color:#231038;background:#1c1917">█</span><span style="color:#2b1140;background:#1c1917">█</span><span style="color:#331148;background:#1c1917">█</span><span style="color:#3b1250;background:#1c1917">█</span><span style="color:#421257;background:#1c1917">█</span><span style="color:#4d135a;background:#1c1917">█</span><span style="color:#59145b;background:#1c1917">█</span><span style="color:#66165c;background:#1c1917">█</span><span style="color:#72175c;background:#1c1917">█</span><span style="color:#7e185d;background:#1c1917">█</span><span style="color:#8a1a5c;background:#1c1917">█</span><span style="color:#961d58;background:#1c1917">█</span><span style="color:#a22055;background:#1c1917">█</span><span style="color:#ae2451;background:#1c1917">█</span><span style="color:#ba274e;background:#1c1917">█</span><span style="color:#c62a4a;background:#1c1917">█</span><span style="color:#ce3444;background:#1c1917">█</span><span style="color:#d53e3f;background:#1c1917">█</span><span style="color:#dd4839;background:#1c1917">█</span><span style="color:#e45233;background:#1c1917">█</span><span style="color:#ec5c2e;background:#1c1917">█</span><span style="color:#ef672a;background:#1c1917">▎</span><span style="color:#e7e5e4;background:#1c1917">  ▕       </span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">-14 dB</span><span style="color:#e7e5e4"> </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">▀█  ▄▄█ █ █      </span><span style="color:#8a8580">0.500 cps</span><span style="color:#e7e5e4">                 </span><span style="color:#292524">││</span><span style="color:#d23a41">█</span><span style="color:#79185c">██████</span><span style="color:#d23a41">█</span><span style="color:#79185c">██████</span><span style="color:#d23a41">█</span><span style="color:#79185c">██████</span><span style="color:#d23a41">█</span><span style="color:#fde68a">██</span><span style="color:#1c1917">████</span><span style="color:#292524">││</span><span style="color:#8a8580">R</span><span style="color:#e7e5e4"> </span><span style="color:#1b1030;background:#1c1917">█</span><span style="color:#231038;background:#1c1917">█</span><span style="color:#2b1140;background:#1c1917">█</span><span style="color:#331148;background:#1c1917">█</span><span style="color:#3b1250;background:#1c1917">█</span><span style="color:#421257;background:#1c1917">█</span><span style="color:#4d135a;background:#1c1917">█</span><span style="color:#59145b;background:#1c1917">█</span><span style="color:#66165c;background:#1c1917">█</span><span style="color:#72175c;background:#1c1917">█</span><span style="color:#7e185d;background:#1c1917">█</span><span style="color:#8a1a5c;background:#1c1917">█</span><span style="color:#961d58;background:#1c1917">█</span><span style="color:#a22055;background:#1c1917">█</span><span style="color:#ae2451;background:#1c1917">█</span><span style="color:#ba274e;background:#1c1917">█</span><span style="color:#c62a4a;background:#1c1917">█</span><span style="color:#ce3444;background:#1c1917">█</span><span style="color:#d53e3f;background:#1c1917">█</span><span style="color:#dd4839;background:#1c1917">█</span><span style="color:#e45233;background:#1c1917">█</span><span style="color:#ec5c2e;background:#1c1917">█</span><span style="color:#ef672a;background:#1c1917">▎</span><span style="color:#e7e5e4;background:#1c1917">  ▕       </span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">-14 dB</span><span style="color:#e7e5e4"> </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">▄█▄ █▄▄ █▄█ </span><span style="color:#8a8580">bpm</span><span style="color:#e7e5e4">                            </span><span style="color:#292524">││</span><span style="color:#8a8580">beat 4 of 4 · 86%</span><span style="color:#e7e5e4">           </span><span style="color:#292524">││</span><span style="color:#e7e5e4">                                           </span><span style="color:#292524">│</span>
+<span style="color:#292524">╰───────────────────────────────────────────╯╰────────────────────────────╯╰───────────────────────────────────────────╯</span>
+<span style="color:#f8a21c;font-weight:700">╭[Code: bass.strudel]──────────────────────────────────────────────────╮</span><span style="color:#292524">╭</span><span style="color:#8a8580">Patterns</span><span style="color:#292524">──────────────────────────────────────╮</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580"> </span><span style="color:#e7e5e4">  1</span><span style="color:#8a8580"> </span><span style="color:#e7e5e4">setcps(</span><span style="color:#f8a21c">0.5</span><span style="color:#e7e5e4">)                                                      </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#f8a21c;font-weight:700">›</span><span style="color:#fde68a">●</span><span style="color:#e7e5e4"> </span><span style="color:#f8a21c;font-weight:700">bass</span><span style="color:#e7e5e4">        </span><span style="color:#fcd269;background:#fcd269">███████</span><span style="color:#e7e5e4"> </span><span style="color:#fcd269;background:#fcd269">███████</span><span style="color:#e7e5e4"> </span><span style="color:#fcd269;background:#fcd269">██████</span><span style="color:#e7e5e4"> </span><span style="color:#fcd269;background:#fcd269">███</span><span style="color:#f8a21c;background:#fcd269">▏</span><span style="color:#fcd269;background:#fcd269">███</span><span style="color:#e7e5e4"> </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">   2 </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#f8a21c;font-weight:700"> </span><span style="color:#fde68a">●</span><span style="color:#e7e5e4"> keys        </span><span style="color:#de4a38;background:#de4a38">█████████</span><span style="color:#e7e5e4"> </span><span style="color:#de4a38;background:#de4a38">██████████</span><span style="color:#e7e5e4"> </span><span style="color:#de4a38;background:#de4a38">█████</span><span style="color:#f8a21c;background:#de4a38">▏</span><span style="color:#de4a38;background:#de4a38">███</span><span style="color:#e7e5e4"> </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#fde68a">●</span><span style="color:#8a8580">  3 </span><span style="color:#f8a21c;font-weight:700">bass:</span><span style="color:#e7e5e4"> note(</span><span style="color:#fde68a">&quot;c2 eb2 g2 </span><span style="color:#ffedd5;background:#7c2d12">bb2</span><span style="color:#fde68a">&quot;</span><span style="color:#e7e5e4">).</span><span style="color:#ee5f2c">s</span><span style="color:#e7e5e4">(</span><span style="color:#fde68a">&quot;</span><span style="color:#ffedd5;background:#7c2d12">sawtooth</span><span style="color:#fde68a">&quot;</span><span style="color:#e7e5e4">)                        </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#f8a21c">│</span><span style="color:#8a8580">  4 </span><span style="color:#e7e5e4">  .</span><span style="color:#ee5f2c">lpf</span><span style="color:#e7e5e4">(sine.</span><span style="color:#ee5f2c">range</span><span style="color:#e7e5e4">(</span><span style="color:#f8a21c">300</span><span style="color:#e7e5e4">, </span><span style="color:#f8a21c">2000</span><span style="color:#e7e5e4">).</span><span style="color:#ee5f2c">slow</span><span style="color:#e7e5e4">(</span><span style="color:#f8a21c">4</span><span style="color:#e7e5e4">))                            </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">   5 </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#fde68a">●</span><span style="color:#8a8580">  6 </span><span style="color:#f8a21c;font-weight:700">keys:</span><span style="color:#e7e5e4"> note(</span><span style="color:#fde68a">&quot;&lt;c4 eb4 </span><span style="color:#ffedd5;background:#7c2d12">g4</span><span style="color:#fde68a">&gt;&quot;</span><span style="color:#e7e5e4">).</span><span style="color:#ee5f2c">s</span><span style="color:#e7e5e4">(</span><span style="color:#fde68a">&quot;</span><span style="color:#ffedd5;background:#7c2d12">piano</span><span style="color:#fde68a">&quot;</span><span style="color:#e7e5e4">).</span><span style="color:#ee5f2c">room</span><span style="color:#e7e5e4">(</span><span style="color:#f8a21c">0.4</span><span style="color:#e7e5e4">)                   </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">╰──────────────────────────────────────────────╯</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">   7 </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">╭</span><span style="color:#8a8580">Spectrum</span><span style="color:#292524">──────────────────────────────────────╮</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">        ▔▔─       ▔▔                          </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">       ─</span><span style="color:#55145b">▄▄</span><span style="color:#5d155b">▆</span><span style="color:#e7e5e4">▁──</span><span style="color:#49125a">▁▁▁</span><span style="color:#59145b">▅</span><span style="color:#5d155b">▆▆</span><span style="color:#e7e5e4">─  ▔────                  </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#201035">▂▂▂▂▂▂▂</span><span style="color:#26113b">▄</span><span style="color:#301145">███</span><span style="color:#2d1142">▇</span><span style="color:#28113d">▅▅</span><span style="color:#301145">███████</span><span style="color:#28113d">▅▅</span><span style="color:#2d1142">▇</span><span style="color:#2b1140">▆▆▆</span><span style="color:#28113d">▅</span><span style="color:#26113b">▄▄</span><span style="color:#201035">▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂</span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">╰──────────────────────────────────────────────╯</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">╭</span><span style="color:#8a8580">Log</span><span style="color:#292524">───────────────────────────────────────────╮</span>
+<span style="color:#f8a21c;font-weight:700">│</span><span style="color:#8a8580">     </span><span style="color:#e7e5e4">                                                                 </span><span style="color:#f8a21c;font-weight:700">│</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#f8a21c;font-weight:700">╰──────────────────────────────────────────────────────────────────────╯</span><span style="color:#292524">│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#292524">╭</span><span style="color:#8a8580">Piano roll</span><span style="color:#292524">────────────────────────────────────────────────────────────╮│</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#8a8580">g4</span><span style="color:#e7e5e4">  </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#de4a38">▄▄▄▄▄▄</span><span style="color:#de4a38;background:#1c1917">▄</span><span style="color:#de4a38">▄▄▄</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#de4a38">▄▄▄▄▄▄</span><span style="color:#de4a38;background:#1c1917">▄</span><span style="color:#de4a38">▄▄▄</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">                                              </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">opened bass.strudel                           </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">null engine ready                             </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">eval #1 document lines 1-6 (140 bytes):       </span><span style="color:#292524">│</span>
+<span style="color:#292524">│</span><span style="color:#8a8580">c2</span><span style="color:#e7e5e4">  </span><span style="color:#fcd269;background:#1c1917">▄</span><span style="color:#fcd269">▄▄▄▄▄▄</span><span style="color:#e7e5e4"> </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c">▏</span><span style="color:#e7e5e4">    </span><span style="color:#fcd269;background:#1c1917">▄</span><span style="color:#fcd269">▄▄▄▄▄▄</span><span style="color:#e7e5e4"> </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">        </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#e7e5e4;background:#1c1917"> </span><span style="color:#e7e5e4">       </span><span style="color:#292524">││</span><span style="color:#e7e5e4">setcps(0.5)                                   </span><span style="color:#292524">│</span>
+<span style="color:#292524">╰──────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯</span>
+<span style="color:#e7e5e4"> </span><span style="color:#f8a21c;font-weight:700">C-Enter</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">eval</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">C-.</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">hush</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">Esc</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">leave editor</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">A-m</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">mute</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">A-s</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">solo</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">C-s</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">save</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">C-z</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">undo</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">C-f</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">find</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">C-/</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">comment</span><span style="color:#e7e5e4">  </span><span style="color:#f8a21c;font-weight:700">F3</span><span style="color:#e7e5e4"> </span><span style="color:#8a8580">layout</span><span style="color:#e7e5e4">     </span></pre>
+    <figcaption>One file in the Deck layout, playing on the null engine. Captured from the real binary when this site was built.</figcaption>
+  </figure>
+</div>
+<div class="wrap home-body">
+  <section>
+    <h2 id="what">What it does</h2>
+    <div class="feature-grid">
+      <div class="feature"><h3>Three levels</h3><p>Every file of a folder as tiles, one file with its patterns, or one pattern alone. Enter zooms in, Esc zooms out.</p></div>
+      <div class="feature"><h3>An editor made for patterns</h3><p>Undo, selection, find, syntax colours, the words that are sounding lit as they play, evaluation errors marked on their line.</p></div>
+      <div class="feature"><h3>Live views</h3><p>Twenty-one panels, from a spectrogram to a drum-machine grid. A pattern that plays notes gets a piano roll; one that plays drums gets a step grid.</p></div>
+      <div class="feature"><h3>Your layouts</h3><p>Rearrange any screen in the layout mode, or write layouts, panel rules and a theme in a TOML file.</p></div>
+      <div class="feature"><h3>Several files at once</h3><p>Each open file plays in its own engine, with its own clock, mute and solo.</p></div>
+      <div class="feature"><h3>Any terminal</h3><p>Linux, macOS and Windows; true colour, 256 colours, 16 colours or none; every action has a key that works without enhanced keyboard support.</p></div>
+    </div>
+  </section>
+  <section>
+    <h2 id="status">Status</h2>
+    <p>Orpheo is early: version 0.y.z, and the layouts and keys may still change. The Strudel engine runs end to end on Linux and macOS; on Windows it is built the same way but has not yet been run end to end. Without a browser, Orpheo runs on its built-in null engine, which makes no sound but drives every view, so you can try everything first.</p>
+    <p>Orpheo is MIT-licensed and written in <a href="https://github.com/aardappel/goose">Goose</a> on <a href="https://nicodes.github.io/loon/">Loon</a> and <a href="https://nicodes.github.io/aukio/">Aukio</a>. Strudel is AGPL-licensed: Orpheo contains none of it. Your browser fetches it at run time.</p>
+  </section>
+</div>
+
+  </main>
+</body>
+</html>
