@@ -56,5 +56,11 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
         put(frame, body, row, line[..], if now { style_accent(theme) } else { style_text(theme) });
         row += 1;
     }
-    if row == 2 { put(frame, body, 2, "  no events in this window", style_dim(theme)); }
+    if row == 2 { put(frame, body, 2, "  no events in this window", style_dim(theme)); row += 1; }
+    // After the last event: the playhead is past every event shown.
+    if !placed && row < body.height {
+        var mark: u8[>..] = [];
+        format(mark, "▶ ", fixed_text(f.cycle - base, 2)[..], " now");
+        put(frame, body, row, mark[..], style_accent(theme));
+    }
 }

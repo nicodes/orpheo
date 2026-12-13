@@ -221,7 +221,7 @@ fn main() {
     check::press(model, host, check::char('u'));
     assert(!model.arrange_changed && shows(model, "start here"));
     let wide = check::screen(model, 220, 45);
-    assert(check::has(wide[..], "hide/pin: Pattern level only"));
+    assert(check::has(wide[..], "hide/pin: Pattern level"));
     check::press(model, host, check::char('t'));
     assert(check::log_has(model, "the file level now starts in 'Deck'"));
     assert(check::log_has(model, "saved the start layouts to "));

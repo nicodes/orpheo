@@ -897,6 +897,7 @@ fn config_editing() {
     assert(s.problems.len == 1 && s.problems[0].line == 4 && check::has(s.problems[0].text[..], "colour"));
     let screen = check::screen(model, 100, 24);
     assert(check::has(screen[..], "◂ unknown") && check::has(screen[..], "save and apply") && !check::has(screen[..], "eval"));
+    assert(check::has(screen[..], "configuration file · no engine") && !check::has(screen[..], "engine none"));
     // Fixed and saved again, the mark goes.
     loon::code_load(orpheo::current_code(model), "[workspace]\nall = true\n");
     check::press(model, host, check::ctrl('s'));

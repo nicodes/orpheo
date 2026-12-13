@@ -116,7 +116,9 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
     // The engine of what is shown, at the right; then the layout shown (which F3 cycles), only where both fit.
     var right: u8[>..] = [];
     let i = panel_session(model);
-    if i >= 0 {
+    if i >= 0 && model.sessions[i].part >= 0 {
+        right.append("configuration file · no engine ");
+    } else if i >= 0 {
         let s = model.sessions[i];
         format(right, "engine ", s.caps.name[..], ": ", status_name(s.status));
         if s.status == EngineStatus.Running { right.append(if s.frame.running { ", playing" } else { ", silent" }); }
@@ -197,7 +199,7 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
 // The layout mode's keys, as many as fit, most used first.
 let detail_ARRANGE_HINTS = [
     "←↑↓→", "select", "Enter", "panel", "r/b", "split right/below", "+/-", "size", "d", "remove", "s", "save",
-    "t", "start here", "u", "undo", "S-←→", "swap", "m", "move", "f", "fixed", "a", "outer", "h/p", "hide/pin", "Esc", "done",
+    "t", "start here", "u", "undo", "h/p", "hide/pin", "S-←→", "swap", "m", "move", "f", "fixed", "a", "outer", "Esc", "done",
 ];
 
 fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
@@ -211,7 +213,7 @@ fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Re
     while i + 1 < n - 2 {
         let keys = detail_ARRANGE_HINTS[i];
         // Hiding and pinning are for one pattern: the hint says so at the other levels, where d removes a panel.
-        let label = if keys == "h/p" && model.level != Level.Pattern { "hide/pin: Pattern level only" } else { detail_ARRANGE_HINTS[i + 1] };
+        let label = if keys == "h/p" && model.level != Level.Pattern { "hide/pin: Pattern level" } else { detail_ARRANGE_HINTS[i + 1] };
         let width = (loon::text_width(keys) + 1 + loon::text_width(label)) as i32;
         if x + width <= right - 1 {
             loon::text(frame, area, x, area.y, keys, style_accent(theme));
