@@ -12,7 +12,7 @@ import std;
 // editor up keeps its text in `docs`, a byte arena, since a growable text cannot be an element of the sessions array.
 
 // A question or prompt that takes the keyboard until it is answered.
-enum Dialog { None, Unsaved, NewFile, Tempo, Find }
+enum Dialog { None, Unsaved, NewFile, Tempo, Find, Picker, SaveLayout }
 
 // What to do once the unsaved changes are saved or discarded.
 enum After { Nothing, Quit }
@@ -26,6 +26,8 @@ enum Effect {
     Create,
     // Reads the configuration files again; `forced` reads them even when they have not changed.
     ReadConfig { forced: bool },
+    // Writes Orpheo's own layouts file (`layouts_path`) with the text at `effect_text[at..at + len]`.
+    WriteLayouts { at: i64, len: i64 },
     Engine { session: i64, request: EngineRequest, at: i64, len: i64 },
     Quit,
 }
@@ -41,9 +43,11 @@ enum Msg {
     Loaded { ok: bool },
     Saved { session: i64, ok: bool },
     Created { ok: bool },
-    // A configuration file's text: the user's (`workspace` false) always comes first, then the workspace's, which
-    // also carries the hash of both texts.
-    ConfigFile { workspace: bool, found: bool, hash: u64 },
+    // A configuration file's text, in order: the user's (part 0), Orpheo's own layouts file next to it (1), then the
+    // workspace's (2), which also carries the hash of all three texts.
+    ConfigFile { part: i32, found: bool, hash: u64 },
+    // Orpheo's layouts file was written, or why it was not.
+    LayoutsWritten { ok: bool },
 }
 
 struct FileEntry { name: Line = [] }
@@ -181,6 +185,24 @@ root struct Model {
     config_path:   u8[>..] = [],
     config_hash:   u64     = 0,
     config_loaded: bool    = false,
+    // The layouts in Orpheo's own layouts file, which the layout mode rewrites when it saves.
+    owned: Layout[..MAX_USER_LAYOUTS] = [],
+    // The layout mode (arrange.goose): the working layout, the selected cell (a node of the layout shown), the cell
+    // marked to move, undo, whether anything changed, a border being dragged, and the panel picker.
+    arranging:          bool                    = false,
+    arrange:            Layout                  = Layout { .. },
+    arrange_cell:       i64                     = 0,
+    arrange_mark:       i64                     = -1,
+    arrange_undo:       ArrangeStep[..MAX_UNDO] = [],
+    arrange_changed:    bool                    = false,
+    arrange_drag:       i64                     = -1,
+    arrange_drag_child: i64                     = -1,
+    arrange_drag_row:   bool                    = true,
+    pick_for:           PickFor                 = PickFor.Cell,
+    pick_selected:      i64                     = 0,
+    // A level's layout as changed in the layout mode and not saved, in use until F3.
+    edited:    Layout[3] = [Layout { .. }, Layout { .. }, Layout { .. }],
+    edited_on: bool[3]   = [false, false, false],
 }
 
 fn log_line(model: const Model&, entry: LogEntry) -> const u8[:] { return model.log_text[entry.at..entry.at + entry.len]; }

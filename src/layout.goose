@@ -31,6 +31,8 @@ struct LayoutNode {
     kind:   NodeKind = NodeKind.Leaf { PanelKind.Editor },
     size:   Size     = Size.Weight { 1 },
     option: u8[..16] = [],
+    // A mark the layout mode puts on nodes while it moves one; never written to a file.
+    tag: i32 = 0,
 }
 
 struct Layout {

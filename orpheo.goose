@@ -23,6 +23,7 @@ import .src.layout;
 import .src.presets;
 import .src.theme;
 import .src.config;
+import .src.arrange;
 import .src.keymap;
 import .src.model;
 import .src.sessions;

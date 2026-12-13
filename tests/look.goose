@@ -199,6 +199,51 @@ fn sixteen_colours() {
     assert(full.border == orpheo::Theme { .. }.border && full.unlit == orpheo::Theme { .. }.unlit);
 }
 
+// The layout mode under a profile: the selected cell stands out from the others (by colour, or by its bracketed title
+// without colour), the hint line and the picker are readable, and the picker's refused panels read apart from the
+// others (by colour, or by their reason without colour).
+fn layout_mode(model: orpheo::Model&, host: orpheo::Host&, frame: loon::Frame&, profile: loon::ColorProfile, width: i32,
+               height: i32) {
+    model.level = orpheo::Level.File;
+    model.layouts[1] = 0;
+    check::press(model, host, check::function(4));
+    assert(model.arranging);
+    paint(model, frame, profile, width, height);
+    labels_readable(frame, profile, "layout mode");
+    var placement = orpheo::Placement { .. };
+    assert(orpheo::solve_view(model, placement));
+    let shown = orpheo::view_layout(model);
+    let selected, found = orpheo::arrange_rect(placement, shown, model.arrange_cell);
+    assert(found);
+    var other = loon::Rect { .. };
+    for p in placement.leaves { if p.node != model.arrange_cell { other = p.rect; } }
+    let a, _ = loon::cell_at(frame, selected.x, selected.y);
+    let b, _ = loon::cell_at(frame, other.x, other.y);
+    let fa, _ba = loon::colors_for_profile(a.style.fg, a.style.bg, profile);
+    let fb, _bb = loon::colors_for_profile(b.style.fg, b.style.bg, profile);
+    if profile == loon::ColorProfile.Monochrome { assert(loon::glyph_at(frame, selected.x + 1, selected.y) == "["); }
+    else { assert(fa != fb); }
+    // Splitting opens the picker over the screen.
+    check::press(model, host, check::char('r'));
+    check::type_text(model, host, "s");
+    paint(model, frame, profile, width, height);
+    labels_readable(frame, profile, "picker");
+    var entries: orpheo::PickEntry[..orpheo::MAX_NODES] = [];
+    orpheo::picker_entries(model, entries);
+    var usable = -1;
+    var refused = -1;
+    for i in entries.len {
+        if entries[i].usable && entries[i].reason.len == 0 && usable < 0 { usable = i; }
+        if !entries[i].usable && refused < 0 { refused = i; }
+    }
+    assert(usable >= 0 && refused >= 0);
+    let screen = check::screen(model, width, height);
+    assert(check::has(screen[..], entries[refused].reason[..min(entries[refused].reason.len, 20)]) || height < 30);
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    assert(!model.arranging && !model.edited_on[1]);
+}
+
 fn main() {
     var code = orpheo::CodeBuffer { .. };
     var prompt = orpheo::Field { .. };
@@ -255,6 +300,7 @@ fn main() {
             model.layouts[0] = 0;
             paint(model, frame, profile, width, height);
             labels_readable(frame, profile, "workspace");
+            layout_mode(model, host, frame, profile, width, height);
         }
     }
     print("look: ok");

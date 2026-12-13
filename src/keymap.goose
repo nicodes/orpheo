@@ -24,7 +24,7 @@ import loon;
 
 enum Command {
     None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,
-    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find, ReloadConfig,
+    ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find, ReloadConfig, ArrangeLayout,
 }
 
 enum KeyContext { Any, Editing, Browsing }
@@ -59,6 +59,7 @@ let BINDINGS = [
     Binding { command: Command.Tempo, code: loon_terminal::KeyCode.Character, scalar: 't', control: true },
     Binding { command: Command.ToggleEngine, code: loon_terminal::KeyCode.Function, number: 2 },
     Binding { command: Command.CycleLayout, code: loon_terminal::KeyCode.Function, number: 3 },
+    Binding { command: Command.ArrangeLayout, code: loon_terminal::KeyCode.Function, number: 4 },
     Binding { command: Command.Find, code: loon_terminal::KeyCode.Character, scalar: 'f', control: true },
     Binding { command: Command.ReloadConfig, code: loon_terminal::KeyCode.Character, scalar: 'r', control: true },
     Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab, context: KeyContext.Browsing },
@@ -110,6 +111,7 @@ let KEY_HELP = [
     KeyHelp { Command.None, "C-/", "comment", AT_FILE | AT_PATTERN, KeyContext.Editing },
     KeyHelp { Command.FocusNext, "Tab", "focus", 7, KeyContext.Browsing },
     KeyHelp { Command.CycleLayout, "F3", "layout" },
+    KeyHelp { Command.ArrangeLayout, "F4", "arrange" },
     KeyHelp { Command.EvaluateDocument, "F5", "eval all", AT_FILE | AT_PATTERN },
     KeyHelp { Command.ToggleEngine, "F2", "engine", AT_FILE | AT_PATTERN },
     KeyHelp { Command.Tempo, "C-t", "tempo", AT_FILE | AT_PATTERN },

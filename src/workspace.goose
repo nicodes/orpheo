@@ -40,6 +40,8 @@ fn name_problem(name: const u8[:]) -> const u8[:] {
         }
     }
     if detail_reserved(name) { return "the name is reserved on Windows"; }
+    // The workspace's own configuration file is never a pattern: it is not listed, opened, created or evaluated.
+    if name == WORKSPACE_CONFIG_FILE { return "orpheo.toml is the workspace's configuration file, not a pattern"; }
     return "";
 }
 
