@@ -104,6 +104,36 @@ fn observe_frame(model: Model&, index: i64) {
     s.loudness[s.loudness_next] = (f.rms[0] + f.rms[1]) / 2.0;
     s.loudness_next = (s.loudness_next + 1) % LOUDNESS_POINTS;
     s.loudness_count = min(s.loudness_count + 1, LOUDNESS_POINTS);
+    observe_tap(s, dt);
+}
+
+// Follows the focused pattern's tap: its latest values, smoothed bars and loudness history.
+fn observe_tap(s: Session&, dt: f64) {
+    if s.tap_pattern != s.focus_pattern {
+        s.tap_pattern = s.focus_pattern;
+        for &b in s.tap_bars { b = charts::BarLevel { .. }; }
+        s.tap_loudness_next = 0;
+        s.tap_loudness_count = 0;
+    }
+    s.tap_found = false;
+    s.tap = PatternTap { .. };
+    let p = pattern_index(s, s.focus_pattern);
+    if p < 0 || !s.caps.telemetry.pattern_audio { return; }
+    let line = s.patterns[p].eval_line;
+    if line > 0 {
+        for t in s.frame.taps {
+            if t.pattern_line == line {
+                s.tap = t;
+                s.tap_found = true;
+            }
+        }
+    }
+    // A pattern with no tap in this frame (muted, silenced by a solo, not evaluated yet) reads as silence.
+    let n = clamp(s.frame.band_count as i64, 0, MAX_BANDS);
+    charts::bar_levels_step(s.tap_bars[..n], s.tap.bands[..n], dt);
+    s.tap_loudness[s.tap_loudness_next] = s.tap.rms;
+    s.tap_loudness_next = (s.tap_loudness_next + 1) % LOUDNESS_POINTS;
+    s.tap_loudness_count = min(s.tap_loudness_count + 1, LOUDNESS_POINTS);
 }
 
 // The traits of the focused pattern of the current session.

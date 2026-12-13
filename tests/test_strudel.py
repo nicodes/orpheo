@@ -21,8 +21,9 @@ from harness import CTRL_DOT, CTRL_ENTER, CTRL_Q, CTRL_T, DOWN, ESCAPE, F2, F3, 
 
 BUNDLE = 'https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js'
 
+# Two patterns far apart in loudness, so their own levels at the Pattern level differ clearly.
 LIVE = ('setcps(0.5)\n\n$: s("sawtooth*4").note("c3 e3").pan(0.2).gain(0.6)\n\n'
-        'bass: note("c2 e2").s("square").lpf(400).gain(0.5)\n')
+        'bass: note("c2 e2").s("square").lpf(400).gain(0.12)\n')
 # With reverb: Strudel renders its impulse response in an offline audio context, which must not take the meter over.
 REVERB = '$: s("sawtooth*4").note("c3").room(0.4)\n'
 # A label inside a block, which Orpheo's scan does not count as a pattern of its own.
@@ -81,6 +82,14 @@ def command_line(pid):
 def level_db(display):
     """The left channel's peak from the Level panel, in dB (None when not shown)."""
     match = re.search(r'L [^\n]*?(-?\d+) dB', display)
+    return int(match[1]) if match else None
+
+
+def pattern_db(display, name):
+    """The focused pattern's own peak from the Level panel at the Pattern level, in dB (None when not shown)."""
+    if f'Level · pattern {name}' not in display:
+        return None
+    match = re.search(r'│P [^\n]*?(-?\d+) dB', display)
     return int(match[1]) if match else None
 
 
@@ -184,6 +193,19 @@ class Strudel(Journeys):
             terminal.contains('tempo 180.0 bpm', 15)
             terminal.contains('0.750 cps', 15)
 
+            # The Pattern level shows each pattern's own sound: two patterns of different loudness read differently.
+            terminal.send(ESCAPE)
+            terminal.send('\r')
+            terminal.contains('Level · pattern $1', 10)
+            loud = self.median_db(terminal, '$1')
+            terminal.send('\x1b[C')  # Right: the next pattern
+            terminal.contains('Level · pattern bass', 10)
+            quiet = self.median_db(terminal, 'bass')
+            print(f'pattern levels: $1 {loud} dB, bass {quiet} dB', file=sys.stderr)
+            self.assertGreaterEqual(loud - quiet, 6, f'$1 {loud} dB, bass {quiet} dB')
+            terminal.send(ESCAPE)
+            terminal.send('\r')  # back into the editor at the File level
+
             # Hush stops the sound but not the engine.
             terminal.send(CTRL_DOT)
             terminal.contains('[cyclist] stop', 15)
@@ -214,6 +236,19 @@ class Strudel(Journeys):
             terminal.send(CTRL_Q)
             terminal.restored()
         self.assert_nothing_left()
+
+    def median_db(self, terminal, name):
+        """The median of a pattern's own level over about two seconds of frames."""
+        readings = []
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end or not readings:
+            terminal.pump()
+            value = pattern_db(terminal.display(), name)
+            if value is not None:
+                readings.append(value)
+            if time.monotonic() > end + 10:
+                raise AssertionError(f'no level for pattern {name}:\n{terminal.display()}')
+        return sorted(readings)[len(readings) // 2]
 
     def descendants_of_browser(self):
         pids = self.browser_pids()

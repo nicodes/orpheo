@@ -58,6 +58,43 @@ fn panel_has_data(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     return true;
 }
 
+// Whose sound a sound panel (spectrum, scope, level, loudness) shows: the whole mix, or at the Pattern level, when the
+// engine taps each pattern, the focused pattern on its own.
+fn panel_pattern_sound(model: const Model&, ctx: PanelContext) -> bool {
+    if model.level != Level.Pattern || ctx.session < 0 || ctx.pattern < 0 { return false; }
+    return model.sessions[ctx.session].caps.telemetry.pattern_audio;
+}
+
+// The title words saying whose sound a sound panel shows, at the Pattern level: "pattern bass" or "whole mix".
+fn panel_sound_title(model: const Model&, out: u8[>..]&) {
+    if model.level != Level.Pattern { return; }
+    let p = focused_pattern(model);
+    if p >= 0 && model.sessions[model.current].caps.telemetry.pattern_audio {
+        format(out, " · pattern ", model.sessions[model.current].patterns[p].display[..]);
+    } else {
+        out.append(" · whole mix");
+    }
+}
+
+// For a panel showing the focused pattern's own sound: false, with a note saying why, when the pattern has none to
+// show (muted, silenced by another pattern's solo, not evaluated yet). Call after `panel_has_data`.
+fn panel_pattern_audible(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) -> bool {
+    let s = model.sessions[ctx.session];
+    let p = s.patterns[ctx.pattern];
+    if p.span.muted { panel_note(frame, body, model.theme, "muted: no sound of its own"); return false; }
+    for other in s.patterns {
+        if other.soloed && other.id != p.id {
+            var why: u8[>..] = [];
+            format(why, "silent while ", other.display[..], " is soloed");
+            panel_note(frame, body, model.theme, why[..]);
+            return false;
+        }
+    }
+    if p.eval_line <= 0 { panel_note(frame, body, model.theme, "not evaluated yet"); return false; }
+    if !s.tap_found && s.frame.running { panel_note(frame, body, model.theme, "no sound from this pattern now"); return false; }
+    return true;
+}
+
 // True when an event belongs to what the panel shows.
 fn panel_event(ctx: PanelContext, event: const TelemetryEvent&) -> bool {
     return ctx.pattern_line == 0 || event.pattern_line == ctx.pattern_line;
@@ -70,7 +107,6 @@ fn owner_pattern(session: const Session&, pattern_line: i32) -> i64 {
     return -1;
 }
 
-// A colour per pattern, from the bright end of the signal scale.
 // A pattern's colour: six points of the signal scale, or in 16 colours (where those points fall on only three
 // palette entries) six warm palette entries that stay apart: yellow, red, magenta and their normal forms.
 fn pattern_color(theme: const Theme&, index: i64) -> loon::Color {

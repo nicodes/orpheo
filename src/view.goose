@@ -55,6 +55,10 @@ fn detail_title(model: const Model&, placed: Placed, out: u8[>..]&) {
             out.append(info.title);
             if placed.option[..] == "all" || model.level == Level.Workspace { out.append(" · every file"); }
         },
+        Spectrum, Scope, LevelMeters, LoudnessHistory => {
+            out.append(info.title);
+            panel_sound_title(model, out);
+        },
         _ => { out.append(info.title); },
     }
 }

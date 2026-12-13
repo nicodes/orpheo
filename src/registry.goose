@@ -30,7 +30,6 @@ let NEEDS_EVENTS = 1;
 let NEEDS_PITCH = 2;
 let NEEDS_NAMED = 4;
 let NEEDS_VARYING = 8;
-let NEEDS_TAP = 16;   // an audio tap for the pattern (TelemetryCaps.pattern_audio)
 
 // Where the automatic Pattern layout puts a panel.
 enum AutoColumn { Main, Side, Top, None }
@@ -64,14 +63,14 @@ let PANELS = [
     PanelInfo { kind: PanelKind.BeatBar, id: "beat-bar", title: "Beat", levels: AT_FILE | AT_PATTERN,
                 needs: TelemetryCaps { clock: true, .. }, min_w: 12, min_h: 3, priority: 40, column: AutoColumn.Top },
     PanelInfo { kind: PanelKind.Spectrum, id: "spectrum", title: "Spectrum", levels: AT_FILE | AT_PATTERN,
-                needs: TelemetryCaps { spectrum: true, .. }, traits: NEEDS_TAP, min_w: 16, min_h: 5, priority: 55,
+                needs: TelemetryCaps { spectrum: true, .. }, traits: NEEDS_EVENTS, min_w: 16, min_h: 5, priority: 55,
                 chart: true, column: AutoColumn.Side },
     PanelInfo { kind: PanelKind.MirroredSpectrum, id: "mirrored-spectrum", title: "Spectrum", levels: AT_FILE,
                 needs: TelemetryCaps { spectrum: true, .. }, min_w: 16, min_h: 5, priority: 45, chart: true },
     PanelInfo { kind: PanelKind.Spectrogram, id: "spectrogram", title: "Spectrogram", levels: AT_FILE,
                 needs: TelemetryCaps { spectrum: true, .. }, min_w: 16, min_h: 6, priority: 50, chart: true },
     PanelInfo { kind: PanelKind.Scope, id: "scope", title: "Scope", levels: AT_FILE | AT_PATTERN,
-                needs: TelemetryCaps { waveform: true, .. }, traits: NEEDS_TAP, min_w: 16, min_h: 4, priority: 45,
+                needs: TelemetryCaps { waveform: true, .. }, traits: NEEDS_EVENTS, min_w: 16, min_h: 4, priority: 45,
                 chart: true, column: AutoColumn.Side },
     PanelInfo { kind: PanelKind.Waveform, id: "waveform", title: "Waveform", levels: AT_FILE,
                 needs: TelemetryCaps { waveform: true, .. }, min_w: 16, min_h: 4, priority: 45, chart: true },
@@ -82,8 +81,8 @@ let PANELS = [
                 levels: AT_WORKSPACE | AT_FILE | AT_PATTERN, needs: TelemetryCaps { levels: true, .. },
                 traits: NEEDS_EVENTS, min_w: 12, min_h: 3, priority: 50, chart: true, column: AutoColumn.Side },
     PanelInfo { kind: PanelKind.LoudnessHistory, id: "loudness-history", title: "Loudness",
-                levels: AT_WORKSPACE | AT_FILE, needs: TelemetryCaps { levels: true, .. }, min_w: 16, min_h: 4,
-                priority: 40, chart: true },
+                levels: AT_WORKSPACE | AT_FILE | AT_PATTERN, needs: TelemetryCaps { levels: true, .. },
+                traits: NEEDS_EVENTS, min_w: 16, min_h: 4, priority: 40, chart: true, column: AutoColumn.Side },
     PanelInfo { kind: PanelKind.PianoRoll, id: "piano-roll", title: "Piano roll", levels: AT_FILE | AT_PATTERN,
                 needs: TelemetryCaps { events: true, pitch: true, .. }, traits: NEEDS_PITCH, min_w: 20, min_h: 5,
                 priority: 75, chart: true, column: AutoColumn.Main },
@@ -142,7 +141,6 @@ fn panel_applies(kind: PanelKind, level: Level, caps: TelemetryCaps, traits: Tra
     if !caps_cover(caps, info.needs) { return false; }
     if level != Level.Pattern { return true; }
     let t = info.traits;
-    if (t & NEEDS_TAP) != 0 && !caps.pattern_audio { return false; }
     if (t & NEEDS_EVENTS) != 0 && !traits.events { return false; }
     if (t & NEEDS_PITCH) != 0 && !traits.pitched { return false; }
     if (t & NEEDS_NAMED) != 0 && !traits.named { return false; }

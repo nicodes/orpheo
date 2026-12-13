@@ -277,11 +277,11 @@ fn applicability() {
     var varying = pitched;
     varying.varying[0] = true;
     assert(applies(orpheo::PanelKind.ParameterCurve, orpheo::Level.Pattern, all, varying));
-    // A pattern's own spectrum needs an engine that taps each pattern's audio.
-    assert(!applies(orpheo::PanelKind.Spectrum, orpheo::Level.Pattern, all, pitched));
-    var tapped = all;
-    tapped.pattern_audio = true;
-    assert(applies(orpheo::PanelKind.Spectrum, orpheo::Level.Pattern, tapped, pitched));
+    // The sound panels apply to any pattern with events: they show its own sound when the engine taps each pattern, and
+    // the whole mix (saying so in the title) when it does not.
+    assert(applies(orpheo::PanelKind.Spectrum, orpheo::Level.Pattern, all, pitched));
+    assert(applies(orpheo::PanelKind.LoudnessHistory, orpheo::Level.Pattern, all, pitched));
+    assert(!applies(orpheo::PanelKind.Scope, orpheo::Level.Pattern, all, orpheo::TraitSet { .. }));
     // Identifiers are stable and unique, and name their panel back.
     for p in orpheo::PANELS {
         let kind, found = orpheo::panel_from_id(p.id);

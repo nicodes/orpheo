@@ -722,6 +722,102 @@ fn syntax_tokens() {
     assert(tokens[0].kind == orpheo::TokenKind.Comment && tokens[1].kind == orpheo::TokenKind.Number);
 }
 
+// True when the screen at 160 by 45 shows `text`.
+fn shows(model: orpheo::Model&, text: const u8[:]) -> bool {
+    let screen = check::screen(model, 160, 45);
+    return check::has(screen[..], text);
+}
+
+// The sum of a pattern's smoothed bars: what its spectrum panel shows.
+fn tap_energy(model: const orpheo::Model&) -> f64 {
+    var sum = 0.0;
+    for b in model.sessions[0].tap_bars { sum += b.level; }
+    return sum;
+}
+
+// At the Pattern level the sound panels show the focused pattern's own sound when the engine taps each pattern, and the
+// whole mix otherwise, and say which in their titles. Muted and silenced patterns say why they are silent.
+fn pattern_sound() {
+    let directory = check::scratch("reducer-pattern-sound");
+    check::write(directory, "a.strudel", PATTERNS);
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    begin(directory[..], model, host);
+    open_tile(model, host, 0);
+    check::press(model, host, check::function(5));
+    var now: i64 = 1000000000;
+    fn play(frames: i64) {
+        for i in frames {
+            now += 33333333;
+            orpheo::tick(model, host, now);
+        }
+    }
+    play(10);
+    // The File level's sound panels are the mix, as always.
+    model.level = orpheo::Level.File;
+    assert(shows(model, "Spectrum") && !shows(model, "Spectrum · "));
+    // Into bass at the Pattern level.
+    check::press(model, host, check::escape());
+    check::press(model, host, check::right());
+    check::press(model, host, check::enter());
+    assert(model.level == orpheo::Level.Pattern && orpheo::focused_pattern(model) == 1);
+    play(30);
+    let s = model.sessions[0];
+    assert(s.tap_found && s.tap.pattern_line == s.patterns[1].eval_line && s.tap.rms > 0.0);
+    assert(shows(model, "Spectrum · pattern bass") && shows(model, "Level · pattern bass"));
+    assert(shows(model, "Scope · pattern bass") && shows(model, "P "));
+    let bass = tap_energy(model);
+    // Another pattern, other sound: the history starts over and the bars follow the drums.
+    check::press(model, host, check::left());
+    play(30);
+    assert(model.sessions[0].tap.pattern_line == model.sessions[0].patterns[0].eval_line);
+    let drums = tap_energy(model);
+    assert(abs(drums - bass) > 0.5);
+    // Muted: no sound of its own, said plainly.
+    check::press(model, host, check::right());
+    check::press(model, host, check::char('m'));
+    play(5);
+    assert(shows(model, "muted: no sound of its own"));
+    check::press(model, host, check::char('m'));
+    play(5);
+    // Another pattern soloed: this one is silent while it is.
+    check::press(model, host, check::left());
+    check::press(model, host, check::char('s'));
+    check::press(model, host, check::right());
+    play(5);
+    assert(shows(model, "silent while $1 is soloed"));
+    // The soloed pattern itself plays, and shows its own sound.
+    check::press(model, host, check::left());
+    play(30);
+    assert(model.sessions[0].tap_found && shows(model, "Spectrum · pattern $1"));
+    check::press(model, host, check::char('s'));
+    play(5);
+    // An engine that cannot tap patterns: the panels show the whole mix and say so.
+    model.sessions[0].caps.telemetry.pattern_audio = false;
+    play(2);
+    assert(shows(model, "Spectrum · whole mix") && !model.sessions[0].tap_found);
+    // A frame as the Strudel engine writes it, with a tap per pattern: the focused pattern's tap is read.
+    model.sessions[0].caps = orpheo::strudel_caps();
+    var f = model.sessions[0].frame;
+    f.taps.clear();
+    for p, i in model.sessions[0].patterns {
+        var tap = orpheo::PatternTap { pattern_line: p.eval_line as i32, peak: 0.1 * (i + 1), rms: 0.05 * (i + 1), .. };
+        for b in orpheo::MAX_BANDS { tap.bands[b] = if b == i * 5 { 0.9 } else { 0.0 }; }
+        f.taps.push(tap);
+    }
+    model.sessions[0].frame = f;
+    orpheo::observe_frame(model, 0);
+    assert(model.sessions[0].tap_found && model.sessions[0].tap.rms == 0.05 && model.sessions[0].tap.bands[0] == 0.9);
+    check::press(model, host, check::right());
+    model.sessions[0].frame = f;
+    orpheo::observe_frame(model, 0);
+    assert(model.sessions[0].tap.rms == 0.1 && model.sessions[0].tap.bands[5] == 0.9);
+    assert(shows(model, "Level · pattern bass"));
+}
+
 fn main() {
     starts_and_opens();
     syntax_tokens();
@@ -731,6 +827,7 @@ fn main() {
     levels();
     mute_and_solo();
     telemetry_and_traits();
+    pattern_sound();
     layouts_and_focus();
     new_file_and_tempo();
     log_and_view();

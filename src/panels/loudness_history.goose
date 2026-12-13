@@ -4,13 +4,26 @@ import loon;
 import std;
 
 // Loudness over the last frames as a filled area, newest at the right. At the Workspace level, every open file's
-// latest loudness is summed, so the chart is of the whole room.
+// latest loudness is summed, so the chart is of the whole room; at the Pattern level, when the engine taps each pattern,
+// it is the focused pattern's own (Session.tap_loudness, started when the pattern was focused).
 
 fn panel_loudness_history(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
     var values: f64[LOUDNESS_POINTS] = [0.0; LOUDNESS_POINTS];
     var count = 0;
     var any = false;
+    if panel_pattern_sound(model, ctx) {
+        if !panel_has_data(model, frame, body, ctx) || !panel_pattern_audible(model, frame, body, ctx) { return; }
+        let s = model.sessions[ctx.session];
+        count = s.tap_loudness_count;
+        for k in count {
+            let slot = ((s.tap_loudness_next - count + k) % LOUDNESS_POINTS + LOUDNESS_POINTS) % LOUDNESS_POINTS;
+            values[LOUDNESS_POINTS - count + k] = detail_meter_position(s.tap_loudness[slot]);
+        }
+        charts::area_history(frame, body, values[LOUDNESS_POINTS - count..],
+                             charts::AreaHistory { fill: signal_color(theme, 0.25), line: color(theme.accent), ground: style_text(theme) });
+        return;
+    }
     for i in model.sessions.len {
         let s = model.sessions[i];
         if model.level != Level.Workspace && i != ctx.session { continue; }
