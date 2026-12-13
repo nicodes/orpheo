@@ -661,6 +661,14 @@ class Profiles(Journeys):
         self.start_and_quit('could not establish that', 'the browser exited with status 1', user_namespace=True)
         self.assertEqual(self.profiles(), [])
 
+    @unittest.skipIf(sys.platform == 'win32' or os.geteuid() == 0, "the system's folders are root's own")
+    def test_a_cache_root_the_system_owns_is_refused(self):
+        # The system's folders, shared and sticky (/tmp) or not (/), are not the user's own. Until Orpheo reads what
+        # a newer Aukio says of them, any owner but the user (or one that cannot be told) is refused.
+        for root in ('/private/tmp' if sys.platform == 'darwin' else '/tmp', '/'):
+            self.environment['XDG_CACHE_HOME'] = root
+            self.start_and_quit('belongs to another user')
+
     def test_a_cache_root_that_is_a_link_is_refused(self):
         # XDG_CACHE_HOME names a link: where it leads is not checked, so Orpheo makes nothing there and says to name
         # the real folder. (A link into a folder someone else can write would otherwise put the profiles there.)
