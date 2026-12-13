@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A terminal control room for live-coding music: edit Strudel patterns, play them, and watch them as spectrum, scope, piano roll and step grid.">
+  <meta name="theme-color" content="#101419">
+  <meta property="og:title" content="Reference · Orpheo">
+  <meta property="og:description" content="A terminal control room for live-coding music: edit Strudel patterns, play them, and watch them as spectrum, scope, piano roll and step grid.">
+
+  <title>Reference · Orpheo</title>
+  <link rel="canonical" href="https://nicodes.github.io/orpheo/reference/">
+
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="../" aria-label="Orpheo home"><span class="brand-icon" aria-hidden="true">O</span>Orpheo</a>
+      <nav class="navigation" aria-label="Main navigation"><a href="../start/">Install</a><a href="../guide/">Guide</a><a href="../configure/">Configure</a><a href="../reference/" aria-current="page">Reference</a><a href="https://github.com/nicodes/orpheo">GitHub</a></nav>
+    </div>
+  </header>
+  <main id="main">
+<div class="docs-layout wrap">
+  <aside class="on-page">
+    <nav aria-label="On this page">
+      <details open><summary>Command line</summary><div class="on-page-subsections" role="group" aria-label="Command line topics"><a href="#command-line">Usage</a>
+<a href="#environment">Environment</a></div></details>
+      <details open><summary>Keys</summary><div class="on-page-subsections" role="group" aria-label="Keys topics"><a href="#keys">Orpheo&#x27;s keys</a></div></details>
+      <details open><summary>Panels</summary><div class="on-page-subsections" role="group" aria-label="Panels topics"><a href="#panels">Every panel</a></div></details>
+      <details open><summary>Configuration</summary><div class="on-page-subsections" role="group" aria-label="Configuration topics"><a href="#configuration-keys">Every key</a>
+<a href="#built-in-configuration">The built-in configuration</a></div></details>
+    </nav>
+  </aside>
+  <article class="article">
+    <h1 class="visually-hidden">Reference</h1>
+<style>/* Orpheo site-local styles. The shared theme files stay untouched. */
+.article table { width: 100%; border-collapse: collapse; margin: 1.1rem 0; font-size: .94rem; }
+.article th, .article td { text-align: left; vertical-align: top; padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
+.article th { color: var(--text); background: var(--raised); font-weight: 650; }
+.article td { color: var(--muted); background: var(--panel); }
+.article td code, .article th code, .article li code, .article dd code, .article dt code {
+  color: var(--text); background: var(--raised); border-radius: .2em; padding: .1em .25em; font-size: .92em;
+}
+.article .table-scroll { overflow-x: auto; }
+.article ul, .article ol { color: var(--muted); max-width: 75ch; padding-left: 1.3rem; }
+.article li + li { margin-top: .35rem; }
+.article h3 { margin-top: 1.8rem; margin-bottom: .75rem; font-size: clamp(1.3rem, 2vw, 1.65rem); letter-spacing: -.025em; }
+.article section > h3:first-of-type { margin-top: 1.4rem; }
+.article dl { max-width: 75ch; }
+.article dt { margin-top: .85rem; color: var(--text); font-weight: 650; }
+.article dd { margin: .2rem 0 0; color: var(--muted); }
+.article .api-map { max-width: none; }
+.article .api-map dt { margin-top: 0; }
+.article .api-map dd a { color: inherit; }
+.api-entry { margin: 1rem 0; border: 1px solid var(--line); border-radius: .65rem; background: var(--panel); overflow: hidden; scroll-margin-top: 6rem; }
+.api-entry:target { border-color: var(--mint); }
+.api-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .7rem; padding: .55rem .9rem; background: var(--raised); font: 650 .95rem/1.4 var(--mono); }
+.api-head a:not(.api-source) { color: var(--text); text-decoration: none; }
+.api-kind { color: var(--lavender); font-weight: 500; }
+.api-source { margin-left: auto; font-weight: 400; font-size: .8rem; color: var(--muted); }
+.api-entry pre { overflow-x: auto; padding: .8rem .9rem; font: .88rem/1.6 var(--mono); border-bottom: 1px solid var(--line); }
+.api-entry p { padding: .75rem .9rem; max-width: none; }
+.sound-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .8rem; margin: 1.1rem 0; }
+.sound { padding: .8rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel); }
+.sound strong { display: block; color: var(--text); margin-bottom: .1rem; }
+.sound span { display: block; color: var(--muted); font-size: .88rem; margin-bottom: .55rem; }
+.sound audio { width: 100%; height: 2.4rem; }
+.home-body { padding-block: 1rem 4rem; }
+.home-body > section + section { margin-top: 3rem; padding-top: 2.4rem; border-top: 1px solid var(--line); }
+.home-body h2 { margin-bottom: .9rem; font-size: clamp(1.7rem, 3vw, 2.28rem); letter-spacing: -.044em; }
+.home-body p { max-width: 75ch; color: var(--muted); }
+.home-body p + p { margin-top: .85rem; }
+.home-body p code, .home-body dd code { color: var(--text); background: var(--raised); border-radius: .2em; padding: .1em .25em; font-size: .92em; }
+/* Screens captured from the real binary (capture.py): one cell per character, colours inline. */
+.screen { margin: 1.1rem 0; padding: .7rem .8rem; overflow-x: auto; border: 1px solid var(--line); border-radius: .65rem;
+  background: #0b0b0c; color: #e7e5e4; font: .74rem/1.18 var(--mono); white-space: pre; tab-size: 8; }
+.screen span { display: inline; }
+figure.screen-figure { margin: 1.3rem 0; }
+figure.screen-figure figcaption { color: var(--muted); font-size: .9rem; margin-top: .35rem; }
+.swatch { display: inline-block; width: .9em; height: .9em; margin-right: .3em; vertical-align: -.1em; border: 1px solid var(--line); border-radius: .15em; }
+.hero.hero-single { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-block: 3.5rem 1.5rem; }
+.home-screen { padding-bottom: 1rem; }
+.note { padding: .8rem 1rem; border-left: 3px solid var(--mint); background: var(--panel); color: var(--muted); max-width: 75ch; }
+</style>
+<section>
+  <h2 id="command-line">Command line</h2>
+  <h3 id="usage">Usage</h3>
+  <p>Generated from the binary this site was built from.</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>orpheo --help</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption><pre>Orpheo · a terminal control room for live-coding music engines
+
+  orpheo [DIR] [OPTIONS]   Open the folder DIR (default: the current folder) as a workspace of pattern files
+  orpheo --help            Show this help
+  orpheo --version         Show the version
+
+Options:
+  --engine strudel|null    The engine for new files. Default: strudel when a browser is found, else null
+  --browser PATH           The Chrome, Chromium, Edge, Brave or chrome-headless-shell that runs Strudel
+                           (or set ORPHEO_BROWSER=PATH); by default the first one found
+  --config PATH            The configuration file to use instead of the user&#x27;s own
+  --print-config           Write the built-in configuration, as a commented file, and stop</pre></figure>
+  <h3 id="environment">Environment</h3>
+  <dl>
+    <dt><code>ORPHEO_BROWSER</code></dt><dd>The browser that runs Strudel, as <code>--browser</code> names it.</dd>
+    <dt><code>XDG_CONFIG_HOME</code>, <code>APPDATA</code>, <code>HOME</code></dt><dd>Where the configuration file is looked for; see <a href="../configure/#files">the configuration file</a>.</dd>
+    <dt><code>XDG_CACHE_HOME</code>, <code>LOCALAPPDATA</code>, <code>HOME</code></dt><dd>Where browser profiles live; see <a href="../guide/#profiles">profiles</a>.</dd>
+    <dt><code>TERM</code>, <code>COLORTERM</code>, <code>NO_COLOR</code></dt><dd>The terminal's colours; see <a href="../configure/#terminals">terminals with few colours</a>.</dd>
+  </dl>
+  <p><code>--help</code>, <code>--version</code> and <code>--print-config</code> need no terminal. A wrong option, a folder that does not exist, or a <code>--browser</code> or <code>--config</code> file that does not exist stops Orpheo with exit status 2 and a message, before the terminal is touched.</p>
+</section>
+<section>
+  <h2 id="keys">Keys</h2>
+  <h3 id="key-table">Orpheo's keys</h3>
+  <p>Generated from Orpheo's key table. "In the editor" applies while the editor has the keys; "Outside the editor" after Esc has left it. The editor's own keys are listed in the <a href="../guide/#editor-keys">guide</a>, and the layout mode's under <a href="../configure/#layout-mode">Layout mode</a>. Ctrl+J evaluates as well because the Windows console reports Ctrl+Enter as Ctrl+J.</p>
+  <div class="table-scroll"><table><thead><tr><th>Keys</th><th>Where</th><th>Action</th></tr></thead><tbody><tr><td><kbd>Ctrl+Enter</kbd>, <kbd>Alt+Enter</kbd>, <kbd>Ctrl+J</kbd></td><td>Everywhere</td><td>Evaluate. The engine decides what is sent: the whole file (Strudel), or the block of non-blank lines around the caret (the null engine)</td></tr><tr><td><kbd>Ctrl+Shift+Enter</kbd>, <kbd>F5</kbd></td><td>Everywhere</td><td>Evaluate the whole file</td></tr><tr><td><kbd>Ctrl+.</kbd>, <kbd>Alt+.</kbd></td><td>Everywhere</td><td>Hush: stop the sound</td></tr><tr><td><kbd>Ctrl+S</kbd></td><td>Everywhere</td><td>Save the file</td></tr><tr><td><kbd>Ctrl+N</kbd></td><td>Everywhere</td><td>Make a new file in the workspace</td></tr><tr><td><kbd>Ctrl+Q</kbd></td><td>Everywhere</td><td>Quit (asks first when a file has unsaved changes)</td></tr><tr><td><kbd>Ctrl+T</kbd></td><td>Everywhere</td><td>Set the tempo in beats per minute, when the engine supports it</td></tr><tr><td><kbd>F2</kbd></td><td>Everywhere</td><td>Start or stop this file's engine</td></tr><tr><td><kbd>F3</kbd></td><td>Everywhere</td><td>The next layout of this level</td></tr><tr><td><kbd>F4</kbd></td><td>Everywhere</td><td>Enter or leave the layout mode</td></tr><tr><td><kbd>Ctrl+F</kbd></td><td>Everywhere</td><td>Find in the file</td></tr><tr><td><kbd>Ctrl+R</kbd></td><td>Everywhere</td><td>Read the configuration files again</td></tr><tr><td><kbd>Tab</kbd></td><td>Outside the editor</td><td>Move the focus to the next panel shown</td></tr><tr><td><kbd>Shift+Tab</kbd></td><td>Outside the editor</td><td>Move the focus to the previous panel</td></tr><tr><td><kbd>Enter</kbd></td><td>Outside the editor</td><td>Open the selected file, zoom into the focused pattern, or edit it</td></tr><tr><td><kbd>Esc</kbd></td><td>Outside the editor</td><td>Zoom out a level</td></tr><tr><td><kbd>Esc</kbd></td><td>In the editor</td><td>Clear the selection, or leave the editor when there is none</td></tr><tr><td><kbd>Left</kbd></td><td>Outside the editor</td><td>The previous pattern</td></tr><tr><td><kbd>Right</kbd></td><td>Outside the editor</td><td>The next pattern</td></tr><tr><td><kbd>Alt+Left</kbd></td><td>Everywhere</td><td>The previous pattern</td></tr><tr><td><kbd>Alt+Right</kbd></td><td>Everywhere</td><td>The next pattern</td></tr><tr><td><kbd>M</kbd></td><td>Outside the editor</td><td>Mute or unmute the focused pattern: rewrites its <code>_</code> marker and evaluates again</td></tr><tr><td><kbd>Alt+M</kbd></td><td>Everywhere</td><td>Mute or unmute the focused pattern: rewrites its <code>_</code> marker and evaluates again</td></tr><tr><td><kbd>S</kbd></td><td>Outside the editor</td><td>Solo the focused pattern: the others are muted in what is sent, never in your text</td></tr><tr><td><kbd>Alt+S</kbd></td><td>Everywhere</td><td>Solo the focused pattern: the others are muted in what is sent, never in your text</td></tr><tr><td><kbd>H</kbd></td><td>Outside the editor</td><td>At the Pattern level: hide the focused panel for this pattern</td></tr><tr><td><kbd>U</kbd></td><td>Outside the editor</td><td>At the Pattern level: show this pattern's hidden panels again</td></tr><tr><td><kbd>Alt+1 to Alt+9</kbd></td><td>Everywhere</td><td>Mute or unmute pattern 1 to 9</td></tr></tbody></table></div>
+</section>
+<section>
+  <h2 id="panels">Panels</h2>
+  <h3 id="panel-table">Every panel</h3>
+  <p>Generated from Orpheo's panel registry. The id is what a layout names. At the Pattern level a panel is offered only when the focused pattern has the trait in the fourth column; every panel also needs the engine to report its data, which both engines do.</p>
+  <div class="table-scroll"><table><thead><tr><th>Id</th><th>Title</th><th>Levels</th><th>At the Pattern level, needs</th><th>Shows</th></tr></thead><tbody><tr><td><code id="panel-editor">editor</code></td><td>Code</td><td>File, Pattern</td><td></td><td>Your code in the editor: the whole file at the File level, only the focused pattern's lines at the Pattern level. The gutter marks each pattern's label line: ● playing, ○ muted, S soloed, E an evaluation error.</td></tr><tr><td><code id="panel-log">log</code></td><td>Log</td><td>Workspace, File, Pattern</td><td></td><td>The log, newest at the bottom: the current file's lines, or every file's at the Workspace level and with the option <code>"all"</code>. The arrow keys, Page Up and Page Down scroll it when it has the focus.</td></tr><tr><td><code id="panel-file-tiles">file-tiles</code></td><td>Files</td><td>Workspace</td><td></td><td>One tile per file of the workspace: its state, engine, tempo, a live spectrum, its patterns with their mute and solo state, and its last log line. The arrows choose a tile and Enter opens it.</td></tr><tr><td><code id="panel-pattern-strips">pattern-strips</code></td><td>Patterns</td><td>File</td><td></td><td>One strip per pattern of the file: its name and state, an activity light and the steps it plays this cycle. Up and Down choose the focused pattern.</td></tr><tr><td><code id="panel-tempo">tempo</code></td><td>Tempo</td><td>Workspace, File, Pattern</td><td></td><td>The tempo in big figures in beats per minute (four beats to a cycle), with cycles per second and the cycle and beat.</td></tr><tr><td><code id="panel-beat-bar">beat-bar</code></td><td>Beat</td><td>File, Pattern</td><td></td><td>The beats of the current cycle as lights, the current one lit, and the cycle's progress.</td></tr><tr><td><code id="panel-spectrum">spectrum</code></td><td>Spectrum</td><td>File, Pattern</td><td>any events</td><td>The spectrum as bars, low frequencies at the left, with falling peak marks. At the Pattern level, the focused pattern's own sound.</td></tr><tr><td><code id="panel-mirrored-spectrum">mirrored-spectrum</code></td><td>Spectrum</td><td>File</td><td></td><td>The spectrum mirrored about the middle line, for a stage.</td></tr><tr><td><code id="panel-spectrogram">spectrogram</code></td><td>Spectrogram</td><td>File</td><td></td><td>The spectrum over time, newest at the right, low frequencies at the bottom.</td></tr><tr><td><code id="panel-scope">scope</code></td><td>Scope</td><td>File, Pattern</td><td>any events</td><td>The latest samples as a trace about the centre line. At the Pattern level, the focused pattern's own sound.</td></tr><tr><td><code id="panel-waveform">waveform</code></td><td>Waveform</td><td>File</td><td></td><td>The latest samples as a filled envelope, with a playhead at the position in the cycle.</td></tr><tr><td><code id="panel-stereo-field">stereo-field</code></td><td>Stereo</td><td>File</td><td></td><td>Where the sound sits between the speakers: each sounding event as a point, left to right by its pan, up by its gain.</td></tr><tr><td><code id="panel-level-meters">level-meters</code></td><td>Level</td><td>Workspace, File, Pattern</td><td></td><td>Left and right levels: RMS as the bar, the peak as a mark, from -60 dB. At the Pattern level, one meter of the focused pattern's own level.</td></tr><tr><td><code id="panel-loudness-history">loudness-history</code></td><td>Loudness</td><td>Workspace, File, Pattern</td><td></td><td>Loudness over the last moments as a filled area: every open file summed at the Workspace level, the focused pattern's own at the Pattern level.</td></tr><tr><td><code id="panel-piano-roll">piano-roll</code></td><td>Piano roll</td><td>File, Pattern</td><td>pitched events</td><td>The notes of the next two cycles: time across, pitch up, coloured by pattern, with the playhead.</td></tr><tr><td><code id="panel-step-grid">step-grid</code></td><td>Steps</td><td>File, Pattern</td><td>named sounds</td><td>The named sounds of the cycle as a drum-machine grid: one lane per sound, a block per hit.</td></tr><tr><td><code id="panel-structure-strip">structure-strip</code></td><td>Structure</td><td>Pattern</td><td>any events</td><td>The steps of the next two cycles as cells, each with its note or sound and where it starts; the step sounding now is lit.</td></tr><tr><td><code id="panel-parameter-curve">parameter-curve</code></td><td>Parameter</td><td>File, Pattern</td><td>a parameter that changes</td><td>One parameter over the next two cycles, such as a filter sweep, with the range it covers. The option names the parameter, such as <code>"lpf"</code>.</td></tr><tr><td><code id="panel-events-table">events-table</code></td><td>Events</td><td>File, Pattern</td><td>any events</td><td>The events around now, one per line: when, which pattern, what it plays and its parameters. The ones sounding now are marked.</td></tr><tr><td><code id="panel-cycle-radar">cycle-radar</code></td><td>Cycle</td><td>Workspace, File</td><td></td><td>The cycle as a clock face: a dot per event at its place in the cycle and the hand at the current position; one ring per playing file at the Workspace level.</td></tr><tr><td><code id="panel-engine-health">engine-health</code></td><td>Engine</td><td>Workspace, File</td><td></td><td>Each open file's engine: its name, state, round trip time and memory.</td></tr></tbody></table></div>
+</section>
+<section>
+  <h2 id="configuration-keys">Configuration</h2>
+  <h3 id="config-key-table">Every key</h3>
+  <p>Checked against Orpheo's configuration reader when this site is built.</p>
+  <div class="table-scroll"><table><thead><tr><th>Table</th><th>Key</th><th>Takes</th></tr></thead><tbody><tr><td><code>[start]</code></td><td><code>workspace</code>, <code>file</code>, <code>pattern</code></td><td>The id of the layout that level starts in.</td></tr><tr><td><code>[[layout]]</code></td><td><code>id</code></td><td>Required. A string of at most 24 bytes. The id of a built-in layout replaces it.</td></tr><tr><td><code>[[layout]]</code></td><td><code>name</code></td><td>The name shown on the top line and when F3 cycles; the id when left out.</td></tr><tr><td><code>[[layout]]</code></td><td><code>level</code></td><td>Required: <code>"workspace"</code>, <code>"file"</code> or <code>"pattern"</code>.</td></tr><tr><td><code>[[layout]]</code></td><td><code>root</code></td><td>The layout's tree: one node (below). Required unless the layout is automatic.</td></tr><tr><td><code>[[layout]]</code></td><td><code>automatic</code></td><td><code>true</code> for a pattern layout built from the panels that apply to the focused pattern.</td></tr><tr><td><code>layout node</code></td><td><code>panel</code></td><td>A leaf: the id of a panel (see <a href="#panels">Panels</a>).</td></tr><tr><td><code>layout node</code></td><td><code>row</code></td><td>A split whose parts sit side by side: an array of nodes.</td></tr><tr><td><code>layout node</code></td><td><code>column</code></td><td>A split whose parts are stacked: an array of nodes.</td></tr><tr><td><code>layout node</code></td><td><code>weight</code></td><td>A share, 1 to 1000, of what the fixed parts of the split leave.</td></tr><tr><td><code>layout node</code></td><td><code>cells</code></td><td>A fixed size, 1 to 1000: columns in a row, rows in a column. A node has a weight or cells, not both.</td></tr><tr><td><code>layout node</code></td><td><code>option</code></td><td>A leaf's option, at most 16 bytes: <code>"all"</code> for a log of every file, a parameter's name for a parameter curve.</td></tr><tr><td><code>[panel.ID]</code></td><td><code>hidden</code></td><td><code>true</code> leaves the panel out everywhere. The code panel cannot be hidden.</td></tr><tr><td><code>[panel.ID]</code></td><td><code>option</code></td><td>The option a leaf of this panel gets when its layout gives none.</td></tr><tr><td><code>[[rule]]</code></td><td><code>when</code></td><td><code>"always"</code>, <code>"events"</code>, <code>"pitched"</code>, <code>"named"</code> or <code>"varying"</code>: the trait of the focused pattern that turns the rule on.</td></tr><tr><td><code>[[rule]]</code></td><td><code>show</code></td><td>Panel ids to add at the Pattern level, where the engine can supply them.</td></tr><tr><td><code>[[rule]]</code></td><td><code>hide</code></td><td>Panel ids to take away at the Pattern level.</td></tr><tr><td><code>[theme]</code></td><td>a colour key</td><td>A colour as <code>"#rrggbb"</code>; the keys are listed under <a href="../configure/#theme">Theme</a>.</td></tr><tr><td><code>[theme]</code></td><td><code>signal</code></td><td>The scale charts use from quiet to loud: 2 to 7 colours.</td></tr><tr><td><code>[keys]</code></td><td>(any)</td><td>Not configurable yet: the table is reported in the log and ignored.</td></tr></tbody></table></div>
+  <h3 id="built-in-configuration">The built-in configuration</h3>
+  <p>The output of <code>orpheo --print-config</code>: every built-in layout and the theme, with comments. Read back as a configuration file, it gives exactly the built-in configuration.</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>orpheo --print-config</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption><pre># Orpheo configuration.
+#
+# Orpheo reads the first of these that applies, or the file named by `orpheo --config PATH`:
+#   $XDG_CONFIG_HOME/orpheo/config.toml
+#   %APPDATA%\orpheo\config.toml
+#   $HOME/Library/Application Support/orpheo/config.toml (when that folder exists)
+#   $HOME/.config/orpheo/config.toml
+# then `orpheo.toml` in the workspace folder, whose settings override it. Ctrl+R reads both again; Orpheo also
+# reads them again when they change. Anything left out keeps the value below, and a mistake is reported in the
+# log with its file and line, never stopping Orpheo.
+#
+# This file is the built-in configuration, written by `orpheo --print-config`.
+
+# The layout each level starts in, by id. F3 cycles a level&#x27;s layouts.
+[start]
+workspace = &quot;mission&quot;
+file = &quot;deck&quot;
+pattern = &quot;automatic&quot;
+
+# Layouts. A layout is a tree: a split is { row = [ ... ] } (side by side) or { column = [ ... ] } (stacked),
+# a leaf is { panel = &quot;id&quot; } with an optional option = &quot;...&quot;. Each node takes a share of its split: weight = N
+# shares what fixed nodes leave, in proportion; cells = N is a fixed number of columns (in a row) or rows (in a
+# column). A layout with the id of a built-in one replaces it; others are added after the built-in ones.
+# A pattern layout may be automatic = true: built from the panels that apply to the focused pattern.
+# Panels: editor log file-tiles pattern-strips tempo beat-bar spectrum mirrored-spectrum spectrogram scope
+#   waveform stereo-field level-meters loudness-history piano-roll step-grid structure-strip parameter-curve
+#   events-table cycle-radar engine-health
+
+[[layout]]
+id = &quot;mission&quot;
+name = &quot;Mission control&quot;
+level = &quot;workspace&quot;
+root = { row = [
+  { panel = &quot;file-tiles&quot;, weight = 3 },
+  { column = [
+    { row = [
+      { panel = &quot;cycle-radar&quot;, weight = 3 },
+      { panel = &quot;tempo&quot;, weight = 2 }
+    ], cells = 9 },
+    { panel = &quot;loudness-history&quot;, cells = 6 },
+    { panel = &quot;engine-health&quot;, cells = 6 },
+    { panel = &quot;log&quot;, option = &quot;all&quot;, weight = 1 }
+  ], weight = 2 }
+], weight = 1 }
+
+[[layout]]
+id = &quot;plain&quot;
+name = &quot;Plain&quot;
+level = &quot;workspace&quot;
+root = { column = [
+  { panel = &quot;file-tiles&quot;, weight = 3 },
+  { panel = &quot;log&quot;, option = &quot;all&quot;, weight = 1 }
+], weight = 1 }
+
+[[layout]]
+id = &quot;deck&quot;
+name = &quot;Deck&quot;
+level = &quot;file&quot;
+root = { column = [
+  { row = [
+    { panel = &quot;tempo&quot;, weight = 3 },
+    { panel = &quot;beat-bar&quot;, weight = 2 },
+    { panel = &quot;level-meters&quot;, weight = 3 }
+  ], cells = 5 },
+  { row = [
+    { column = [
+      { panel = &quot;editor&quot;, weight = 2 },
+      { panel = &quot;piano-roll&quot;, weight = 1 }
+    ], weight = 3 },
+    { column = [
+      { panel = &quot;pattern-strips&quot;, weight = 2 },
+      { panel = &quot;spectrum&quot;, weight = 2 },
+      { panel = &quot;log&quot;, weight = 3 }
+    ], weight = 2 }
+  ], weight = 1 }
+], weight = 1 }
+
+[[layout]]
+id = &quot;stage&quot;
+name = &quot;Stage&quot;
+level = &quot;file&quot;
+root = { column = [
+  { row = [
+    { panel = &quot;tempo&quot;, weight = 2 },
+    { panel = &quot;beat-bar&quot;, weight = 3 }
+  ], cells = 7 },
+  { row = [
+    { panel = &quot;editor&quot;, weight = 3 },
+    { panel = &quot;spectrogram&quot;, weight = 2 }
+  ], weight = 3 },
+  { row = [
+    { panel = &quot;waveform&quot;, weight = 3 },
+    { panel = &quot;spectrum&quot;, weight = 2 },
+    { panel = &quot;stereo-field&quot;, weight = 1 }
+  ], weight = 1 }
+], weight = 1 }
+
+[[layout]]
+id = &quot;plain&quot;
+name = &quot;Plain&quot;
+level = &quot;file&quot;
+root = { column = [
+  { panel = &quot;editor&quot;, weight = 2 },
+  { panel = &quot;log&quot;, weight = 1 }
+], weight = 1 }
+
+[[layout]]
+id = &quot;automatic&quot;
+name = &quot;Automatic&quot;
+level = &quot;pattern&quot;
+automatic = true
+
+[[layout]]
+id = &quot;plain&quot;
+name = &quot;Plain&quot;
+level = &quot;pattern&quot;
+root = { column = [
+  { panel = &quot;editor&quot;, weight = 3 },
+  { panel = &quot;log&quot;, weight = 1 }
+], weight = 1 }
+
+# Panel settings: hidden = true leaves a panel out everywhere; option is what its leaves get when a layout
+# gives them none (the log&#x27;s &quot;all&quot; shows every file; a parameter curve&#x27;s names its parameter, such as &quot;lpf&quot;).
+# [panel.spectrogram]
+# hidden = true
+# [panel.log]
+# option = &quot;all&quot;
+
+# Rules for the automatic pattern layout: when the focused pattern has a trait (events, pitched, named,
+# varying, or always), show and hide panels. A pattern&#x27;s own pins and hides (P and H) still win.
+# [[rule]]
+# when = &quot;pitched&quot;
+# show = [&quot;spectrogram&quot;]
+# hide = [&quot;events-table&quot;]
+
+# Key bindings cannot be configured yet.
+
+# Colours, as &quot;#rrggbb&quot;. Terminals with fewer colours get the nearest they have.
+[theme]
+ground = &quot;#0b0b0c&quot;
+border = &quot;#292524&quot;
+text = &quot;#e7e5e4&quot;
+dim = &quot;#8a8580&quot;
+accent = &quot;#f8a21c&quot;
+highlight = &quot;#fde68a&quot;
+keyword = &quot;#fb7185&quot;
+string = &quot;#fde68a&quot;
+sounding-bg = &quot;#7c2d12&quot;
+sounding-fg = &quot;#ffedd5&quot;
+number = &quot;#f8a21c&quot;
+method = &quot;#ee5f2c&quot;
+selection = &quot;#44403c&quot;
+flash = &quot;#45125a&quot;
+unlit = &quot;#1c1917&quot;
+# The signal scale, quietest first: 2 to 7 colours, spread evenly.
+signal = [&quot;#1b1030&quot;, &quot;#45125a&quot;, &quot;#86195d&quot;, &quot;#c62a4a&quot;, &quot;#ee5f2c&quot;, &quot;#f8a21c&quot;, &quot;#fde68a&quot;]</pre></figure>
+</section>
+
+  </article>
+</div>
+  </main>
+</body>
+</html>
