@@ -228,8 +228,9 @@ fn detail_step_pattern(model: Model&, step: i64) {
 
 fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
     if editing_config(model) && model.level != Level.Workspace && engine_command(command) {
+        let save = command_key(config_bindings(model.config), Command.Save);
         log_add(model, LogLevel.Info, str(open_name(model), " is a configuration file, not patterns: nothing in it is played; ",
-                                          "Ctrl+S saves it and applies it"), model.current);
+                                          save[..], " saves it and applies it"), model.current);
         return;
     }
     match command {
@@ -601,7 +602,7 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
             if model.arranging {
                 if arrange_key(model, key) { return; }
                 // Outside the mode's own keys, only those that leave the layout alone.
-                let command = command_for(key, false);
+                let command = command_in(config_bindings(model.config), key, false);
                 if command == Command.Quit || command == Command.ReloadConfig || command == Command.Hush
                     || command == Command.EvaluateDocument || command == Command.Save || command == Command.ArrangeLayout {
                     detail_command(model, command, key);
@@ -609,7 +610,7 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
                 return;
             }
             let typing = editing(model);
-            let command = command_for(key, typing);
+            let command = command_in(config_bindings(model.config), key, typing);
             if command != Command.None { detail_command(model, command, key); return; }
             if typing {
                 detail_code_event(model, event, payload);
@@ -707,7 +708,8 @@ fn detail_config_opened(model: Model&, part: i32, ok: bool, found: bool, text: c
     detail_show_config(model);
     log_add(model, LogLevel.Info, str(if found { "editing " } else { "new " }, path[..],
                                       if found { "" } else { ", from the defaults" },
-                                      "; Ctrl+S saves it and applies it, and its mistakes are marked on their lines"), index);
+                                      "; ", command_key(config_bindings(model.config), Command.Save)[..],
+                                      " saves it and applies it, and its mistakes are marked on their lines"), index);
 }
 
 // Puts the problems noted for configuration file `part` on the session that edits it, if one does.
@@ -789,12 +791,20 @@ fn detail_config_file(model: Model&, part: i32, found: bool, both: u64, text: co
     } else if part == 1 {
         // Orpheo's own layouts file: its layouts are also kept apart, to be written back when one more is saved.
         model.owned.clear();
+        for &id in model.owned_start { id.clear(); }
         if found {
             var own = Config { .. };
             if config_read(own, text, name, notes) {
                 for l in own.layouts {
                     model.owned.push(l);
                     config_put_layout(model.config_next, l);
+                }
+                // Start layouts chosen in layout mode replace config.toml's.
+                for level in [Level.Workspace, Level.File, Level.Pattern] {
+                    let id = config_start(own, level);
+                    if id.len == 0 { continue; }
+                    model.owned_start[detail_level_slot(level)].append(id);
+                    config_set_start(model.config_next, level, id);
                 }
             }
         }
@@ -876,6 +886,11 @@ fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
         LayoutsWritten w => {
             if !w.ok { log_add(model, LogLevel.Error, str("cannot write ", text, "; the layout is in use until Orpheo quits")); return; }
             let preset = detail_preset_index(model.arrange.level, model.arrange.id[..]) >= 0;
+            if model.start_written {
+                model.start_written = false;
+                log_add(model, LogLevel.Info, str("saved the start layouts to ", text, "; your config.toml is not touched"));
+                return;
+            }
             log_add(model, LogLevel.Info, str("saved layout '", model.arrange.name[..], "' (id ", model.arrange.id[..], ") to ", text,
                                               if preset { ", in place of the built-in one" } else { "" },
                                               "; your config.toml is not touched"));

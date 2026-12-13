@@ -151,13 +151,16 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
                 if help.context == KeyContext.Editing && !typing { continue; }
                 if help.context == KeyContext.Browsing && typing { continue; }
                 let greyed = help.command == Command.Tempo && has_open_file(model) && !model.sessions[model.current].caps.tempo;
+                // The user's keys when the configuration bound the command; no hint when it left it none.
+                let keys = hint_keys(config_bindings(model.config), model.config.rebound, help);
+                if keys.len == 0 { continue; }
                 var label: u8[>..] = [];
                 label.append(if config && help.command == Command.Save { "save and apply" } else { help.label });
                 // A hint is shown whole or not at all; a later, shorter one may still fit.
-                let width = (loon::text_width(help.keys) + 1 + loon::text_width(label[..])) as i32;
+                let width = (loon::text_width(keys[..]) + 1 + loon::text_width(label[..])) as i32;
                 if x + width > area.x + area.width - 1 { continue; }
-                loon::text(frame, area, x, area.y, help.keys, if greyed { style_dim(theme) } else { style_accent(theme) });
-                x += loon::text_width(help.keys) as i32 + 1;
+                loon::text(frame, area, x, area.y, keys[..], if greyed { style_dim(theme) } else { style_accent(theme) });
+                x += loon::text_width(keys[..]) as i32 + 1;
                 loon::text(frame, area, x, area.y, label[..], style_dim(theme));
                 x += loon::text_width(label[..]) as i32 + 2;
             }
@@ -193,8 +196,8 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
 
 // The layout mode's keys, as many as fit, most used first.
 let detail_ARRANGE_HINTS = [
-    "←↑↓→", "select", "Enter", "panel", "r/b", "split right/below", "+/-", "size", "d", "remove", "S-←→", "swap",
-    "m", "move", "f", "fixed", "a", "outer", "h/p", "hide/pin", "u", "undo", "s", "save", "Esc", "done",
+    "←↑↓→", "select", "Enter", "panel", "r/b", "split right/below", "+/-", "size", "d", "remove", "s", "save",
+    "t", "start here", "u", "undo", "S-←→", "swap", "m", "move", "f", "fixed", "a", "outer", "h/p", "hide/pin", "Esc", "done",
 ];
 
 fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
@@ -207,7 +210,8 @@ fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Re
     var i = 0;
     while i + 1 < n - 2 {
         let keys = detail_ARRANGE_HINTS[i];
-        let label = detail_ARRANGE_HINTS[i + 1];
+        // Hiding and pinning are for one pattern: the hint says so at the other levels, where d removes a panel.
+        let label = if keys == "h/p" && model.level != Level.Pattern { "hide/pin: Pattern level only" } else { detail_ARRANGE_HINTS[i + 1] };
         let width = (loon::text_width(keys) + 1 + loon::text_width(label)) as i32;
         if x + width <= right - 1 {
             loon::text(frame, area, x, area.y, keys, style_accent(theme));

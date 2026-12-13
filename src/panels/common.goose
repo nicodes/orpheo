@@ -33,6 +33,59 @@ fn panel_note(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, text: 
     put(frame, body, body.height / 2, text, style_dim(theme), max(0, (body.width - width) / 2));
 }
 
+// `text` from row `row` of `body`, broken at spaces to the body's width (a word wider than it is cut). Returns the
+// rows used.
+fn put_wrapped(frame: loon::Frame&, body: loon::Rect, row: i64, text: const u8[:], style: loon::Style, column: i64 = 0) -> i64 {
+    let width = body.width - column;
+    if width <= 0 { return 0; }
+    var used = 0;
+    var start = 0;
+    while start < text.len && row + used < body.height {
+        // The longest run of whole words from `start` that fits.
+        var end = start;
+        var cut = -1;
+        var i = start;
+        while i <= text.len {
+            if i == text.len || text[i] == ' ' {
+                if loon::text_width(text[start..i]) > width { break; }
+                cut = i;
+                if i == text.len { break; }
+            }
+            i += 1;
+        }
+        end = if cut > start { cut } else { min(text.len, start + width) };
+        while end > start && end < text.len && (text[end] & 0xc0) == 0x80 { end -= 1; }
+        put(frame, body, row + used, text[start..end], style, column);
+        used += 1;
+        start = end;
+        while start < text.len && text[start] == ' ' { start += 1; }
+    }
+    return used;
+}
+
+// `text` cut to `width` cells, ending in "…" when it was cut, at a character boundary.
+fn fit_text(text: const u8[:], width: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    if width <= 0 { return out; }
+    if loon::text_width(text) <= width {
+        out.append(text);
+        return out;
+    }
+    var end = 0;
+    var next = 0;
+    while next < text.len {
+        next += 1;
+        while next < text.len && (text[next] & 0xc0) == 0x80 { next += 1; }
+        if loon::text_width(text[..next]) > width - 1 { break; }
+        end = next;
+    }
+    out.append(text[..end]);
+    // No space before the ellipsis.
+    while out.len > 0 && out[out.len - 1] == ' ' { out.resize(out.len - 1); }
+    out.append("…");
+    return out;
+}
+
 // The session a panel shows: the selected file's at the Workspace level, the current one otherwise.
 fn panel_session(model: const Model&) -> i64 {
     if model.level == Level.Workspace {

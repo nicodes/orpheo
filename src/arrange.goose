@@ -514,6 +514,55 @@ fn config_file_path(model: const Model&, part: i32) -> u8[>..] {
     return join_path(model.workspace[..], WORKSPACE_CONFIG_FILE);
 }
 
+// Writes Orpheo's own layouts file again: the layouts and start layouts chosen in layout mode.
+fn detail_write_owned(model: Model&) {
+    var text: u8[>..] = [];
+    format(text, "# Layouts saved in Orpheo's layout mode (F4, then s), and the start layouts chosen there (t).\n",
+           "# Orpheo rewrites this file whenever one is, so comments written here are not kept: write your own layouts\n",
+           "# in config.toml, next to this file, which Orpheo never rewrites. Orpheo reads this file after config.toml,\n",
+           "# and the workspace's orpheo.toml after it; a layout here replaces one of config.toml with the same id and\n",
+           "# level, and a start layout here replaces config.toml's.\n");
+    var any_start = false;
+    for id in model.owned_start { if id.len > 0 { any_start = true; } }
+    if any_start {
+        text.append("\n[start]\n");
+        for level in [Level.Workspace, Level.File, Level.Pattern] {
+            let id = model.owned_start[detail_level_slot(level)];
+            if id.len == 0 { continue; }
+            format(text, level_name(level), " = ");
+            toml::write_string(text, id[..]);
+            text.push('\n');
+        }
+    }
+    for l in model.owned {
+        text.push('\n');
+        layout_format(text, l);
+    }
+    let at = model.effect_text.len;
+    model.effect_text.append(text[..]);
+    model.effects.push(Effect.WriteLayouts { at, text.len });
+}
+
+// Makes the layout being arranged the one its level starts in ("start here"), kept in Orpheo's own layouts file. A
+// changed layout is saved first, since a start layout is named by its id.
+fn arrange_start_here(model: Model&) {
+    if model.arrange_changed {
+        log_add(model, LogLevel.Warning, "save the layout first (s): Orpheo starts in a layout by its id");
+        return;
+    }
+    if model.config_path.len == 0 {
+        log_add(model, LogLevel.Warning, "there is no place for Orpheo's layouts file: none of the configuration folders is set");
+        return;
+    }
+    let slot = detail_level_slot(model.level);
+    model.owned_start[slot].clear();
+    model.owned_start[slot].append(model.arrange.id[..]);
+    config_set_start(model.config, model.level, model.arrange.id[..]);
+    detail_write_owned(model);
+    model.start_written = true;
+    log_add(model, LogLevel.Info, str("the ", level_name(model.level), " level now starts in '", model.arrange.name[..], "'"));
+}
+
 // Saves the working layout as `name`: into Orpheo's own layouts file (every layout saved so far, rewritten), and into
 // the configuration in use, where the level then shows it.
 fn arrange_save(model: Model&, name: const u8[:]) {
@@ -542,18 +591,7 @@ fn arrange_save(model: Model&, name: const u8[:]) {
         }
         model.owned.push(layout);
     }
-    var text: u8[>..] = [];
-    format(text, "# Layouts saved in Orpheo's layout mode (F4, then s). Orpheo rewrites this file whenever a layout is\n",
-           "# saved, so comments written here are not kept: write your own layouts in config.toml, next to this file,\n",
-           "# which Orpheo never rewrites. Orpheo reads this file after config.toml, and the workspace's orpheo.toml after\n",
-           "# it; a layout here replaces one of config.toml with the same id and level.\n");
-    for l in model.owned {
-        text.push('\n');
-        layout_format(text, l);
-    }
-    let at = model.effect_text.len;
-    model.effect_text.append(text[..]);
-    model.effects.push(Effect.WriteLayouts { at, text.len });
+    detail_write_owned(model);
     // In use at once: the configuration gets the layout, and the level shows it.
     config_put_layout(model.config, layout);
     let slot = detail_level_slot(model.level);
@@ -689,6 +727,7 @@ fn arrange_key(model: Model&, key: loon_terminal::Key) -> bool {
             else if c == 'a' { arrange_outward(model); }
             else if c == 'u' { arrange_undo(model); }
             else if c == 's' { arrange_save_prompt(model); }
+            else if c == 't' { arrange_start_here(model); }
             else if c == 'q' { return false; }
             return true;
         },

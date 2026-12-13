@@ -109,6 +109,17 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
         if has_mark { marks.push(mark); }
     }
     loon::code_draw(frame, area, editor, options, spans[..], marks[..], model.now);
+    // Under the pattern's lines, why there is nothing else to see for it, when the automatic layout has nothing more.
+    if range_first > 0 && body.height - area.height >= 3 {
+        var note: u8[>..] = [];
+        pattern_view_note(model, note);
+        if note.len > 0 {
+            var rest = body;
+            rest.y = area.y + area.height + 1;
+            rest.height = body.height - area.height - 1;
+            put_wrapped(frame, rest, 0, note[..], style_dim(theme), 2);
+        }
+    }
     // The error's message after the end of its line, where there is room; a configuration file's problems the same way.
     if error_line > 0 && s.error_text.len > 0 { detail_line_message(model, frame, editor, first, end, error_line, s.error_text[..]); }
     for i in problem_lines.len { detail_line_message(model, frame, editor, first, end, problem_lines[i], s.problems[i].text[..]); }

@@ -115,7 +115,9 @@ fn detail_tile(model: const Model&, frame: loon::Frame&, box: loon::Rect, file: 
     }
     if inner.height >= 3 {
         let line, level = detail_last_log(model, session);
-        put(frame, inner, log_row, line, if level == LogLevel.Error { style_keyword(theme) } else { style_dim(theme) });
+        // The newest log line, cut with an ellipsis to the tile's width.
+        let fitted = fit_text(line, inner.width);
+        put(frame, inner, log_row, fitted[..], if level == LogLevel.Error { style_keyword(theme) } else { style_dim(theme) });
     }
     if inner.height >= 5 {
         let spark = loon::Rect { inner.x, inner.y + 2, inner.width, inner.height - 4 };

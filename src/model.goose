@@ -205,6 +205,10 @@ root struct Model {
     config_loaded: bool    = false,
     // The layouts in Orpheo's own layouts file, which the layout mode rewrites when it saves.
     owned: Layout[..MAX_USER_LAYOUTS] = [],
+    // The start layouts chosen in layout mode (t), by level slot, kept in Orpheo's own layouts file; empty for none.
+    owned_start: u8[..24][3] = [[], [], []],
+    // The last write of that file was for a start layout.
+    start_written: bool = false,
     // The layout mode (arrange.goose): the working layout, the selected cell (a node of the layout shown), the cell
     // marked to move, undo, whether anything changed, a border being dragged, and the panel picker.
     arranging:          bool                    = false,
