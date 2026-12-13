@@ -28,6 +28,9 @@ enum Effect {
     ReadConfig { forced: bool },
     // Writes Orpheo's own layouts file (`layouts_path`) with the text at `effect_text[at..at + len]`.
     WriteLayouts { at: i64, len: i64 },
+    // Opens a configuration file (`part` as in `Msg.ConfigFile`: 0 the user's, 2 the workspace's) as a session with
+    // no engine.
+    OpenConfig { part: i32 },
     Engine { session: i64, request: EngineRequest, at: i64, len: i64 },
     Quit,
 }
@@ -48,6 +51,8 @@ enum Msg {
     ConfigFile { part: i32, found: bool, hash: u64 },
     // Orpheo's layouts file was written, or why it was not.
     LayoutsWritten { ok: bool },
+    // A configuration file to edit: its text when `found`, else a starting text; when not `ok`, why it cannot be.
+    ConfigOpened { part: i32, ok: bool, found: bool },
 }
 
 struct FileEntry { name: Line = [] }
@@ -88,13 +93,23 @@ struct PanelOverride {
 let HISTORY_COLUMNS = 96;
 let LOUDNESS_POINTS = 120;
 
+// A mistake in a configuration file a session edits: its line (1-based) when last read, and what is wrong.
+struct Problem { line: i64 = 0, text: Line = [] }
+
+let MAX_PROBLEMS = 12;
+
 struct Session {
-    name:    Line         = [],
-    caps:    EngineCaps   = EngineCaps { .. },
-    status:  EngineStatus = EngineStatus.Stopped,
-    version: Line         = [],
-    tempo:   f64          = 0.0,
-    dirty:   bool         = false,
+    name: Line = [],
+    // The configuration file this session edits (0 the user's config.toml, 2 the workspace's orpheo.toml), or -1 for
+    // a pattern file. Such a session is a text file that is not a pattern: it has no engine, nothing in it is ever
+    // sent to one, saving it applies it, and its mistakes are `problems`.
+    part:     i32                     = -1,
+    problems: Problem[..MAX_PROBLEMS] = [],
+    caps:     EngineCaps              = EngineCaps { .. },
+    status:   EngineStatus            = EngineStatus.Stopped,
+    version:  Line                    = [],
+    tempo:    f64                     = 0.0,
+    dirty:    bool                    = false,
     // The text as last loaded or saved, by length and hash: enough to tell whether it changed.
     saved_hash: u64 = 0,
     saved_len:  i64 = 0,
@@ -180,13 +195,20 @@ root struct Model {
     copied: bool = false,
     // The configuration in use (config.goose), the one being read, the user's file (empty for none), and the hash of
     // the texts last read, to tell when they change.
-    config:        Config  = Config { .. },
-    config_next:   Config  = Config { .. },
-    config_path:   u8[>..] = [],
-    config_hash:   u64     = 0,
-    config_loaded: bool    = false,
+    config:      Config  = Config { .. },
+    config_next: Config  = Config { .. },
+    config_path: u8[>..] = [],
+    // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
+    config_notes_user:  u8[>..] = [],
+    config_notes_local: u8[>..] = [],
+    config_hash:        u64     = 0,
+    config_loaded:      bool    = false,
     // The layouts in Orpheo's own layouts file, which the layout mode rewrites when it saves.
     owned: Layout[..MAX_USER_LAYOUTS] = [],
+    // The start layouts chosen in layout mode (t), by level slot, kept in Orpheo's own layouts file; empty for none.
+    owned_start: u8[..24][3] = [[], [], []],
+    // The last write of that file was for a start layout.
+    start_written: bool = false,
     // The layout mode (arrange.goose): the working layout, the selected cell (a node of the layout shown), the cell
     // marked to move, undo, whether anything changed, a border being dragged, and the panel picker.
     arranging:          bool                    = false,
@@ -236,11 +258,14 @@ fn file_index(model: const Model&, name: const u8[:]) -> i64 {
 }
 
 fn session_index(model: const Model&, name: const u8[:]) -> i64 {
-    for i in model.sessions.len { if model.sessions[i].name == name { return i; } }
+    for i in model.sessions.len { if model.sessions[i].part < 0 && model.sessions[i].name == name { return i; } }
     return -1;
 }
 
 fn has_open_file(model: const Model&) -> bool { return model.current >= 0; }
+
+// True when the current session edits a configuration file rather than patterns.
+fn editing_config(model: const Model&) -> bool { return model.current >= 0 && model.sessions[model.current].part >= 0; }
 
 fn open_name(model: const Model&) -> const u8[:] {
     return if model.current >= 0 { model.sessions[model.current].name[..] } else { "" };
@@ -287,6 +312,8 @@ fn switch_session(model: Model&, session: i64) {
 fn set_clock(model: Model&, now_ns: i64) { model.now = now_ns; }
 
 fn engine_effect(model: Model&, session: i64, request: EngineRequest, text: const u8[:] = "") {
+    // A session that is no pattern file has no engine.
+    if session >= 0 && session < model.sessions.len && model.sessions[session].part >= 0 { return; }
     let at = model.effect_text.len;
     model.effect_text.append(text);
     model.effects.push(Effect.Engine { session, request, at, text.len });

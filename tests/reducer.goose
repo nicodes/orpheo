@@ -22,7 +22,11 @@ fn open_tile(model: orpheo::Model&, host: orpheo::Host&, index: i64) {
 fn starts_and_opens() {
     let directory = check::scratch("reducer-open");
     check::write(directory, "a.strudel", FIRST);
-    check::write(directory, "b.tidal", "d1 $ s \"bd\"\n");
+    check::write(directory, "b.js", "s(\"hh\")\n");
+    // Not patterns by default: other extensions, and none.
+    check::write(directory, "c.tidal", "d1 $ s \"bd\"\n");
+    check::write(directory, "notes.txt", "n");
+    check::write(directory, "README", "r");
     check::write(directory, ".hidden", "x");
     var code = orpheo::CodeBuffer { .. };
     var prompt = orpheo::Field { .. };
@@ -33,7 +37,7 @@ fn starts_and_opens() {
     // start only asks; nothing has happened yet, and no engine starts before a file is opened.
     assert(model.effects.len == 2 && model.files.len == 0);
     orpheo::settle(model, host);
-    assert(model.files.len == 2 && model.files[0].name == "a.strudel" && model.files[1].name == "b.tidal");
+    assert(model.files.len == 2 && model.files[0].name == "a.strudel" && model.files[1].name == "b.js");
     assert(model.sessions.len == 0 && host.engines.len == 0 && !orpheo::has_open_file(model));
     assert(model.level == orpheo::Level.Workspace && model.focus == orpheo::PanelKind.FileTiles);
 
@@ -451,8 +455,8 @@ fn new_file_and_tempo() {
     check::press(model, host, check::enter());
     assert(check::log_has(model, "already exists"));
     for i in 9 { check::press(model, host, check::key(loon_terminal::KeyCode.Backspace)); }
-    check::type_text(model, host, "c.strudel");
-    // The new file opens as a session of its own; a keeps its unsaved change.
+    check::type_text(model, host, "c");
+    // A name without an extension gets the workspace's default one. The new file opens as a session of its own; a keeps its unsaved change.
     check::press(model, host, check::enter());
     assert(model.dialog == orpheo::Dialog.None && model.files.len == 2 && orpheo::open_name(model) == "c.strudel");
     assert(check::text(model)[..].len == 0 && file_exists(str(directory, "/c.strudel")));
@@ -776,11 +780,15 @@ fn pattern_sound() {
     assert(model.sessions[0].tap.pattern_line == model.sessions[0].patterns[0].eval_line);
     let drums = tap_energy(model);
     assert(abs(drums - bass) > 0.5);
-    // Muted: no sound of its own, said plainly.
+    // Muted: the automatic layout keeps only the code and the clock, and says why and how to unmute.
     check::press(model, host, check::right());
     check::press(model, host, check::char('m'));
     play(5);
+    assert(!shows(model, "Spectrum · pattern bass") && shows(model, "This pattern is muted") && shows(model, "M unmutes it"));
+    // A pinned panel still shows, and says it has no sound of its own.
+    orpheo::set_override(model, orpheo::focused_pattern(model), orpheo::PanelKind.Spectrum, true);
     assert(shows(model, "muted: no sound of its own"));
+    orpheo::clear_overrides(model, orpheo::focused_pattern(model));
     check::press(model, host, check::char('m'));
     play(5);
     // Another pattern soloed: this one is silent while it is.
@@ -818,8 +826,101 @@ fn pattern_sound() {
     assert(shows(model, "Level · pattern bass"));
 }
 
+// The files the workspace lists: the default extensions, then the configuration's own, then all.
+fn workspace_extensions() {
+    let directory = check::scratch("reducer-extensions");
+    let home = check::scratch("reducer-extensions-config");
+    for name in ["a.strudel", "B.STR", "c.js", "d.mjs", "e.tidal", "notes.txt", "orpheo.toml", "Makefile"] {
+        check::write(directory, name, if name == "orpheo.toml" { "" } else { "x\n" });
+    }
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    model.config_path.append(str(home, "/config.toml")[..]);
+    begin(directory[..], model, host);
+    fn names() -> u8[>..] {
+        var out: u8[>..] = [];
+        for f in model.files { format(out, f.name[..], " "); }
+        return out;
+    }
+    assert(names()[..] == "B.STR a.strudel c.js ");
+    check::write(directory, "orpheo.toml", "[workspace]\nextensions = [\".tidal\", \".strudel\"]\n");
+    orpheo::config_poll(model, host);
+    assert(names()[..] == "a.strudel e.tidal ");
+    // A new file named without an extension gets the first one.
+    check::press(model, host, check::ctrl('n'));
+    check::type_text(model, host, "beat\n");
+    assert(file_exists(str(directory, "/beat.tidal")) && orpheo::open_name(model) == "beat.tidal");
+    check::write(directory, "orpheo.toml", "[workspace]\nall = true\n");
+    orpheo::config_poll(model, host);
+    assert(names()[..] == "B.STR Makefile a.strudel beat.tidal c.js d.mjs e.tidal notes.txt ");
+    check::write(directory, "orpheo.toml", "[workspace]\nextensions = [\"strudel\"]\nsize = 1\n");
+    orpheo::config_poll(model, host);
+    assert(check::log_has(model, "orpheo.toml:2: an extension is a string such as"));
+    assert(check::log_has(model, "orpheo.toml:3: unknown workspace setting 'size'"));
+    assert(names()[..] == "B.STR a.strudel c.js ");
+}
+
+// The configuration files, edited in Orpheo: no engine, save applies, mistakes marked on their lines.
+fn config_editing() {
+    let directory = check::scratch("reducer-config-edit");
+    // The folder the save makes, from an earlier run, emptied first.
+    delete_file(".artifacts/unit/reducer-config-edit-home/orpheo/config.toml");
+    let home = check::scratch("reducer-config-edit-home");
+    check::write(directory, "a.strudel", "$: s(\"bd\")\n");
+    var code = orpheo::CodeBuffer { .. };
+    var code2 = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    model.editors.push(&code2);
+    let user = str(home, "/orpheo/config.toml");
+    model.config_path.append(user[..]);
+    begin(directory[..], model, host);
+    // F6 opens the user's file, not there yet: it starts from the defaults, unsaved, and is written only on save.
+    check::press(model, host, check::function(6));
+    assert(orpheo::editing_config(model) && orpheo::open_name(model) == "config.toml" && model.level == orpheo::Level.File);
+    assert(model.sessions[model.current].dirty && !file_exists(user[..]));
+    assert(check::has(check::text(model)[..], "[workspace]"));
+    // Nothing in it is played.
+    check::press(model, host, check::key(loon_terminal::KeyCode.Enter, 0, true));
+    assert(check::log_has(model, "config.toml is a configuration file, not patterns"));
+    assert(model.sessions[model.current].status == orpheo::EngineStatus.Stopped);
+    // Save writes it, creating its folder, and applies it; its mistakes go on their lines.
+    loon::code_load(orpheo::current_code(model), "[workspace]\nall = true\n\n[colour]\nx = 1\n");
+    check::press(model, host, check::ctrl('s'));
+    assert(file_exists(user[..]) && !model.sessions[model.current].dirty && model.config.workspace_all);
+    let s = model.sessions[model.current];
+    assert(s.problems.len == 1 && s.problems[0].line == 4 && check::has(s.problems[0].text[..], "colour"));
+    let screen = check::screen(model, 100, 24);
+    assert(check::has(screen[..], "◂ unknown") && check::has(screen[..], "save and apply") && !check::has(screen[..], "eval"));
+    assert(check::has(screen[..], "configuration file · no engine") && !check::has(screen[..], "engine none"));
+    // Fixed and saved again, the mark goes.
+    loon::code_load(orpheo::current_code(model), "[workspace]\nall = true\n");
+    check::press(model, host, check::ctrl('s'));
+    assert(model.sessions[model.current].problems.len == 0);
+    // F6 again: the workspace's orpheo.toml, then back to the open config.toml.
+    check::press(model, host, check::function(6));
+    assert(orpheo::open_name(model) == "orpheo.toml" && model.sessions.len == 2);
+    assert(check::has(check::text(model)[..], "[workspace]"));
+    check::press(model, host, check::function(6));
+    assert(orpheo::open_name(model) == "config.toml" && model.sessions.len == 2);
+    // A pattern file still opens as one; its engine starts.
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    assert(model.level == orpheo::Level.Workspace);
+    open_tile(model, host, 0);
+    assert(!orpheo::editing_config(model) && orpheo::open_name(model) == "a.strudel"
+           && model.sessions[model.current].status == orpheo::EngineStatus.Running);
+}
+
 fn main() {
     starts_and_opens();
+    workspace_extensions();
+    config_editing();
     syntax_tokens();
     code_editor();
     edits_evaluate_and_save();

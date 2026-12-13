@@ -24,11 +24,11 @@ fn detail_token_patch(theme: const Theme&, kind: TokenKind) -> loon::StylePatch 
 fn detail_fg(theme: const Theme&, hex: u32) -> loon::StylePatch { return loon::StylePatch { fg: loon::ColorChange.Set { color(hex) }, .. }; }
 
 // The gutter mark of 1-based line `line`, if any.
-fn detail_code_mark(model: const Model&, session: i64, line: i64, error_line: i64) -> loon::CodeMark, bool {
+fn detail_code_mark(model: const Model&, session: i64, line: i64, error_line: i64, problem: bool) -> loon::CodeMark, bool {
     let theme = model.theme;
     let s = model.sessions[session];
     let index = line - 1;
-    if error_line == line {
+    if error_line == line || problem {
         return loon::CodeMark { line: index, glyph: "E", style: loon::StylePatch { fg: loon::ColorChange.Set { color(theme.keyword) },
                                                                                    bold: loon::Toggle.On, .. } }, true;
     }
@@ -89,6 +89,9 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
     for line in first { lex_skip(state, loon::code_line(editor, line)); }
     let sounding = s.frame.running && s.status == EngineStatus.Running;
     let error_line = error_line_now(model, session);
+    // A configuration file's problems, on the lines they follow now.
+    var problem_lines: i64[..MAX_PROBLEMS] = [];
+    for i in s.problems.len { problem_lines.push(problem_line_now(model, session, i)); }
     for line in first..end {
         let content = loon::code_line(editor, line);
         tokens.clear();
@@ -100,20 +103,40 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
                 spans.push(loon::CodeSpan { line, r.start, min(r.end as i64, content.len), sounding_patch(theme) });
             }
         }
-        let mark, has_mark = detail_code_mark(model, session, line + 1, error_line);
+        var problem = false;
+        for p in problem_lines { if p == line + 1 { problem = true; } }
+        let mark, has_mark = detail_code_mark(model, session, line + 1, error_line, problem);
         if has_mark { marks.push(mark); }
     }
     loon::code_draw(frame, area, editor, options, spans[..], marks[..], model.now);
-    // The error's message after the end of its line, where there is room.
-    if error_line > 0 && s.error_text.len > 0 && error_line - 1 >= first && error_line - 1 < end && !editor.wrap {
-        let line = error_line - 1;
+    // Under the pattern's lines, why there is nothing else to see for it, when the automatic layout has nothing more.
+    if range_first > 0 && body.height - area.height >= 3 {
+        var note: u8[>..] = [];
+        pattern_view_note(model, note);
+        if note.len > 0 {
+            var rest = body;
+            rest.y = area.y + area.height + 1;
+            rest.height = body.height - area.height - 1;
+            put_wrapped(frame, rest, 0, note[..], style_dim(theme), 2);
+        }
+    }
+    // The error's message after the end of its line, where there is room; a configuration file's problems the same way.
+    if error_line > 0 && s.error_text.len > 0 { detail_line_message(model, frame, editor, first, end, error_line, s.error_text[..]); }
+    for i in problem_lines.len { detail_line_message(model, frame, editor, first, end, problem_lines[i], s.problems[i].text[..]); }
+}
+
+fn detail_line_message(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64,
+                       at_line: i64, text: const u8[:]) {
+    let theme = model.theme;
+    if at_line - 1 >= first && at_line - 1 < end && !editor.wrap {
+        let line = at_line - 1;
         let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
         let view = editor.view;
         let x = view.x + width - editor.scroll_x + 2;
         let y = view.y + (line - editor.scroll_line);
         if x < view.x + view.width - 4 && y >= view.y && y < view.y + view.height {
             var message: u8[>..] = [];
-            format(message, "◂ ", s.error_text[..]);
+            format(message, "◂ ", text);
             loon::text(frame, view, x as i32, y as i32, message[..], style_keyword(theme));
         }
     }

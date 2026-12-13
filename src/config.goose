@@ -53,7 +53,30 @@ struct TraitRule {
     hide: u64      = 0,
 }
 
+// A file extension the workspace lists, with its dot (`.strudel`).
+struct Extension { text: u8[..16] = [] }
+
+let MAX_EXTENSIONS = 16;
+
+// The extensions the workspace lists by default: what Strudel users save their patterns as. `.strudel` is the
+// language's own; `.str` is the short form some editor plugins use; `.js` is how many keep Strudel code to get
+// JavaScript highlighting. Left out: `.mjs` (JavaScript modules: code, not patterns) and `.tidal` (Tidal Cycles,
+// which no engine of Orpheo's plays).
+let DEFAULT_EXTENSIONS = [".strudel", ".str", ".js"];
+
+// The text a new orpheo.toml starts from when it is edited in Orpheo.
+let WORKSPACE_CONFIG_START = "# This workspace's settings for Orpheo. They are read after your config.toml and change only what\n# they set. orpheo --print-config writes every setting, with its default.\n\n[workspace]\n# extensions = [\".strudel\", \".str\", \".js\"]\n";
+
 struct Config {
+    // The key bindings, when the configuration has a [keys] table (`keys_set`); the built-in ones otherwise. `rebound`
+    // has the bit of each action (by its index in `ACTIONS`) the configuration bound.
+    keys:     Binding[..MAX_BINDINGS] = [],
+    keys_set: bool                    = false,
+    rebound:  u64                     = 0,
+    // The extensions the workspace lists (`[workspace] extensions`); empty for `DEFAULT_EXTENSIONS`. With
+    // `workspace_all`, every visible file is listed.
+    extensions:    Extension[..MAX_EXTENSIONS] = [],
+    workspace_all: bool                        = false,
     // The user's layouts, in file order. One with the id and level of a preset replaces it.
     layouts: Layout[..MAX_USER_LAYOUTS] = [],
     // The id of the layout each level starts in; empty for the level's first.
@@ -64,6 +87,46 @@ struct Config {
     rules:           TraitRule[..MAX_RULES]              = [],
     // The colours; the profile is the terminal's, set when the theme is applied (`config_theme`).
     theme: Theme = Theme { .. },
+}
+
+// True when the workspace lists a file of this name: by its extension, compared without case.
+fn config_lists(config: const Config&, name: const u8[:]) -> bool {
+    if config.workspace_all { return true; }
+    if config.extensions.len == 0 {
+        for e in DEFAULT_EXTENSIONS { if detail_ends_folded(name, e) { return true; } }
+        return false;
+    }
+    for e in config.extensions { if detail_ends_folded(name, e.text[..]) { return true; } }
+    return false;
+}
+
+// The extension a new file without one gets.
+fn config_default_extension(config: const Config&) -> const u8[:] {
+    return if config.extensions.len > 0 { config.extensions[0].text[..] } else { DEFAULT_EXTENSIONS[0] };
+}
+
+fn detail_ends_folded(name: const u8[:], ending: const u8[:]) -> bool {
+    if ending.len == 0 || name.len <= ending.len { return false; }
+    let tail = name[name.len - ending.len..];
+    for i in ending.len {
+        let a = tail[i];
+        let b = ending[i];
+        let la = if a >= 'A' && a <= 'Z' { a + 32 } else { a };
+        let lb = if b >= 'A' && b <= 'Z' { b + 32 } else { b };
+        if la != lb { return false; }
+    }
+    return true;
+}
+
+fn config_bindings(config: const Config&) -> const Binding[:] {
+    return if config.keys_set { config.keys[..] } else { BINDINGS[..] };
+}
+
+fn config_set_start(config: Config&, level: Level, id: const u8[:]) {
+    var out: u8[..24] = [];
+    out.append(id[..min(id.len, 24)]);
+    match level { Workspace => { config.start_workspace = out; }, File => { config.start_file = out; },
+                  Pattern => { config.start_pattern = out; } }
 }
 
 fn config_start(config: const Config&, level: Level) -> const u8[:] {
@@ -212,8 +275,10 @@ fn config_read(config: Config&, input: const u8[:], file: const u8[:], notes: u8
             }
         } else if key == "theme" {
             if expect(top, toml::Kind.Table, "theme") { detail_read_theme(config, doc, top, notes, file); }
+        } else if key == "workspace" {
+            if expect(top, toml::Kind.Table, "workspace") { detail_read_workspace(config, doc, top, notes, file); }
         } else if key == "keys" {
-            note(top, "key bindings cannot be configured yet; [keys] is ignored");
+            if expect(top, toml::Kind.Table, "keys") { detail_read_keys(config, doc, top, notes, file); }
         } else {
             unknown(top, "setting");
         }
@@ -231,6 +296,100 @@ fn detail_level_named(name: const u8[:]) -> Level, bool {
     if name == "file" { return Level.File, true; }
     if name == "pattern" { return Level.Pattern, true; }
     return Level.File, false;
+}
+
+// [keys]: action = "Key" or ["Key", ...], replacing the action's keys; [] leaves it with none.
+fn detail_read_keys(config: Config&, doc: const toml::Document&, table: i64, notes: u8[>..]&, file: const u8[:]) {
+    if !config.keys_set {
+        default_bindings(config.keys);
+        config.keys_set = true;
+    }
+    var c = doc.values[table].first;
+    while c >= 0 {
+        let name = toml::key_of(doc, c);
+        var action = -1;
+        for i in ACTIONS.len { if ACTIONS[i].name == name { action = i; } }
+        if action < 0 {
+            var message: u8[>..] = [];
+            format(message, "unknown action '", name, "' is ignored (orpheo --print-config lists them)");
+            detail_note(notes, file, doc, c, message[..]);
+            c = doc.values[c].next;
+            continue;
+        }
+        var keys: Binding[..16] = [];
+        var ok = true;
+        fn take(at: i64) {
+            if doc.values[at].kind != toml::Kind.String {
+                detail_note(notes, file, doc, at, "a key is a string such as \"Ctrl+S\"");
+                ok = false;
+                return;
+            }
+            var b = Binding { command: Command.None, code: loon_terminal::KeyCode.Character, line: doc.values[at].line };
+            let problem = parse_key(toml::string_of(doc, at), b);
+            if problem.len > 0 {
+                var message: u8[>..] = [];
+                format(message, "'", toml::string_of(doc, at), "': ", problem);
+                detail_note(notes, file, doc, at, message[..]);
+                ok = false;
+                return;
+            }
+            if keys.len < 16 { keys.push(b); }
+        }
+        if doc.values[c].kind == toml::Kind.Array {
+            var e = doc.values[c].first;
+            while e >= 0 {
+                take(e);
+                e = doc.values[e].next;
+            }
+        } else {
+            take(c);
+        }
+        if ok {
+            bind_action(config.keys, ACTIONS[action], keys[..], doc.values[c].line, notes, file);
+            config.rebound |= (1 as u64) << action as u64;
+        } else {
+            var message: u8[>..] = [];
+            format(message, name, " keeps its keys");
+            detail_note(notes, file, doc, c, message[..]);
+        }
+        c = doc.values[c].next;
+    }
+}
+
+fn detail_read_workspace(config: Config&, doc: const toml::Document&, table: i64, notes: u8[>..]&, file: const u8[:]) {
+    var c = doc.values[table].first;
+    while c >= 0 {
+        let key = toml::key_of(doc, c);
+        if key == "all" {
+            if doc.values[c].kind == toml::Kind.Boolean { config.workspace_all = doc.values[c].boolean; }
+            else { detail_note(notes, file, doc, c, "all is true or false; it is ignored"); }
+        } else if key == "extensions" {
+            var list: Extension[..MAX_EXTENSIONS] = [];
+            var ok = doc.values[c].kind == toml::Kind.Array && doc.values[c].count > 0;
+            var e = if ok { doc.values[c].first } else { -1 };
+            while e >= 0 {
+                let text = toml::string_of(doc, e);
+                if doc.values[e].kind != toml::Kind.String || text.len < 2 || text.len > 16 || text[0] != '.' {
+                    detail_note(notes, file, doc, e, "an extension is a string such as \".strudel\", with its dot; it is left out");
+                } else if list.len < MAX_EXTENSIONS {
+                    var x = Extension { .. };
+                    x.text.append(text);
+                    list.push(x);
+                }
+                e = doc.values[e].next;
+            }
+            if !ok || list.len == 0 {
+                detail_note(notes, file, doc, c, "extensions is a list of at least one extension, such as [\".strudel\", \".js\"]; the defaults stay");
+            } else {
+                config.extensions = list;
+            }
+        } else {
+            var message: u8[>..] = [];
+            format(message, "unknown workspace setting '", key, "' is ignored (it takes extensions and all)");
+            detail_note(notes, file, doc, c, message[..]);
+        }
+        c = doc.values[c].next;
+    }
 }
 
 fn detail_read_start(config: Config&, doc: const toml::Document&, table: i64, notes: u8[>..]&, file: const u8[:]) {
@@ -587,9 +746,11 @@ fn config_print(out: u8[>..]&) {
         "#   %APPDATA%\\orpheo\\config.toml\n",
         "#   $HOME/Library/Application Support/orpheo/config.toml (when that folder exists)\n",
         "#   $HOME/.config/orpheo/config.toml\n",
-        "# then `orpheo.toml` in the workspace folder, whose settings override it. Ctrl+R reads both again; Orpheo also\n",
-        "# reads them again when they change. Anything left out keeps the value below, and a mistake is reported in the\n",
-        "# log with its file and line, never stopping Orpheo.\n",
+        "# then `layouts.toml` next to it (written by the layout mode, F4: its layouts and start layouts replace this\n",
+        "# file's), then `orpheo.toml` in the workspace folder, whose settings override both. Ctrl+R reads them all\n",
+        "# again; Orpheo also reads them again when they change. F6 edits this file and the workspace's in Orpheo.\n",
+        "# Anything left out keeps the value below, and a mistake is reported in the log with its file and line, never\n",
+        "# stopping Orpheo.\n",
         "#\n",
         "# This file is the built-in configuration, written by `orpheo --print-config`.\n\n");
     format(out,
@@ -634,9 +795,34 @@ fn config_print(out: u8[>..]&) {
         "# when = \"pitched\"\n",
         "# show = [\"spectrogram\"]\n",
         "# hide = [\"events-table\"]\n\n",
-        "# Key bindings cannot be configured yet.\n\n",
-        "# Colours, as \"#rrggbb\". Terminals with fewer colours get the nearest they have.\n",
-        "[theme]\n");
+        "# The files the workspace lists, by extension (compared without case). A new file named without one gets the\n",
+        "# first. all = true lists every visible file. Hidden files, folders and orpheo.toml are never listed.\n",
+        "[workspace]\n",
+        "extensions = [\".strudel\", \".str\", \".js\"]\n",
+        "all = false\n\n");
+    format(out,
+        "# Keys, by action: a key or a list of keys, such as \"Ctrl+S\", \"Alt+Enter\", \"Shift+Tab\", \"F5\", \"Ctrl+.\" or\n",
+        "# \"m\". An action listed here loses its other keys; [] leaves it with none. Keys of actions that work while\n",
+        "# typing need Ctrl, Alt or a function key; a plain key of an action outside the editor works only outside it.\n",
+        "# Alt+1 to Alt+9 (mute that pattern) and the editor's own keys (Ctrl+Z, Ctrl+C, arrows, ...) are fixed.\n",
+        "[keys]\n");
+    for action in ACTIONS {
+        format(out, action.name, " = [");
+        var first = true;
+        for b in BINDINGS {
+            if b.command != action.command { continue; }
+            if !first { out.append(", "); }
+            var name: u8[>..] = [];
+            key_name(b, name);
+            toml::write_string(out, name[..]);
+            first = false;
+        }
+        format(out, "]");
+        out.append("    # ");
+        out.append(action.about);
+        out.push('\n');
+    }
+    format(out, "\n# Colours, as \"#rrggbb\". Terminals with fewer colours get the nearest they have.\n", "[theme]\n");
     var theme = Theme { .. };
     for i in detail_THEME_KEYS.len {
         format(out, detail_THEME_KEYS[i], " = ");

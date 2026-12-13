@@ -78,12 +78,36 @@ fn round_trip() {
     assert(config.panels.len == 0 && config.rules.len == 0);
     // Printing what was read gives the same file.
     assert(has(text[..], "[start]\nworkspace = \"mission\"\nfile = \"deck\"\npattern = \"automatic\"\n"));
-    assert(has(text[..], "# Key bindings cannot be configured yet."));
+    // The keys printed read back as the built-in bindings, in their order.
+    assert(has(text[..], "[keys]\nevaluate = [\"Ctrl+Enter\", \"Alt+Enter\", \"Ctrl+J\"]    # evaluate"));
+    assert(has(text[..], "mute = [\"m\", \"Alt+M\"]"));
+    let keys = orpheo::config_bindings(config);
+    var same = 0;
+    for b in orpheo::BINDINGS {
+        for k in keys {
+            if k.command == b.command && k.code == b.code && k.scalar == b.scalar && k.number == b.number
+               && k.control == b.control && k.alt == b.alt && k.shift == b.shift && k.context == b.context { same += 1; break; }
+        }
+    }
+    assert(keys.len == orpheo::BINDINGS.len && same == keys.len);
 }
+
+// The README's second example: other extensions, and a key.
+let EXAMPLE_KEYS = str(
+    "# List Tidal files too, and evaluate with Ctrl+E.\n",
+    "[workspace]\n",
+    "extensions = [\".strudel\", \".tidal\"]\n",
+    "\n",
+    "[keys]\n",
+    "evaluate = [\"Ctrl+E\", \"Alt+Enter\"]\n");
 
 fn example() {
     var config = orpheo::Config { .. };
     var notes: u8[>..] = [];
+    assert(orpheo::config_read(config, EXAMPLE_KEYS[..], "config.toml", notes) && notes.len == 0);
+    assert(orpheo::config_lists(config, "a.TIDAL") && !orpheo::config_lists(config, "a.js"));
+    assert(orpheo::config_default_extension(config) == ".strudel");
+    config = orpheo::Config { .. };
     assert(orpheo::config_read(config, EXAMPLE[..], "config.toml", notes));
     if notes.len > 0 { print(notes[..]); }
     assert(notes.len == 0);
@@ -180,7 +204,8 @@ fn mistakes() {
     expect("25: a colour is a string \"#rrggbb\"; it is ignored");
     expect("26: signal is an array of 2 to 7 colours");
     expect("27: unknown theme colour 'glow' is ignored");
-    expect("28: key bindings cannot be configured yet");
+    expect("29: 'C-q': unknown key name");
+    expect("29: quit keeps its keys");
     // What was right is kept: layout a with the log alone.
     assert(orpheo::config_layout_count(config, orpheo::Level.File) == orpheo::level_layout_count(orpheo::Level.File) + 1);
     let a = orpheo::config_layout(config, orpheo::Level.File, orpheo::config_layout_index(config, orpheo::Level.File, "a"));
@@ -293,8 +318,107 @@ fn in_use() {
     assert(model.log.len == entries);
 }
 
+fn key_of(text: const u8[:]) -> orpheo::Binding, const u8[:] {
+    var b = orpheo::Binding { command: orpheo::Command.None, code: loon_terminal::KeyCode.Character };
+    let problem = orpheo::parse_key(text, b);
+    return b, problem;
+}
+
+fn press(code: loon_terminal::KeyCode, scalar: i64 = 0, control: bool = false, alt: bool = false, shift: bool = false,
+         number: i32 = 0) -> loon_terminal::Key {
+    return loon_terminal::Key { code, scalar, number, loon_terminal::Modifiers { shift, alt, control, false } };
+}
+
+// [keys]: key names, actions, conflicts with their lines, and the hint line.
+fn keys() {
+    var b, problem = key_of("Ctrl+S");
+    assert(problem.len == 0 && b.control && b.code == loon_terminal::KeyCode.Character && b.scalar == 's');
+    b, problem = key_of("ctrl+shift+enter");
+    assert(problem.len == 0 && b.control && b.shift && b.code == loon_terminal::KeyCode.Enter);
+    b, problem = key_of("Ctrl++");
+    assert(problem.len == 0 && b.control && b.scalar == '+');
+    b, problem = key_of("F12");
+    assert(problem.len == 0 && b.code == loon_terminal::KeyCode.Function && b.number == 12);
+    b, problem = key_of("Alt+PgDn");
+    assert(problem.len == 0 && b.alt && b.code == loon_terminal::KeyCode.PageDown);
+    for bad in ["", "Hyper+S", "F13", "Ctrl+Banana", "Shift+m", "Ctrl+"] {
+        b, problem = key_of(bad);
+        assert(problem.len > 0);
+    }
+    for name in ["Ctrl+Enter", "Alt+M", "F5", "Shift+Tab", "Ctrl+.", "m", "Space", "Left"] {
+        b, problem = key_of(name);
+        var back: u8[>..] = [];
+        orpheo::key_name(b, back);
+        assert(problem.len == 0 && back[..] == name);
+    }
+
+    var config = orpheo::Config { .. };
+    var notes: u8[>..] = [];
+    let text = str("[keys]\n",
+                   "evaluate = \"Ctrl+E\"\n",               // 2
+                   "save = [\"Ctrl+W\", \"F9\"]\n",           // 3
+                   "hush = \"Ctrl+W\"\n",                   // 4: taken from save
+                   "find = \"F3\"\n",                       // 5: F3 was next-layout
+                   "quit = \"q\"\n",                        // 6: plain key for an action that works while typing
+                   "mute = [\"x\", \"Alt+X\"]\n",             // 7
+                   "solo = \"Ctrl+Nope\"\n",                // 8: unknown key, solo keeps its keys
+                   "dance = \"F11\"\n",                     // 9
+                   "tempo = []\n",                          // 10
+                   "new-file = \"Ctrl+Z\"\n");               // 11: the editor's undo
+    assert(orpheo::config_read(config, text[..], "config.toml", notes));
+    assert(has(notes[..], "config.toml:4: Ctrl+W is also save (line 3); it is hush now\n"));
+    assert(has(notes[..], "config.toml:5: F3 was next-layout by default; it is find now\n"));
+    assert(has(notes[..], "config.toml:6: q cannot be quit: it works while typing"));
+    assert(has(notes[..], "config.toml:8: 'Ctrl+Nope': unknown key name"));
+    assert(has(notes[..], "config.toml:8: solo keeps its keys"));
+    assert(has(notes[..], "config.toml:9: unknown action 'dance'"));
+    assert(has(notes[..], "config.toml:10: tempo has no key now"));
+    assert(has(notes[..], "config.toml:11: Ctrl+Z is the editor's own key"));
+    let bindings = orpheo::config_bindings(config);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 'e', true), true) == orpheo::Command.Evaluate);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Enter, 0, true), true) == orpheo::Command.None);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 'w', true)) == orpheo::Command.Hush);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Function, 0, false, false, false, 9)) == orpheo::Command.Save);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Function, 0, false, false, false, 3)) == orpheo::Command.Find);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 'q', true)) == orpheo::Command.None);
+    // A plain key of an action outside the editor works only outside it; with Alt everywhere.
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 'x'), false) == orpheo::Command.Mute);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 'x'), true) == orpheo::Command.None);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 'x', false, true), true) == orpheo::Command.Mute);
+    assert(orpheo::command_in(bindings, press(loon_terminal::KeyCode.Character, 's'), false) == orpheo::Command.Solo);
+    // A workspace file binds over the user's.
+    notes.clear();
+    assert(orpheo::config_read(config, "[keys]\nevaluate = \"F8\"\n", "orpheo.toml", notes) && notes.len == 0);
+    assert(orpheo::command_in(orpheo::config_bindings(config), press(loon_terminal::KeyCode.Character, 'e', true), true)
+           == orpheo::Command.None);
+
+    // In use: the hint line names the user's keys, and the keys work.
+    let home = check::scratch("config-keys-user");
+    let user = str(home[..], "/config.toml");
+    let workspace = check::scratch("config-keys");
+    check::write(workspace[..], "a.strudel", PATTERNS);
+    assert(write_file(user[..], "[keys]\nevaluate = \"Ctrl+E\"\nmute = [\"x\", \"Alt+X\"]\nsave = \"F9\"\n"));
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    model.config_path.append(user[..]);
+    orpheo::start(model, workspace[..], orpheo::null_caps());
+    orpheo::settle(model, host);
+    model.selected = 0;
+    check::press(model, host, check::enter());
+    assert(model.level == orpheo::Level.File && orpheo::editing(model));
+    assert(shows(model, "C-e eval") && shows(model, "F9 save") && shows(model, "A-x mute") && !shows(model, "C-Enter"));
+    check::press(model, host, check::escape());
+    assert(shows(model, "X mute"));
+    check::press(model, host, check::char('x'));
+    assert(check::log_has(model, "mute"));
+}
+
 fn main() {
     round_trip();
+    keys();
     example();
     mistakes();
     layers();

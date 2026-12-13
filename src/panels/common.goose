@@ -33,6 +33,38 @@ fn panel_note(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, text: 
     put(frame, body, body.height / 2, text, style_dim(theme), max(0, (body.width - width) / 2));
 }
 
+// `text` in `body` from row `row` and column `column`, broken between words to the body's width.
+fn put_wrapped(frame: loon::Frame&, body: loon::Rect, row: i64, text: const u8[:], style: loon::Style, column: i64 = 0) {
+    if row >= body.height || column >= body.width { return; }
+    let area = loon::Rect { body.x + column as i32, body.y + row as i32, body.width - column as i32, body.height - row as i32 };
+    loon::paragraph(frame, area, text, loon::Paragraph { style: style, wrap: loon::Wrap.WordTrim, .. });
+}
+
+// `text` cut to `width` cells, ending in "…" when it was cut, at a character boundary.
+// WORKAROUND (Loon): Loon's text and paragraph clip at the area's edge with no ellipsis, so a cut line looks whole;
+// Orpheo cuts it itself.
+fn fit_text(text: const u8[:], width: i64) -> u8[>..] {
+    var out: u8[>..] = [];
+    if width <= 0 { return out; }
+    if loon::text_width(text) <= width {
+        out.append(text);
+        return out;
+    }
+    var end = 0;
+    var next = 0;
+    while next < text.len {
+        next += 1;
+        while next < text.len && (text[next] & 0xc0) == 0x80 { next += 1; }
+        if loon::text_width(text[..next]) > width - 1 { break; }
+        end = next;
+    }
+    out.append(text[..end]);
+    // No space before the ellipsis.
+    while out.len > 0 && out[out.len - 1] == ' ' { out.resize(out.len - 1); }
+    out.append("…");
+    return out;
+}
+
 // The session a panel shows: the selected file's at the Workspace level, the current one otherwise.
 fn panel_session(model: const Model&) -> i64 {
     if model.level == Level.Workspace {

@@ -50,6 +50,13 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
         Save s => {
             var text: u8[>..] = [];
             session_text(model, s.session, text);
+            if model.sessions[s.session].part >= 0 {
+                let path = config_file_path(model, model.sessions[s.session].part);
+                detail_make_parents(path[..]);
+                let written = write_file_atomic(path[..], text[..]);
+                update(model, Msg.Saved { s.session, written }, if written { "" } else { "the file could not be written" });
+                return;
+            }
             let ok, problem = save_pattern(model.workspace[..], model.sessions[s.session].name[..], text[..]);
             update(model, Msg.Saved { s.session, ok }, problem);
         },
@@ -62,12 +69,23 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
             var text: u8[>..] = [];
             text.append(model.effect_text[w.at..w.at + w.len]);
             let path = layouts_path(model);
-            // The folder and any folder above it that is missing.
-            for i in 1..path.len - LAYOUTS_FILE.len {
-                if path[i] == '/' || path[i] == '\\' { make_dir(path[..i]); }
-            }
+            detail_make_parents(path[..]);
             let ok = write_file_atomic(path[..], text[..]);
             update(model, Msg.LayoutsWritten { ok }, path[..]);
+        },
+        OpenConfig o => {
+            let path = config_file_path(model, o.part);
+            var text: u8[>..] = [];
+            let found = file_exists(path[..]);
+            if found && !read_file(path[..], text) {
+                update(model, Msg.ConfigOpened { o.part, false, true }, "the file could not be read");
+                return;
+            }
+            if !found {
+                if o.part == 0 { config_print(text); }
+                else { text.append(WORKSPACE_CONFIG_START); }
+            }
+            update(model, Msg.ConfigOpened { o.part, true, found }, text[..]);
         },
         Engine e => {
             var text: u8[>..] = [];
@@ -79,6 +97,15 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
             detail_deliver(model, host);
         },
         Quit => { model.quit = true; },
+    }
+}
+
+// Makes the folder of `path`, and any folder above it, where missing.
+fn detail_make_parents(path: const u8[:]) {
+    var end = path.len;
+    while end > 0 && path[end - 1] != '/' && path[end - 1] != '\\' { end -= 1; }
+    for i in 1..end {
+        if path[i] == '/' || path[i] == '\\' { make_dir(path[..i]); }
     }
 }
 

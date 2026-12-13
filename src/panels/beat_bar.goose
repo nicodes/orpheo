@@ -28,7 +28,13 @@ fn panel_beat_bar(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     if body.height >= 3 {
         var text: u8[>..] = [];
         if running { format(text, "beat ", lit / SUBDIVISIONS + 1, " of ", BEATS, " · ", (phase * 100.0) as! i64, "%"); }
-        else { text.append("stopped"); }
+        else if s.status == EngineStatus.Running {
+            // The engine is up but its clock is not going: nothing was evaluated yet, or it was hushed.
+            format(text, "not playing · ", command_key(config_bindings(model.config), Command.Evaluate)[..], " plays the code");
+        } else {
+            format(text, "engine ", status_name(s.status), " · ", command_key(config_bindings(model.config), Command.ToggleEngine)[..],
+                   " starts it");
+        }
         put(frame, body, body.height - 1, text[..], style_dim(theme));
     }
 }

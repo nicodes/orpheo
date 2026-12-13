@@ -116,7 +116,9 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
     // The engine of what is shown, at the right; then the layout shown (which F3 cycles), only where both fit.
     var right: u8[>..] = [];
     let i = panel_session(model);
-    if i >= 0 {
+    if i >= 0 && model.sessions[i].part >= 0 {
+        right.append("configuration file · no engine ");
+    } else if i >= 0 {
         let s = model.sessions[i];
         format(right, "engine ", s.caps.name[..], ": ", status_name(s.status));
         if s.status == EngineStatus.Running { right.append(if s.frame.running { ", playing" } else { ", silent" }); }
@@ -144,18 +146,23 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             let typing = editing(model);
             let bit = level_bit(model.level);
             var x = area.x + 1;
+            let config = editing_config(model) && model.level != Level.Workspace;
             for help in KEY_HELP {
                 if (help.levels & bit) == 0 { continue; }
+                if config && (engine_command(help.command) || (help.command == Command.ZoomIn && model.level == Level.File)) { continue; }
                 if help.context == KeyContext.Editing && !typing { continue; }
                 if help.context == KeyContext.Browsing && typing { continue; }
                 let greyed = help.command == Command.Tempo && has_open_file(model) && !model.sessions[model.current].caps.tempo;
+                // The user's keys when the configuration bound the command; no hint when it left it none.
+                let keys = hint_keys(config_bindings(model.config), model.config.rebound, help);
+                if keys.len == 0 { continue; }
                 var label: u8[>..] = [];
-                label.append(help.label);
+                label.append(if config && help.command == Command.Save { "save and apply" } else { help.label });
                 // A hint is shown whole or not at all; a later, shorter one may still fit.
-                let width = (loon::text_width(help.keys) + 1 + loon::text_width(label[..])) as i32;
+                let width = (loon::text_width(keys[..]) + 1 + loon::text_width(label[..])) as i32;
                 if x + width > area.x + area.width - 1 { continue; }
-                loon::text(frame, area, x, area.y, help.keys, if greyed { style_dim(theme) } else { style_accent(theme) });
-                x += loon::text_width(help.keys) as i32 + 1;
+                loon::text(frame, area, x, area.y, keys[..], if greyed { style_dim(theme) } else { style_accent(theme) });
+                x += loon::text_width(keys[..]) as i32 + 1;
                 loon::text(frame, area, x, area.y, label[..], style_dim(theme));
                 x += loon::text_width(label[..]) as i32 + 2;
             }
@@ -191,8 +198,8 @@ fn detail_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
 
 // The layout mode's keys, as many as fit, most used first.
 let detail_ARRANGE_HINTS = [
-    "←↑↓→", "select", "Enter", "panel", "r/b", "split right/below", "+/-", "size", "d", "remove", "S-←→", "swap",
-    "m", "move", "f", "fixed", "a", "outer", "h/p", "hide/pin", "u", "undo", "s", "save", "Esc", "done",
+    "←↑↓→", "select", "Enter", "panel", "r/b", "split right/below", "+/-", "size", "d", "remove", "s", "save",
+    "t", "start here", "u", "undo", "h/p", "hide/pin", "S-←→", "swap", "m", "move", "f", "fixed", "a", "outer", "Esc", "done",
 ];
 
 fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
@@ -205,7 +212,8 @@ fn detail_arrange_hints(model: const Model&, frame: loon::Frame&, area: loon::Re
     var i = 0;
     while i + 1 < n - 2 {
         let keys = detail_ARRANGE_HINTS[i];
-        let label = detail_ARRANGE_HINTS[i + 1];
+        // Hiding and pinning are for one pattern: the hint says so at the other levels, where d removes a panel.
+        let label = if keys == "h/p" && model.level != Level.Pattern { "hide/pin: Pattern level" } else { detail_ARRANGE_HINTS[i + 1] };
         let width = (loon::text_width(keys) + 1 + loon::text_width(label)) as i32;
         if x + width <= right - 1 {
             loon::text(frame, area, x, area.y, keys, style_accent(theme));

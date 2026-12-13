@@ -21,6 +21,8 @@ let MAX_EDITORS = 8;
 // Decoration groups in an editor.
 let FLASH_DECORATION: i32 = 1;
 let ERROR_DECORATION: i32 = 2;
+// A configuration file's problems: one group each, from this one up, so each follows its own line through edits.
+let PROBLEM_DECORATION: i32 = 10;
 let FLASH_MS = 350;
 
 // How the editor behaves for a session: the dialect's comment prefix, the theme's colours, and the search in progress.
@@ -141,6 +143,32 @@ fn attach_editor(model: Model&, session: i64) {
     loon::code_set_caret(editor, s.caret);
     // An error mark outlives the editor change.
     if s.error_line > 0 { detail_mark_error(model, session); }
+    if s.problems.len > 0 { mark_problems(model, session); }
+}
+
+// Marks the lines of a configuration session's problems in its editor.
+fn mark_problems(model: Model&, session: i64) {
+    let s = model.sessions[session];
+    if s.editor < 0 { return; }
+    let editor .= model.editors[s.editor];
+    for i in MAX_PROBLEMS { loon::code_clear_decorations(editor, PROBLEM_DECORATION + i as i32); }
+    for i in s.problems.len {
+        let line = s.problems[i].line - 1;
+        if line < 0 || line >= loon::code_line_count(editor) { continue; }
+        loon::code_decorate(editor, loon::CodePosition { line, 0 }, loon::CodePosition { line, loon::code_line(editor, line).len },
+                            loon::StylePatch { underline: loon::Toggle.On, .. }, PROBLEM_DECORATION + i as i32, 0, model.now);
+    }
+}
+
+// The line (1-based) problem `index` of a session is on now, following edits.
+fn problem_line_now(model: const Model&, session: i64, index: i64) -> i64 {
+    let s = model.sessions[session];
+    if s.editor >= 0 {
+        for d in loon::code_decorations(model.editors[s.editor]) {
+            if d.id == PROBLEM_DECORATION + index as i32 { return d.from.line + 1; }
+        }
+    }
+    return s.problems[index].line;
 }
 
 // Marks the line of the session's error in its editor.

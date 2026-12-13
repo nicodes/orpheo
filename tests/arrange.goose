@@ -212,6 +212,23 @@ fn main() {
     check::press(model, host, check::function(3));
     assert(!model.edited_on[1] && check::log_has(model, "the unsaved changes to the layout were dropped"));
 
+    // t makes the layout being arranged the level's start layout, once it is saved; the hint line names the key.
+    check::press(model, host, check::function(4));
+    model.arrange_cell = orpheo::find_leaf(model.arrange, orpheo::PanelKind.Log);
+    check::press(model, host, check::char('+'));
+    check::press(model, host, check::char('t'));
+    assert(check::log_has(model, "save the layout first (s)"));
+    check::press(model, host, check::char('u'));
+    assert(!model.arrange_changed && shows(model, "start here"));
+    let wide = check::screen(model, 220, 45);
+    assert(check::has(wide[..], "hide/pin: Pattern level"));
+    check::press(model, host, check::char('t'));
+    assert(check::log_has(model, "the file level now starts in 'Deck'"));
+    assert(check::log_has(model, "saved the start layouts to "));
+    let started = check::read(home, "layouts.toml");
+    assert(check::has(started[..], "[start]\nfile = \"deck\"\n") && check::has(started[..], "id = \"my-mix\""));
+    check::press(model, host, check::escape());
+
     // A fresh start reads both saved layouts.
     var code2 = orpheo::CodeBuffer { .. };
     var prompt2 = orpheo::Field { .. };
@@ -224,6 +241,8 @@ fn main() {
     assert(fresh.owned.len == 2);
     assert(orpheo::config_layout_index(fresh.config, orpheo::Level.File, "my-mix") >= 0);
     assert(orpheo::config_layout_index(fresh.config, orpheo::Level.File, "live") >= 0);
+    // And starts the File level in the layout chosen with t.
+    assert(orpheo::config_start(fresh.config, orpheo::Level.File) == "deck");
 
     // The Pattern level's automatic layout: h hides a panel for this pattern, p pins it back, u undoes; a change to
     // the tree makes it a fixed tree.

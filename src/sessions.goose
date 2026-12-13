@@ -196,6 +196,10 @@ fn view_panels(model: const Model&) -> u64 {
     for settings in model.config.panels { if settings.hidden { mask &= ~panel_bit(settings.kind); } }
     if model.level == Level.Pattern && p >= 0 {
         let s = model.sessions[model.current];
+        // A muted pattern plays nothing: only the code and the clock, unless the user pinned more.
+        if s.patterns[p].span.muted {
+            mask &= panel_bit(PanelKind.Editor) | panel_bit(PanelKind.Log) | panel_bit(PanelKind.Tempo) | panel_bit(PanelKind.BeatBar);
+        }
         let key = override_key(s.patterns[p].span);
         for o in s.overrides {
             if o.pattern_key != key { continue; }
@@ -206,7 +210,47 @@ fn view_panels(model: const Model&) -> u64 {
 }
 
 // The layout the current level shows.
+// Why the automatic Pattern layout shows nothing but the code for the focused pattern, and what to do about it; empty
+// when it shows more, or when there is nothing to explain.
+fn pattern_view_note(model: const Model&, out: u8[>..]&) {
+    if model.level != Level.Pattern || model.arranging || editing_config(model) { return; }
+    let p = focused_pattern(model);
+    if p < 0 { return; }
+    let layout = view_layout(model);
+    if !layout.automatic { return; }
+    for node in layout.nodes {
+        if !is_leaf(node) { continue; }
+        let kind = leaf_panel(node);
+        if kind != PanelKind.Editor && kind != PanelKind.Log && kind != PanelKind.Tempo && kind != PanelKind.BeatBar { return; }
+    }
+    let s = model.sessions[model.current];
+    let pattern = s.patterns[p];
+    // The keys named are the user's.
+    let keys = config_bindings(model.config);
+    fn key(command: Command, context: KeyContext = KeyContext.Any) -> u8[>..] { return command_key(keys, command, context); }
+    var soloed = -1;
+    for i in s.patterns.len { if s.patterns[i].soloed { soloed = i; } }
+    if pattern.span.muted {
+        format(out, "This pattern is muted: its label starts with _, so it plays nothing and there is nothing to draw. ",
+               key(Command.Mute, KeyContext.Browsing)[..], " unmutes it (", key(Command.Mute, KeyContext.Editing)[..],
+               " while editing), and the panels for its sound come back.");
+    } else if soloed >= 0 && soloed != p {
+        format(out, "This pattern is silent while ", s.patterns[soloed].display[..], " is soloed. ", key(Command.Solo, KeyContext.Browsing)[..], " on that pattern ends the solo.");
+    } else if s.status != EngineStatus.Running {
+        format(out, "The ", s.caps.name[..], " engine is not running, so nothing is heard or drawn. ",
+               key(Command.ToggleEngine)[..], " starts it.");
+    } else if !s.caps.telemetry.events {
+        format(out, "The ", s.caps.name[..], " engine does not report its events, so there is nothing to draw for one pattern.");
+    } else if !focused_traits(model).events {
+        format(out, "Nothing has played from this pattern yet. ", key(Command.Evaluate)[..], " evaluates it (",
+               key(Command.EvaluateDocument)[..], " the whole file); ",
+               "the panels for what it plays appear once it sounds.");
+    }
+}
+
 fn view_layout(model: const Model&) -> Layout {
+    // A configuration file shows only itself and the log.
+    if editing_config(model) && model.level != Level.Workspace && !model.arranging { return preset_file_plain(); }
     let index = model.layouts[match model.level { Workspace => 0, File => 1, Pattern => 2 }];
     let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
     var layout = if model.arranging { model.arrange } else if model.edited_on[slot] { model.edited[slot] }
