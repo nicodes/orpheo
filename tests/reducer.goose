@@ -570,12 +570,12 @@ fn log_and_view() {
     };
     assert(lanes >= 3);
     assert(check::has(deck[..], "120 bpm") && check::has(deck[..], "0.500 cps") && !check::has(deck[..], "120.0"));
-    // On a narrower top line the engine's state is written shorter to leave room for the layout's name, and wins
-    // over it where both do not fit.
+    // On a narrower top line the engine's state wins over the layout name, and is written shorter where it does not
+    // fit whole.
     let narrow = check::screen(model, 80, 24);
-    assert(check::has(narrow[..], "playing") && check::has(narrow[..], "layout: Deck"));
+    assert(check::has(narrow[..], "engine null: running") && !check::has(narrow[..], "layout: Deck"));
     let narrower = check::screen(model, 46, 24);
-    assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "layout: Deck"));
+    assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "engine null"));
     let tiny = check::screen(model, 30, 8);
     assert(check::has(tiny[..], "needs at least"));
 }

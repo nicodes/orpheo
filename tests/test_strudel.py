@@ -198,6 +198,7 @@ class Strudel(Journeys):
             terminal.send('\r')
             terminal.contains('Level · pattern $1', 10)
             loud = self.median_db(terminal, '$1')
+            terminal.send(ESCAPE)  # the pattern's code has the keys; Esc leaves it for the panels
             terminal.send('\x1b[C')  # Right: the next pattern
             terminal.contains('Level · pattern bass', 10)
             quiet = self.median_db(terminal, 'bass')

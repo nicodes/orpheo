@@ -142,20 +142,25 @@ fn detail_breadcrumb(model: const Model&, frame: loon::Frame&, area: loon::Rect)
             format(forms, state, " ");
             ends.push(forms.len);
         }
-        // The first form that fits beside the layout's name; else the first that fits alone: the engine's state wins
-        // over the layout's name.
+        // The whole form wins over the layout's name, which shows only where it still fits beside it. Where the whole
+        // form does not fit, the layout's name comes first and the longest shorter form that fits beside it follows
+        // (alone, when the name does not fit either).
+        let room = area.x + area.width - x - 2;
         let beside = if model.arranging { 0 } else { loon::text_width(layout[..]) as i32 };
-        for pass in 2 {
-            var from = 0;
-            for k in ends.len {
+        let whole = forms[..ends[0]];
+        if loon::text_width(whole) as i32 <= room {
+            right.append(whole);
+        } else {
+            let left = if beside <= room + 2 { room - beside } else { room };
+            var from = ends[0];
+            for k in 1..ends.len {
                 let form = forms[from..ends[k]];
-                if x + loon::text_width(form) as i32 + 2 + (if pass == 0 { beside } else { 0 }) <= area.x + area.width {
+                if loon::text_width(form) as i32 <= left {
                     right.append(form);
                     break;
                 }
                 from = ends[k];
             }
-            if right.len > 0 { break; }
         }
     }
     let width = loon::text_width(right[..]) as i32;
