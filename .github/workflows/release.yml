@@ -47,14 +47,14 @@ jobs:
           git fetch --quiet --force origin main "+refs/tags/$TAG:refs/tags/$TAG"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main"; exit 1; }
           python3 tools/release.py notes "$TAG" > /dev/null
+      # Releases stay mutable (owner policy). Reading the setting needs the Administration permission, which the
+      # workflow token never has: with a RELEASE_SETTINGS_TOKEN secret (read-only Administration) it is checked here and
+      # again before publishing; without it the runbook's check before tagging is the only one, and a warning says so.
       - name: Immutable releases are off
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/immutable-releases" | tee /dev/stderr \
-            | jq -e '.enabled == false and .enforced_by_owner == false' > /dev/null \
-            || { echo 'Immutable releases are on for this repository or enforced by its owner; turn them off first'; exit 1; }
+          GH_TOKEN: ${{ secrets.RELEASE_SETTINGS_TOKEN }}
+        run: bash .github/immutable-releases-off.sh
       - id: version
         shell: bash
         run: echo "version=$(python3 tools/release.py version)" >> "$GITHUB_OUTPUT"
@@ -215,13 +215,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          SETTINGS_TOKEN: ${{ secrets.RELEASE_SETTINGS_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # Releases stay mutable (owner policy): the repository setting and the owner's enforcement must both be off.
-          gh api "repos/$GITHUB_REPOSITORY/immutable-releases" \
-            | jq -e '.enabled == false and .enforced_by_owner == false' > /dev/null \
-            || { echo 'Immutable releases are on for this repository or enforced by its owner; turn them off first'; exit 1; }
+          GH_TOKEN="$SETTINGS_TOKEN" bash .github/immutable-releases-off.sh
           git fetch --quiet --force origin "+refs/tags/$TAG:refs/tags/$TAG"
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" == tag ]]
           [[ "$(git rev-parse "$TAG^{commit}")" == "$GITHUB_SHA" ]]
