@@ -872,10 +872,23 @@ class Profiles(Journeys):
         self.environment['XDG_CACHE_HOME'] = '/proc/self/fd/0/cache'
         self.start_and_quit('is not a folder')
         # A target that is not a path (a pipe's `pipe:[N]`, here a link holding that text) names nothing: refused,
-        # never another place instead.
+        # never another place instead, since the user named this folder; the refusal and the debug line agree.
         os.symlink('pipe:[123]', self.path / 'pipe')
         self.environment['XDG_CACHE_HOME'] = str(self.path / 'pipe' / 'cache')
-        self.start_and_quit('a link on the way leads nowhere')
+        self.start_and_quit(f"{self.path / 'pipe'} points to pipe:[123], which is not there",
+                            'missing -> refused (a link on the way leads nowhere)')
+
+    def test_a_dangling_link_in_a_built_in_place_skips_to_the_next(self):
+        # ~/Library/Caches a link to nothing (by reading, macOS's place): the place does not apply, as if the folder
+        # were missing, and ~/.cache is used; the same holds on any system, the places being the same list. The
+        # variable the user names is different: a dangling link on its way stops the start (above).
+        home = self.path / 'home'
+        home.mkdir(mode=0o700)
+        os.symlink(self.path / 'nowhere', home / 'Library')
+        self.environment.update({'XDG_CACHE_HOME': '', 'HOME': str(home)})
+        self.started_cleanly()
+        self.assertTrue((home / '.cache' / 'orpheo').is_dir())
+        self.assertFalse((self.path / 'nowhere').exists())
 
     def test_a_cache_root_ending_in_a_dot_is_the_folder(self):
         # `cache/.` and `cache/` name the cache folder itself; `cache/..` is refused with a clear line.
