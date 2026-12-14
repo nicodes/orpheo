@@ -197,6 +197,7 @@ fn config_theme(config: const Config&, profile: loon::ColorProfile) -> Theme {
     // The signal scale is not configurable: it follows the profile (exact palette stops, stepped, in 256 colours).
     theme.signal = fallback.signal;
     theme.stepped = fallback.stepped;
+    theme.ramp = fallback.ramp;
     if profile == loon::ColorProfile.Ansi16 {
         if !shows_on_ground(theme, theme.border) { theme.border = fallback.border; }
         if !shows_on_ground(theme, theme.unlit) { theme.unlit = fallback.unlit; }

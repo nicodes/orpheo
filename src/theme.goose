@@ -34,9 +34,11 @@ struct Theme {
     mark: u32 = 0x57534e,
     // The signal scale, low to high, as the chart painters take it, and whether the terminal has few colours (256 or
     // 16), where mixing two colours would land on an unrelated palette entry. In 256 colours the scale is drawn from
-    // Loon's converted ramp (`charts::SIGNAL_RAMP_256`), in 16 from its stops only.
-    signal:  loon::GradientStop[7] = charts::SIGNAL_STOPS,
-    stepped: bool                  = false,
+    // `ramp`, the stops sampled in even steps and converted together by Loon's `palette_ramp` (`theme_for`), so the
+    // bands climb steadily; in 16 from its stops only.
+    signal:  loon::GradientStop[7]                    = charts::SIGNAL_STOPS,
+    stepped: bool                                     = false,
+    ramp:    loon::Color[..charts::SIGNAL_RAMP_STEPS] = [],
     // The terminal's colour profile, from the session. Loon converts every colour to it; panels read it only where a
     // fewer-colour terminal needs a different glyph or attribute to show the same thing (see `look_by_glyph`).
     profile: loon::ColorProfile = loon::ColorProfile.TrueColor,
@@ -49,6 +51,11 @@ struct Theme {
 fn theme_for(profile: loon::ColorProfile) -> Theme {
     var theme = Theme { profile: profile, .. };
     theme.stepped = profile == loon::ColorProfile.Ansi256 || profile == loon::ColorProfile.Ansi16;
+    if profile == loon::ColorProfile.Ansi256 {
+        var converted = loon::ColorScale { .. };
+        loon::color_scale(converted, theme.signal[..], profile, charts::SIGNAL_RAMP_STEPS);
+        for c in converted.colors { if theme.ramp.len < charts::SIGNAL_RAMP_STEPS { theme.ramp.push(c); } }
+    }
     if profile == loon::ColorProfile.Ansi16 {
         if !shows_on_ground(theme, theme.border) { theme.border = 0x57534e; }
         if !shows_on_ground(theme, theme.unlit) { theme.unlit = 0x44403c; }
@@ -96,7 +103,7 @@ fn style_sounding(theme: const Theme&) -> loon::Style {
 fn style_bar(theme: const Theme&) -> loon::Style { return loon::Style { fg: color(theme.ground), bg: color(theme.accent), bold: true, .. }; }
 
 fn scale(theme: const Theme&) -> charts::ColorScale {
-    if theme.profile == loon::ColorProfile.Ansi256 { return charts::ColorScale { stops: theme.signal[..], ramp: charts::SIGNAL_RAMP_256[..], .. }; }
+    if theme.ramp.len > 0 { return charts::ColorScale { stops: theme.signal[..], ramp: theme.ramp[..], .. }; }
     return charts::ColorScale { stops: theme.signal[..], stepped: theme.stepped, .. };
 }
 
@@ -106,5 +113,5 @@ fn signal_color(theme: const Theme&, level: f64) -> loon::Color { return charts:
 fn ground_of(theme: const Theme&) -> loon::Style { return style_text(theme); }
 
 // Where quiet starts on the signal scale for charts that colour whole areas (spectrogram, meters): above the scale's
-// first steps, which in 256 colours are the palette's greys 234 and 235 and would read as holes in the picture.
+// first steps, which in 256 colours are the palette's darkest blue and purple and would read as holes in the picture.
 let QUIET_FLOOR = 0.14;

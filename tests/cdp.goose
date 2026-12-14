@@ -1,7 +1,7 @@
 // The DevTools Protocol client: framing, calls and replies, events, sessions, deadlines and failures, with messages
 // captured from chrome-headless-shell.
 import orpheo from "..";
-import loon from "nicodes/loon@092f44da10272b4559e34f7d2a803e5a7bbef0f7";
+import loon from "nicodes/loon@v0.7.0";
 import std;
 
 let SESSION = "D81D2A77083305EB2E57905AC6E4D96E";

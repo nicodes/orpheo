@@ -178,8 +178,12 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
         let capabilities = loon_terminal::probe_capabilities(session, decoder);
         // A terminal that keeps 24-bit colour gets it, and the theme is converted for it again.
         if loon_terminal::upgrade_color(session, capabilities) { orpheo::set_profile(model, session.options.profile); }
-        // The hints name keys this terminal delivers; Windows Terminal keeps Alt+Enter for full screen.
-        model.keys = orpheo::KeyDelivery { ctrl_enter: capabilities.ctrl_enter, ctrl_punctuation: capabilities.ctrl_punctuation,
+        // The hints name keys this terminal delivers: Ctrl+Enter and Ctrl with punctuation only where the terminal's
+        // reply (or the console) settled that they arrive, not on a guess. Windows Terminal keeps Alt+Enter for full
+        // screen. The other keys stay bound, and Ctrl+J plays (Ctrl+Enter arrives as it without an extended protocol).
+        let settled = capabilities.keys_established;
+        model.keys = orpheo::KeyDelivery { ctrl_enter: settled && capabilities.ctrl_enter,
+                                           ctrl_punctuation: settled && capabilities.ctrl_punctuation,
                                            alt_enter: capabilities.name[..] != "windows-terminal" };
         var display = loon::Frame { .. };
         let source = detail_attach();

@@ -26,23 +26,10 @@ const SIGNAL_STOPS: loon::GradientStop[7] = [
     loon::GradientStop { 1.0, 0xfde68a },
 ];
 
-// The same scale on a 256-colour terminal: SIGNAL_STOPS sampled at 32 even steps and converted together by Loon's
-// `palette_ramp` (through `loon::color_scale`), so the bands climb steadily in lightness and never swing hue back and
-// forth; 13 bands from the palette's greys 234 and 235 through 53, 89, 125, 161, 167, 202, 208, 214, 215, 221 to
-// 222. Kept as a table so a frame never runs the conversion; tests/charts.goose checks it against Loon's own result.
+// The steps a 256-colour theme samples the signal scale at before Loon's `palette_ramp` converts them together
+// (`theme_for`): enough that every band the palette has for the scale shows.
 let SIGNAL_RAMP_STEPS = 32;
-const SIGNAL_RAMP_256: loon::Color[32] = [
-    loon::Color.Indexed { 234 }, loon::Color.Indexed { 234 }, loon::Color.Indexed { 235 },
-    loon::Color.Indexed { 235 }, loon::Color.Indexed { 53 }, loon::Color.Indexed { 53 }, loon::Color.Indexed { 53 },
-    loon::Color.Indexed { 53 }, loon::Color.Indexed { 53 }, loon::Color.Indexed { 89 }, loon::Color.Indexed { 89 },
-    loon::Color.Indexed { 89 }, loon::Color.Indexed { 125 }, loon::Color.Indexed { 125 },
-    loon::Color.Indexed { 125 }, loon::Color.Indexed { 125 }, loon::Color.Indexed { 161 },
-    loon::Color.Indexed { 167 }, loon::Color.Indexed { 167 }, loon::Color.Indexed { 167 },
-    loon::Color.Indexed { 167 }, loon::Color.Indexed { 202 }, loon::Color.Indexed { 202 },
-    loon::Color.Indexed { 208 }, loon::Color.Indexed { 208 }, loon::Color.Indexed { 208 },
-    loon::Color.Indexed { 214 }, loon::Color.Indexed { 215 }, loon::Color.Indexed { 215 },
-    loon::Color.Indexed { 221 }, loon::Color.Indexed { 222 }, loon::Color.Indexed { 222 },
-];
+const detail_NO_RAMP: loon::Color[1] = [loon::Color.Default];
 
 // A colour scale: stops at positions in 0..1, sampled with straight interpolation between neighbouring stops; or, when
 // `ramp` is given, its colours, already converted for the terminal (in even steps, the first for 0 and the last for
@@ -51,7 +38,7 @@ const SIGNAL_RAMP_256: loon::Color[32] = [
 struct ColorScale {
     stops:   const loon::GradientStop[:] = SIGNAL_STOPS[..],
     stepped: bool                        = false,
-    ramp:    const loon::Color[:]        = SIGNAL_RAMP_256[..0],
+    ramp:    const loon::Color[:]        = detail_NO_RAMP[..0],
 }
 
 // The colour at `position`; NaN and positions below 0 give the first stop, positions above 1 the last.

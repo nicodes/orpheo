@@ -1,7 +1,7 @@
 // The look under every colour profile, checked headlessly with Loon's own colour conversion: what a user would notice
 // on a true-colour, 256-colour, 16-colour or monochrome terminal while a file plays.
 import orpheo from "..";
-import loon from "nicodes/loon@092f44da10272b4559e34f7d2a803e5a7bbef0f7";
+import loon from "nicodes/loon@v0.7.0";
 import .support;
 import math;
 import os;
@@ -328,6 +328,9 @@ fn events_heights(model: orpheo::Model&, frame: loon::Frame&) {
 }
 
 fn main() {
+    // A 256-colour theme carries Loon's converted signal ramp; the others interpolate or step their stops.
+    assert(orpheo::theme_for(loon::ColorProfile.Ansi256).ramp.len == charts::SIGNAL_RAMP_STEPS);
+    assert(orpheo::theme_for(loon::ColorProfile.TrueColor).ramp.len == 0 && orpheo::theme_for(loon::ColorProfile.Ansi16).ramp.len == 0);
     var code = orpheo::CodeBuffer { .. };
     var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
