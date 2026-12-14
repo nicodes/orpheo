@@ -646,8 +646,73 @@ fn detail_mouse(model: Model&, event: loon_terminal::Event, mouse: loon_terminal
             if c.button == loon_terminal::MouseButton.Left { detail_clicked(model, c.zone, c.count); }
         },
         Wheel w => { detail_wheel(model, w.zone, w.delta, w.modifiers.shift); },
+        DragStart d => { if d.zone.id == T_DIVIDER { detail_divider_drag(model, d.x); } },
+        Drag d => { if d.zone.id == T_DIVIDER { detail_divider_drag(model, d.x); } },
+        Drop d => { if d.zone.id == T_DIVIDER { detail_divider_drag(model, d.x); } },
         _ => {},
     }
+}
+
+fn detail_arrange_zone(id: i64) -> bool { return id == T_ARRANGE_TITLE || id == T_ARRANGE_REMOVE || id == T_ARRANGE_SPLIT; }
+
+// The mouse in the layout mode: the title, × and split chips through the pointer; borders as `arrange_mouse` has them.
+fn detail_arrange_pointer(model: Model&, mouse: loon_terminal::Mouse) {
+    let held = pointer::captured(model.pointer);
+    let under = pointer::at(model.zones, mouse.x, mouse.y, pointer::CLICK | pointer::DRAG);
+    let action = pointer::event(model.pointer, model.zones, mouse, model.now);
+    let pressing = mouse.action == loon_terminal::MouseAction.Press;
+    if !detail_arrange_zone(held.id) && !(pressing && detail_arrange_zone(under.id)) {
+        arrange_mouse(model, mouse);
+        return;
+    }
+    match action {
+        Press p => {
+            if p.zone.id != T_ARRANGE_SPLIT && p.zone.arg < model.arrange.nodes.len { model.arrange_cell = p.zone.arg; }
+        },
+        Click c => {
+            if c.zone.id == T_ARRANGE_REMOVE { arrange_remove(model); }
+            else if c.zone.id == T_ARRANGE_SPLIT { arrange_split(model, if c.zone.arg == 0 { SplitAxis.Row } else { SplitAxis.Column }); }
+        },
+        Drop d => {
+            // A title dropped on another title swaps the two panels.
+            if d.zone.id == T_ARRANGE_TITLE && d.target.id == T_ARRANGE_TITLE && d.target.arg != d.zone.arg {
+                detail_arrange_step(model, true);
+                if layout_swap(model.arrange, d.zone.arg, d.target.arg) { model.arrange_cell = d.target.arg; }
+            }
+        },
+        _ => {},
+    }
+}
+
+// The code's width dragged to column `x`: the split the code and its neighbour share, as the layout mode's border drag
+// does, kept as this level's edited layout (Esc in the layout mode or another layout drops it; F4 then s saves it).
+fn detail_divider_drag(model: Model&, x: i32) {
+    var placement = Placement { .. };
+    if !solve_view(model, placement) { return; }
+    let layout = view_layout(model);
+    let e = placed_index(placement, PanelKind.Editor);
+    if e < 0 { return; }
+    let r = placement.leaves[e].rect;
+    var other = -1;
+    for i in placement.leaves.len { if loon::contains(placement.leaves[i].rect, r.x + r.width, r.y) { other = i; } }
+    if other < 0 { return; }
+    let a: i64 = placement.leaves[e].node;
+    let b: i64 = placement.leaves[other].node;
+    var split = parent_of(layout, a);
+    while split >= 0 && !(b > split && b < subtree_end(layout, split)) { split = parent_of(layout, split); }
+    if split < 0 || split_axis(layout.nodes[split]) != SplitAxis.Row { return; }
+    var child = a;
+    while parent_of(layout, child) != split { child = parent_of(layout, child); }
+    model.arrange = layout;
+    model.arrange.automatic = false;
+    model.arrange_drag = split;
+    model.arrange_drag_child = child;
+    model.arrange_drag_row = true;
+    detail_drag_to(model, placement, layout, x);
+    model.arrange_drag = -1;
+    let slot = detail_level_slot(model.level);
+    model.edited[slot] = model.arrange;
+    model.edited_on[slot] = true;
 }
 
 fn current_code_dragging(model: const Model&) -> bool {
@@ -753,13 +818,13 @@ fn detail_wheel(model: Model&, zone: pointer::Zone, delta: i32, shift: bool) {
     } else if id == T_TEMPO || id == T_TEMPO_DOWN || id == T_TEMPO_UP {
         // Up raises the tempo; Shift by ten.
         detail_nudge_tempo(model, (if shift { 10.0 } else { 1.0 }) * (-delta as f64));
-    } else if id == T_EVENTS { model.events_scroll += delta; }
+    } else if id == T_EVENTS { model.events_scroll = clamp(model.events_scroll + delta, -MAX_EVENTS, MAX_EVENTS); }
     else if id == T_PANEL {
         let kind = detail_panel_kind(zone.arg);
         if kind == PanelKind.Log {
             if delta < 0 { model.log_scroll = min(max(0, model.log.len - 1), model.log_scroll + 3); }
             else { model.log_scroll = max(0, model.log_scroll - 3); }
-        } else if kind == PanelKind.EventsTable { model.events_scroll += delta; }
+        } else if kind == PanelKind.EventsTable { model.events_scroll = clamp(model.events_scroll + delta, -MAX_EVENTS, MAX_EVENTS); }
     }
 }
 
@@ -789,7 +854,7 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
         },
         Mouse m => {
             if model.arranging {
-                if model.dialog == Dialog.None { arrange_mouse(model, m.mouse); }
+                if model.dialog == Dialog.None { detail_arrange_pointer(model, m.mouse); }
                 return;
             }
             detail_mouse(model, event, m.mouse, payload);
@@ -1153,14 +1218,12 @@ fn detail_nudge_tempo(model: Model&, step: f64) {
     engine_effect(model, model.current, EngineRequest.SetTempo { bpm });
 }
 
-// The caret on the element at byte `offset` of the code (a step, a note or an event the mouse picked), with the word
-// there selected, and the keys in the code.
-fn detail_select_source(model: Model&, offset: i64) {
-    if !has_open_file(model) || model.level == Level.Workspace || offset < 0 { return; }
-    var text: u8[>..] = [];
-    session_text(model, model.current, text);
-    let at = position_of(text[..], offset);
+// The element at `spot` (see `source_spot`) selected in the code, the word there, with the keys in the code: a step,
+// a note or an event the mouse picked.
+fn detail_select_source(model: Model&, spot: i64) {
+    if !has_open_file(model) || model.level == Level.Workspace || spot < 0 { return; }
     let code .= current_code(model);
+    let at = loon::code_clamp(code, loon::CodePosition { spot_line(spot), spot_column(spot) });
     let from, to = loon::code_word_at(code, at);
     loon::code_select(code, from, to);
     model.focus = PanelKind.Editor;

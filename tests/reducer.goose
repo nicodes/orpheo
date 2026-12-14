@@ -1067,6 +1067,118 @@ fn wheel_on(model: orpheo::Model&, host: orpheo::Host&, text: const u8[:], down:
              if down { loon_terminal::MouseButton.WheelDown } else { loon_terminal::MouseButton.WheelUp }, shift);
 }
 
+// The area of the first zone `id` (with `arg`, unless any) the paint at 160 by 45 registered; empty when none.
+fn zone_of(model: orpheo::Model&, id: i64, arg: i64 = -999, w: i32 = 160, h: i32 = 45) -> loon::Rect {
+    check::screen(model, w, h);
+    for z in model.zones.items { if z.id == id && (arg == -999 || z.arg == arg) { return z.area; } }
+    return loon::Rect { .. };
+}
+
+fn click_zone(model: orpheo::Model&, host: orpheo::Host&, id: i64, arg: i64 = -999) {
+    let r = zone_of(model, id, arg);
+    if r.width == 0 { print("no zone ", id, " ", arg, "\n", check::screen(model, 160, 45)[..]); }
+    assert(r.width > 0);
+    model.now += 1000000000;
+    click(model, host, r.x + r.width / 2, r.y);
+}
+
+// Round 4, the rest: pattern lines in the code, steps and events, the events' wheel, the divider and the layout mode.
+fn mouse_panels() {
+    let directory = check::scratch("reducer-mouse-panels");
+    check::write(directory, "a.strudel", PATTERNS);
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    begin(directory[..], model, host);
+    open_tile(model, host, 0);
+    check::press(model, host, check::function(5));
+    var now: i64 = 1000000000;
+    for i in 40 { now += 33000000; orpheo::tick(model, host, now); }
+    assert(model.sessions[0].frame.running);
+    // The gutter mark of a pattern's first line mutes it, and again unmutes it.
+    click_zone(model, host, orpheo::T_MUTE, 1);
+    assert(model.sessions[0].patterns[1].span.muted);
+    click_zone(model, host, orpheo::T_MUTE, 1);
+    assert(!model.sessions[0].patterns[1].span.muted);
+    // The picked pattern's line has S and › chips: S solos it, › goes into it.
+    assert(orpheo::focused_pattern(model) == 1);
+    click_zone(model, host, orpheo::T_SOLO, 1);
+    assert(model.sessions[0].patterns[1].soloed);
+    click_zone(model, host, orpheo::T_SOLO, 1);
+    assert(!model.sessions[0].patterns[1].soloed);
+    // Another pattern's chips show under the pointer only (motion reports).
+    assert(zone_of(model, orpheo::T_SOLO, 2).width == 0);
+    let line2 = zone_of(model, orpheo::T_MUTE, 2);
+    check::press(model, host, loon_terminal::Event.Mouse { loon_terminal::Mouse { line2.x + 20, line2.y, loon_terminal::MouseAction.Move,
+                                                                                   loon_terminal::MouseButton.None, .. } });
+    assert(zone_of(model, orpheo::T_SOLO, 2).width > 0);
+    click_zone(model, host, orpheo::T_INTO, 1);
+    assert(model.level == orpheo::Level.Pattern && orpheo::focused_pattern(model) == 1);
+    for i in 10 { now += 33000000; orpheo::tick(model, host, now); }
+    // A click on a step, a note or an event selects what played it in the code, and the keys go to the code.
+    click_zone(model, host, orpheo::T_ELEMENT);
+    assert(orpheo::editing(model));
+    let picked = orpheo::current_code(model);
+    assert(loon::code_has_selection(picked));
+    var chosen: u8[>..] = [];
+    loon::code_selected_text(picked, chosen);
+    assert(chosen[..] == "c2" || chosen[..] == "e2" || chosen[..] == "g2");
+    // The events' wheel moves the list.
+    let table = zone_of(model, orpheo::T_PANEL, orpheo::panel_index(orpheo::PanelKind.EventsTable));
+    if table.width > 0 {
+        check::press(model, host, loon_terminal::Event.Mouse { loon_terminal::Mouse { table.x + 2, table.y + 2, loon_terminal::MouseAction.Scroll,
+                                                                                       loon_terminal::MouseButton.WheelDown, .. } });
+        assert(model.events_scroll == 1);
+    }
+    click_zone(model, host, orpheo::T_CRUMB, 1);
+    assert(model.level == orpheo::Level.File);
+    // The divider beside the code drags to size it; the size stays in this level's layout.
+    let divider = zone_of(model, orpheo::T_DIVIDER);
+    assert(divider.width == 1);
+    var before = orpheo::Placement { .. };
+    model.size = loon::TerminalSize { 160, 45 };
+    orpheo::solve_view(model, before);
+    let wide = before.leaves[orpheo::placed_index(before, orpheo::PanelKind.Editor)].rect.width;
+    model.now += 1000000000;
+    mouse_at(model, host, divider.x, divider.y + 2, loon_terminal::MouseAction.Press);
+    mouse_at(model, host, divider.x - 6, divider.y + 2, loon_terminal::MouseAction.Move);
+    mouse_at(model, host, divider.x - 12, divider.y + 2, loon_terminal::MouseAction.Move);
+    mouse_at(model, host, divider.x - 12, divider.y + 2, loon_terminal::MouseAction.Release);
+    var after = orpheo::Placement { .. };
+    orpheo::solve_view(model, after);
+    let narrow = after.leaves[orpheo::placed_index(after, orpheo::PanelKind.Editor)].rect.width;
+    assert(model.edited_on[1] && narrow < wide && abs(narrow - (wide - 12)) <= 1);
+    // The layout mode: × removes a panel, a title dragged onto another swaps them, a split chip asks for a panel.
+    check::press(model, host, check::function(4));
+    assert(model.arranging);
+    let count = model.arrange.nodes.len;
+    var victim: i64 = -1;
+    check::screen(model, 160, 45);
+    for z in model.zones.items { if z.id == orpheo::T_ARRANGE_REMOVE && z.arg > 0 && victim < 0 { victim = z.arg; } }
+    assert(victim > 0);
+    click_zone(model, host, orpheo::T_ARRANGE_REMOVE, victim);
+    assert(model.arrange.nodes.len < count);
+    var titles: loon::Rect[..8] = [];
+    var nodes:  i64[..8]        = [];
+    check::screen(model, 160, 45);
+    for z in model.zones.items { if z.id == orpheo::T_ARRANGE_TITLE && titles.len < 2 { titles.push(z.area); nodes.push(z.arg); } }
+    assert(titles.len == 2);
+    let first_panel = orpheo::leaf_panel(model.arrange.nodes[nodes[0]]);
+    let second_panel = orpheo::leaf_panel(model.arrange.nodes[nodes[1]]);
+    assert(first_panel != second_panel);
+    model.now += 1000000000;
+    mouse_at(model, host, titles[0].x + 2, titles[0].y, loon_terminal::MouseAction.Press);
+    mouse_at(model, host, titles[1].x + 2, titles[1].y, loon_terminal::MouseAction.Move);
+    mouse_at(model, host, titles[1].x + 2, titles[1].y, loon_terminal::MouseAction.Release);
+    assert(orpheo::leaf_panel(model.arrange.nodes[nodes[0]]) == second_panel
+           && orpheo::leaf_panel(model.arrange.nodes[nodes[1]]) == first_panel);
+    click_zone(model, host, orpheo::T_ARRANGE_SPLIT, 0);
+    assert(model.dialog == orpheo::Dialog.Picker);
+    check::press(model, host, check::escape());
+}
+
 // Round 4: everything a newcomer needs, with the mouse alone (see controls.goose and `detail_mouse`).
 fn mouse_controls() {
     let directory = check::scratch("reducer-mouse");
@@ -1367,5 +1479,6 @@ fn main() {
     new_file_and_tempo();
     log_and_view();
     mouse_controls();
+    mouse_panels();
     print("reducer: ok");
 }

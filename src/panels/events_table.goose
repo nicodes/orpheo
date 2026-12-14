@@ -84,7 +84,8 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
         if e.end > f.cycle || e.start > f.cycle { focus = k; break; }
     }
     let rows: i64 = body.height - row - (if placed { 0 } else { 1 });
-    let skip = clamp(focus - rows / 3, 0, max(0, order.len - rows));
+    // The wheel moves the list from there (see `events_scroll`).
+    let skip = clamp(focus - rows / 3 + model.events_scroll, 0, max(0, order.len - rows));
     for k in order.len - skip {
         let e = f.events[order[skip + k]];
         if row >= body.height { break; }
@@ -118,6 +119,8 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
         var x = detail_events_part(frame, body, row, 0, times[..], quiet);
         x = detail_events_part(frame, body, row, x, middle[..], loud);
         detail_events_part(frame, body, row, x, params[..], quiet);
+        // A click puts the caret on what played it.
+        if ctx.session == model.current { zone(ctx, T_ELEMENT, event_spot(model, ctx.session, order[skip + k]), loon::Rect { body.x, body.y + row as i32, body.width, 1 }); }
         row += 1;
     }
     if row == first_event_row {

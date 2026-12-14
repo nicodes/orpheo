@@ -110,6 +110,7 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
     }
     loon::code_draw(frame, area, editor, options, spans[..], marks[..], model.now);
     detail_pattern_meters(model, frame, editor, first, end);
+    if !editor.wrap { detail_pattern_controls(model, frame, editor, first, end, ctx); }
     // Under the pattern's lines, why there is nothing else to see for it, when the automatic layout has nothing more.
     if range_first > 0 && body.height - area.height >= 3 {
         var note: u8[>..] = [];
@@ -153,6 +154,38 @@ fn detail_pattern_meters(model: const Model&, frame: loon::Frame&, editor: const
         let y = view.y + (line - editor.scroll_line);
         charts::meter(frame, loon::Rect { x, y as i32, PATTERN_METER, 1 }, level, -1.0,
                       charts::Meter { scale: scale(theme), track: color(theme.ground), peak: color(theme.text), ground: style_text(theme), .. });
+    }
+}
+
+// The mouse on a pattern's first line: its gutter mark mutes it; S solos it and › goes into it, chips at the end of
+// the line shown on the picked pattern and on the line under the pointer (over the meter where the line is long); the
+// meter goes into it too.
+fn detail_pattern_controls(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64,
+                           ctx: PanelContext) {
+    if ctx.zones.len == 0 { return; }
+    let s = model.sessions[model.current];
+    let view = editor.view;
+    let gutter = editor.gutter;
+    let meter_x = view.x + view.width - PATTERN_METER - 1;
+    for p, i in s.patterns {
+        let line = p.span.first_line - 1;
+        if line < first || line >= end { continue; }
+        let y = (view.y + (line - editor.scroll_line)) as i32;
+        if y < view.y || y >= view.y + view.height { continue; }
+        if gutter.width > 0 { zone(ctx, T_MUTE, i, loon::Rect { gutter.x, y, gutter.width, 1 }); }
+        if model.level != Level.File { continue; }
+        zone(ctx, T_INTO, i, loon::Rect { meter_x, y, PATTERN_METER, 1 });
+        let picked = p.id == s.focus_pattern;
+        let under = model.pointer.motion && model.pointer.y == y && loon::contains(view, model.pointer.x, model.pointer.y);
+        if !picked && !under { continue; }
+        let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
+        let ends = view.x + width - editor.scroll_x + 2;
+        // Before the meter where the line leaves room, else over it.
+        var x = meter_x - 1 - chip_width("S") - 1 - chip_width("›");
+        if ends > x { x = meter_x; }
+        if ends > x { continue; }
+        let w = panel_chip(model, frame, ctx, x, y, "S", T_SOLO, i, true, p.soloed);
+        panel_chip(model, frame, ctx, x + w + 1, y, "›", T_INTO, i);
     }
 }
 

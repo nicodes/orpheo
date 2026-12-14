@@ -94,3 +94,81 @@ fn panel_chip(model: const Model&, frame: loon::Frame&, ctx: PanelContext, x: i3
     let zones .= ctx.zones[0];
     return chip(model, frame, zones, x, y, label, id, arg, enabled, lit, accepts);
 }
+
+// ---- Where an event comes from in the code ----
+//
+// Engines name an event's pattern by its label line, not the characters that made it, so a click on a step, a note or
+// an events row finds the event's word in its pattern's lines: its sound, or its note by name; the n-th event with that
+// word in the frame goes to the n-th place the word is written (wrapping), which is right for a mini-notation sequence
+// such as "bd sd bd". Packed as line << 20 | column (0-based) for a zone's argument; -1 when the pattern is unknown.
+
+let SPOT_SHIFT = 20;
+
+fn source_spot(line: i64, column: i64) -> i64 { return (line << SPOT_SHIFT) | column; }
+fn spot_line(spot: i64) -> i64 { return spot >> SPOT_SHIFT; }
+fn spot_column(spot: i64) -> i64 { return spot & ((1 << SPOT_SHIFT) - 1); }
+
+fn detail_word_char(c: u8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#' || c == '_';
+}
+
+// Where whole word `word` (any case) is written for the `nth` time in lines first..last (1-based), wrapping; -1, -1 when
+// it is not.
+fn detail_find_word(model: const Model&, session: i64, first: i64, last: i64, word: const u8[:], nth: i64) -> i64, i64 {
+    if word.len == 0 { return -1, -1; }
+    var want = nth;
+    var count = 0;
+    var first_line:   i64 = -1;
+    var first_column: i64 = -1;
+    for pass in 2 {
+        for line in first..last + 1 {
+            let text = session_line(model, session, line - 1);
+            var at = 0;
+            while at + word.len <= text.len {
+                var same = true;
+                for k in word.len {
+                    var a = text[at + k];
+                    var b = word[k];
+                    if a >= 'A' && a <= 'Z' { a += 32; }
+                    if b >= 'A' && b <= 'Z' { b += 32; }
+                    if a != b { same = false; break; }
+                }
+                let before = at == 0 || !detail_word_char(text[at - 1]);
+                let after = at + word.len >= text.len || !detail_word_char(text[at + word.len]);
+                if same && before && after {
+                    if first_line < 0 { first_line = line - 1; first_column = at; }
+                    if pass == 1 && count == want { return line - 1, at; }
+                    if pass == 0 { count += 1; }
+                }
+                at += 1;
+            }
+        }
+        if count == 0 { return -1, -1; }
+        want = want % count;
+        count = 0;
+    }
+    return first_line, first_column;
+}
+
+// The spot of event `index` of session `session`'s frame.
+fn event_spot(model: const Model&, session: i64, index: i64) -> i64 {
+    let s = model.sessions[session];
+    let events = s.frame.events;
+    if index < 0 || index >= events.len { return -1; }
+    let e = events[index];
+    let owner = owner_pattern(s, e.pattern_line);
+    if owner < 0 { return -1; }
+    let p = s.patterns[owner];
+    var nth = 0;
+    for k in index {
+        let o = events[k];
+        if o.pattern_line == e.pattern_line && o.sound[..] == e.sound[..] && o.has_note == e.has_note
+           && (!e.has_note || floor(o.note + 0.5) == floor(e.note + 0.5)) { nth += 1; }
+    }
+    var name: u8[>..] = [];
+    if e.has_note { note_name(name, e.note); }
+    var line, column = detail_find_word(model, session, p.span.first_line, p.span.last_line, name[..], nth);
+    if line < 0 { line, column = detail_find_word(model, session, p.span.first_line, p.span.last_line, e.sound[..], nth); }
+    if line < 0 { return source_spot(p.span.first_line - 1, 0); }
+    return source_spot(line, column);
+}

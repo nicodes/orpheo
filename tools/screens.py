@@ -193,7 +193,13 @@ class Shots:
         print(f'  {stem}.png')
 
 
-def journey(shots, send, top_has):
+def hover(terminal, text, from_row=0):
+    """The pointer moved (no button) onto the middle of `text`, as a terminal with motion reports sends it."""
+    column, row = terminal.where(text, from_row)
+    terminal.mouse(35, column + len(text) // 2, row)
+
+
+def journey(shots, send, top_has, terminal=None):
     """The standard set: Workspace, File before the first play, File playing, Pattern playing, help, layout mode."""
     shots.wait('listen.strudel')
     shots.take('1-workspace', 1.0)
@@ -220,6 +226,25 @@ def journey(shots, send, top_has):
     shots.wait('ARRANGING')
     shots.take('6-layout-mode', 1.0)
     send(ESCAPE)
+    if terminal is None:
+        return
+    # The mouse, back at the File level: a hovered chip, a hovered pattern line (its S and › chips show), and the
+    # layout chip's menu.
+    shots.settle(0.5)
+    if 'pattern ' in terminal.display().split('\n')[0]:
+        terminal.click('listen.strudel')
+    shots.wait('▶ Update')
+    hover(terminal, '■ Hush')
+    shots.take('7-hover', 1.0)
+    hover(terminal, 'bass:', 1)
+    shots.take('7-hover-row', 1.0)
+    top = terminal.display().split('\n')[0]
+    name = next((n for n in ('Stage', 'Deck', 'Plain', 'Focus') if f' {n} ' in top), None)
+    if name:
+        terminal.click(name)
+        shots.wait('●')
+        shots.take('8-layout-menu', 1.0)
+        send(ESCAPE)
 
 
 def main():
@@ -267,7 +292,8 @@ def main():
                                   engine=args.engine) as terminal:
                         shots = Shots(terminal, args.out, f'{size}-{profile}', font, renderer, browser_env,
                                       args.bold_weight)
-                        journey(shots, terminal.send, lambda text: text in terminal.display().split('\n')[0])
+                        journey(shots, terminal.send, lambda text: text in terminal.display().split('\n')[0],
+                                terminal)
                         terminal.send(CTRL_Q)
                         shots.settle(0.5)
                         if 'Unsaved' in terminal.display():

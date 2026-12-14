@@ -58,6 +58,22 @@ fn panel_piano_roll(model: const Model&, frame: loon::Frame&, body: loon::Rect, 
     note_name(top, (bottom + span - 1.0) as f32);
     put(frame, body, 0, top[..], style_dim(theme));
     let grid = loon::Rect { body.x + gutter, body.y, max(0, body.width - gutter), body.height };
+    // A click on a note puts the caret on it in the code: each block's cells, as `charts::blocks` places them.
+    if ctx.session == model.current && grid.width > 0 && grid.height > 0 {
+        for e, k in f.events {
+            if !panel_event(ctx, e) || !e.has_note { continue; }
+            let row = clamp(rows - 1 - ((floor(e.note) - bottom) as! i64), 0, rows - 1);
+            let left = (((e.start - base) / 2.0) * grid.width) as! i64;
+            let right = max(left + 1, (((e.end - base) / 2.0) * grid.width + 0.5) as! i64);
+            let top = row * grid.height / rows;
+            let bottom_row = max(top + 1, (row + 1) * grid.height / rows);
+            let from = clamp(left, 0, grid.width);
+            let to = clamp(right, 0, grid.width);
+            if to <= from { continue; }
+            zone(ctx, T_ELEMENT, event_spot(model, ctx.session, k),
+                 loon::Rect { grid.x + from as! i32, grid.y + top as! i32, (to - from) as! i32, (bottom_row - top) as! i32 });
+        }
+    }
     charts::blocks(frame, grid, blocks[..], if f.running { f.cycle - base } else { -1.0 },
                    charts::BlockGrid { start: 0.0, span: 2.0, rows: rows, every: 0.25, grid: color(theme.unlit),
                                        playhead: color(theme.accent), ground: style_text(theme), .. });

@@ -666,6 +666,53 @@ fn detail_cell(area: loon::Rect, placed: Placed) -> loon::Rect {
     return r;
 }
 
+// The column between the code and what is to its right: a drag there sizes the code (see `detail_divider_drag`); a
+// line shows it under the pointer.
+fn detail_divider(model: const Model&, frame: loon::Frame&, view: loon::Rect, placement: const Placement&,
+                  zones: pointer::Zones&) {
+    let editor = placed_index(placement, PanelKind.Editor);
+    if editor < 0 { return; }
+    let r = placement.leaves[editor].rect;
+    let x = r.x + r.width - 1;
+    if x >= view.x + view.width - 1 { return; }
+    var beside = false;
+    for leaf in placement.leaves { if loon::contains(leaf.rect, x + 1, r.y) { beside = true; } }
+    if !beside { return; }
+    let gap = loon::Rect { x, r.y, 1, r.height };
+    pointer::add(zones, T_DIVIDER, 0, gap, pointer::CLICK | pointer::DRAG);
+    let pressed = pointer::is_pressed(model.pointer, T_DIVIDER);
+    if pressed || hovered(model, T_DIVIDER) {
+        let theme = model.theme;
+        let style = loon::Style { fg: color(if pressed { theme.accent } else { theme.dim }), bg: color(theme.ground), .. };
+        for row in r.height { loon::text(frame, gap, x, r.y + row, "│", style); }
+    }
+}
+
+// The layout mode with the mouse: a panel's title row drags onto another's to swap them; × removes the panel; the
+// selected panel has split chips. Borders drag as before (`arrange_mouse`).
+fn detail_arrange_controls(model: const Model&, frame: loon::Frame&, view: loon::Rect, placement: const Placement&,
+                           zones: pointer::Zones&) {
+    for placed in placement.leaves {
+        let cell = detail_cell(view, placed);
+        if cell.width < 8 || cell.height < 2 { continue; }
+        let title = loon::Rect { cell.x, cell.y, cell.width, 1 };
+        pointer::add(zones, T_ARRANGE_TITLE, placed.node, title, pointer::CLICK | pointer::DRAG);
+        // Where a dragged title would land.
+        let held = pointer::captured(model.pointer);
+        if held.id == T_ARRANGE_TITLE && held.arg != placed.node && model.pointer.dragging
+           && loon::contains(title, model.pointer.x, model.pointer.y) {
+            loon::style_area(frame, title, loon::StylePatch { bg: loon::ColorChange.Set { color(model.theme.selection) }, .. });
+        }
+        var x = cell.x + cell.width - chip_width("×");
+        chip(model, frame, zones, x, cell.y, "×", T_ARRANGE_REMOVE, placed.node, placed.node > 0);
+        if placed.node != model.arrange_cell || cell.width < 34 { continue; }
+        x -= chip_width("split ↓") + 1;
+        chip(model, frame, zones, x, cell.y, "split ↓", T_ARRANGE_SPLIT, 1);
+        x -= chip_width("split →") + 1;
+        chip(model, frame, zones, x, cell.y, "split →", T_ARRANGE_SPLIT, 0);
+    }
+}
+
 // Where a placed panel's content is drawn: inside its box, or below its label line.
 fn panel_body(model: const Model&, placed: Placed) -> loon::Rect {
     if boxed(model) {
@@ -813,6 +860,8 @@ fn detail_paint(model: const Model&, frame: loon::Frame&, zones: pointer::Zones&
         draw_panel(placed.panel, model, frame, body, ctx);
     }
     if asleep { panel_cue(frame, detail_cell(view, Placed { rect: column, .. }), theme, key[..], words); }
+    if !model.arranging && !boxes { detail_divider(model, frame, view, placement, zones); }
+    if model.arranging && model.dialog == Dialog.None { detail_arrange_controls(model, frame, view, placement, zones); }
     if model.arranging && model.dialog == Dialog.Picker { detail_picker(model, frame, area); }
     if model.dialog == Dialog.Help { detail_help(model, frame, area, zones); }
     if model.layout_menu { detail_layout_menu(model, frame, area, zones); }
