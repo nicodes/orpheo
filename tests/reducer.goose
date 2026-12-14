@@ -1042,7 +1042,10 @@ fn modes_keys_and_launcher() {
     assert(check::has(screen0[..], " EDIT ") && check::has(screen0[..], "Esc controls"));
     // At 80 columns, once the newest message has been up for four seconds, the hints name how to leave the code.
     model.now += 5000000000;
+    // A debug line neither takes the bottom line nor its room.
+    orpheo::log_add(model, orpheo::LogLevel.Debug, "walked the cache folder");
     let small = check::screen(model, 80, 24);
+    assert(!check::has(small[..], "walked the cache folder"));
     assert(check::has(small[..], "Esc controls"));
     check::press(model, host, check::ctrl('k'));
     assert(model.dialog == orpheo::Dialog.Help);

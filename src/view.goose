@@ -264,8 +264,16 @@ fn line_hints(model: const Model&, out: Hint[..MAX_HINTS]&) {
 // how to leave the code and help.
 let FRESH_MESSAGE_NS: i64 = 4000000000;
 
+// When the newest line the bottom line can show (not a debug line) was added, or -1.
+fn newest_message_when(model: const Model&) -> i64 {
+    var k = model.log.len - 1;
+    while k >= 0 && model.log[k].level == LogLevel.Debug { k -= 1; }
+    return if k >= 0 { model.log[k].when } else { -1 };
+}
+
 fn hint_room(model: const Model&, width: i32) -> i32 {
-    let fresh = model.log.len > 0 && model.now - model.log[model.log.len - 1].when < FRESH_MESSAGE_NS;
+    let when = newest_message_when(model);
+    let fresh = when >= 0 && model.now - when < FRESH_MESSAGE_NS;
     return if fresh { min(48, width / 2) } else { min(48, width / 3) };
 }
 
@@ -359,7 +367,8 @@ fn detail_newest_log(model: const Model&, frame: loon::Frame&, area: loon::Rect)
     var k = model.log.len - 1;
     while k >= 0 && seen < 3 {
         let e = model.log[k];
-        if e.session < 0 || e.session == shown || model.level == Level.Workspace {
+        // Debug lines (how Orpheo decided something) stay in the log panel.
+        if e.level != LogLevel.Debug && (e.session < 0 || e.session == shown || model.level == Level.Workspace) {
             if i < 0 { i = k; }
             if e.level != LogLevel.Info { i = k; break; }
             seen += 1;
@@ -369,7 +378,8 @@ fn detail_newest_log(model: const Model&, frame: loon::Frame&, area: loon::Rect)
     if i < 0 { return; }
     let entry = model.log[i];
     let fitted = fit_text(log_line(model, entry), area.width);
-    let style = match entry.level { Error => style_keyword(theme), Warning => style_accent(theme), Info => style_dim(theme) };
+    let style = match entry.level { Error => style_keyword(theme), Warning => style_accent(theme), Info => style_dim(theme),
+                        Debug => style_dim(theme) };
     loon::text(frame, area, area.x, area.y, fitted[..], style);
 }
 

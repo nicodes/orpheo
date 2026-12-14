@@ -210,10 +210,8 @@ fn flash_lines(model: Model&, first: i64, last: i64) {
 // redraw without it. A new message's time on the bottom line (`hint_room`) counts as one.
 fn decoration_deadline(model: const Model&) -> i64 {
     var next = -1;
-    if model.log.len > 0 {
-        let fresh = model.log[model.log.len - 1].when + FRESH_MESSAGE_NS;
-        if fresh > model.now { next = fresh; }
-    }
+    let when = newest_message_when(model);
+    if when >= 0 && when + FRESH_MESSAGE_NS > model.now { next = when + FRESH_MESSAGE_NS; }
     if model.current < 0 || model.sessions[model.current].editor < 0 { return next; }
     for d in loon::code_decorations(current_view(model)) {
         if d.expires != 0 && (next < 0 || d.expires < next) { next = d.expires; }
