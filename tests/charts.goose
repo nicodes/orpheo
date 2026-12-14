@@ -362,7 +362,7 @@ fn digits() {
     // Half-cell figures: the 1's top row sits in the lower half of the first cell row.
     assert(glyph(frame, 1, 0) == "▄" && glyph(frame, 0, 0) == " " && glyph(frame, 0, 1) == "▀");
     assert(glyph(frame, 1, 1) == "█" && glyph(frame, 0, 2) == "▄" && fg(frame, 1, 1) == loon::rgb(0xf8a21c));
-    assert(used == 7 && glyph(frame, 4, 2) == "b" && glyph(frame, 6, 2) == "m" && fg(frame, 4, 2) == loon::rgb(0x8a8580));
+    assert(used == 7 && glyph(frame, 4, 2) == "b" && glyph(frame, 6, 2) == "m" && fg(frame, 4, 2) == loon::rgb(0x9a948e));
     // Five rows: whole cells, each font pixel two cells wide.
     mark(frame, 12, 5);
     assert(charts::digits(frame, frame.area, "1", "") == 6);
@@ -492,7 +492,45 @@ fn record_forms() {
     assert(glyph(frame, 0, 0) == "b" && glyph(frame, 0, 2) == "h" && glyph(frame, 3, 2) == "█" && glyph(frame, 3, 0) == " ");
 }
 
+// The 256-colour ramp is Loon's: SIGNAL_STOPS sampled at 32 steps and converted together by `palette_ramp`; and on a
+// 256-colour scale a position picks its step.
+fn ramp_256() {
+    var converted = loon::ColorScale { .. };
+    loon::color_scale(converted, charts::SIGNAL_STOPS[..], loon::ColorProfile.Ansi256, charts::SIGNAL_RAMP_STEPS);
+    assert(converted.colors.len == charts::SIGNAL_RAMP_STEPS);
+    var bands = 0;
+    for c, i in converted.colors {
+        assert(c == charts::SIGNAL_RAMP_256[i]);
+        if i == 0 || c != converted.colors[i - 1] { bands += 1; }
+    }
+    assert(bands == 13);
+    let scale = charts::ColorScale { ramp: charts::SIGNAL_RAMP_256[..], .. };
+    assert(charts::scale_color(scale, 0.0) == charts::SIGNAL_RAMP_256[0]);
+    assert(charts::scale_color(scale, 1.0) == charts::SIGNAL_RAMP_256[31]);
+    assert(charts::scale_color(scale, NAN) == charts::SIGNAL_RAMP_256[0]);
+}
+
+// The waveform: a column per pixel pair coloured by loudness, the centre line where silent, the playhead's column.
+fn wave() {
+    var frame = loon::Frame { .. };
+    mark(frame, 8, 3);
+    charts::wave(frame, frame.area, [0.0, 0.0, 0.0, 0.0], NAN);
+    // Silence: only the centre line, in the axis colour, on the middle row.
+    for x in 0..8 as i32 { assert(glyph(frame, x, 0) == " " && glyph(frame, x, 1) != " " && glyph(frame, x, 2) == " "); }
+    mark(frame, 8, 3);
+    var full: f64[64] = [0.0; 64];
+    for i in 64 { full[i] = if i % 2 == 0 { 1.0 } else { -1.0 }; }
+    charts::wave(frame, frame.area, full[..], 0.5);
+    // Full scale, both ways in every column: every row has dots.
+    for y in 0..3 as i32 { assert(glyph(frame, 1, y) != " "); }
+    mark(frame, 1, 1);
+    let none: f64[0] = [];
+    charts::wave(frame, frame.area, none[..], 2.0);
+}
+
 fn main() {
+    ramp_256();
+    wave();
     scale();
     bars();
     bar_layout();

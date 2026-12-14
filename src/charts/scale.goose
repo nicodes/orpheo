@@ -8,7 +8,9 @@ import std;
 let GROUND = 0x0b0b0c;
 let BORDER = 0x292524;
 let TEXT = 0xe7e5e4;
-let DIM = 0x8a8580;
+// Dim text: 6.6:1 on the ground, 5.8:1 on the unlit panels and 5.1:1 on a border-coloured band, in true colour and
+// after 256-colour conversion (#949494); never under the 4.5:1 that small text needs.
+let DIM = 0x9a948e;
 let ACCENT = 0xf8a21c;
 let HIGHLIGHT = 0xfde68a;
 // The colour a lit element shows when it is off: beat lights, unlit steps, empty polar dots.
@@ -24,30 +26,41 @@ const SIGNAL_STOPS: loon::GradientStop[7] = [
     loon::GradientStop { 1.0, 0xfde68a },
 ];
 
-// The same scale for a 256-colour terminal: each stop is an exact entry of the xterm palette (234, 53, 89, 161, 202,
-// 214, 222), so a stepped scale (below) shows only these and never the in-between cube colours a smooth gradient lands
-// on.
-const SIGNAL_STOPS_256: loon::GradientStop[7] = [
-    loon::GradientStop { 0.0, 0x1c1c1c },
-    loon::GradientStop { 1.0 / 6.0, 0x5f005f },
-    loon::GradientStop { 2.0 / 6.0, 0x87005f },
-    loon::GradientStop { 3.0 / 6.0, 0xd7005f },
-    loon::GradientStop { 4.0 / 6.0, 0xff5f00 },
-    loon::GradientStop { 5.0 / 6.0, 0xffaf00 },
-    loon::GradientStop { 1.0, 0xffd787 },
+// The same scale on a 256-colour terminal: SIGNAL_STOPS sampled at 32 even steps and converted together by Loon's
+// `palette_ramp` (through `loon::color_scale`), so the bands climb steadily in lightness and never swing hue back and
+// forth; 13 bands from the palette's greys 234 and 235 through 53, 89, 125, 161, 167, 202, 208, 214, 215, 221 to
+// 222. Kept as a table so a frame never runs the conversion; tests/charts.goose checks it against Loon's own result.
+let SIGNAL_RAMP_STEPS = 32;
+const SIGNAL_RAMP_256: loon::Color[32] = [
+    loon::Color.Indexed { 234 }, loon::Color.Indexed { 234 }, loon::Color.Indexed { 235 },
+    loon::Color.Indexed { 235 }, loon::Color.Indexed { 53 }, loon::Color.Indexed { 53 }, loon::Color.Indexed { 53 },
+    loon::Color.Indexed { 53 }, loon::Color.Indexed { 53 }, loon::Color.Indexed { 89 }, loon::Color.Indexed { 89 },
+    loon::Color.Indexed { 89 }, loon::Color.Indexed { 125 }, loon::Color.Indexed { 125 },
+    loon::Color.Indexed { 125 }, loon::Color.Indexed { 125 }, loon::Color.Indexed { 161 },
+    loon::Color.Indexed { 167 }, loon::Color.Indexed { 167 }, loon::Color.Indexed { 167 },
+    loon::Color.Indexed { 167 }, loon::Color.Indexed { 202 }, loon::Color.Indexed { 202 },
+    loon::Color.Indexed { 208 }, loon::Color.Indexed { 208 }, loon::Color.Indexed { 208 },
+    loon::Color.Indexed { 214 }, loon::Color.Indexed { 215 }, loon::Color.Indexed { 215 },
+    loon::Color.Indexed { 221 }, loon::Color.Indexed { 222 }, loon::Color.Indexed { 222 },
 ];
 
-// A colour scale: stops at positions in 0..1, sampled with straight interpolation between neighbouring stops, or, when
-// `stepped`, as the nearest stop's own colour (for terminals with few colours, where an interpolated colour would land
-// on an unrelated palette entry).
+// A colour scale: stops at positions in 0..1, sampled with straight interpolation between neighbouring stops; or, when
+// `ramp` is given, its colours, already converted for the terminal (in even steps, the first for 0 and the last for
+// 1); or, when `stepped`, the nearest stop's own colour (for 16 colours, where an interpolated colour would land on an
+// unrelated palette entry).
 struct ColorScale {
     stops:   const loon::GradientStop[:] = SIGNAL_STOPS[..],
     stepped: bool                        = false,
+    ramp:    const loon::Color[:]        = SIGNAL_RAMP_256[..0],
 }
 
 // The colour at `position`; NaN and positions below 0 give the first stop, positions above 1 the last.
 // A scale with no usable stop gives the terminal's default colour.
 fn scale_color(scale: ColorScale, position: f64) -> loon::Color {
+    if scale.ramp.len > 0 {
+        let at = detail_clean(position, 0.0, 1.0);
+        return scale.ramp[clamp((at * (scale.ramp.len - 1) + 0.5) as! i64, 0, scale.ramp.len - 1)];
+    }
     if scale.stepped && scale.stops.len > 0 {
         let at = detail_clean(position, 0.0, 1.0);
         var best = 0;

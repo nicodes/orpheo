@@ -10,5 +10,5 @@ fn panel_spectrogram(model: const Model&, frame: loon::Frame&, body: loon::Rect,
     if !panel_has_data(model, frame, body, ctx) { return; }
     let s = model.sessions[ctx.session];
     charts::heat_ring(frame, body, s.history_ring, s.history[..],
-                      charts::Heat { scale: scale(model.theme), cutoff: 0.1, curve: 1.7, ground: style_text(model.theme), .. });
+                      charts::Heat { scale: scale(model.theme), low: QUIET_FLOOR, cutoff: 0.1, curve: 1.7, ground: style_text(model.theme), .. });
 }

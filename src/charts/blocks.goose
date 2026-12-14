@@ -29,7 +29,7 @@ struct BlockGrid {
     // separated by line breaks, each written on the middle cell row of its row and cut to the gutter.
     labels:      const u8[:] = "",
     label_width: i32         = 0,
-    label:       loon::Style = loon::Style { fg: loon::Color.Rgb { 0x8a, 0x85, 0x80 }, bg: loon::Color.Rgb { 0x0b, 0x0b, 0x0c }, .. },
+    label:       loon::Style = loon::Style { fg: loon::Color.Rgb { 0x9a, 0x94, 0x8e }, bg: loon::Color.Rgb { 0x0b, 0x0b, 0x0c }, .. },
 }
 
 // The surface pixel of time `time` in the window, unclamped (as a float, so far-away times stay exact).

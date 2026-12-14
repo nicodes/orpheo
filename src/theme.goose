@@ -30,8 +30,11 @@ struct Theme {
     flash:     u32 = 0x45125a,
     // An element that is off: an unlit beat, an empty step.
     unlit: u32 = charts::UNLIT,
-    // The signal scale, low to high, as the chart painters take it, and whether it is drawn as its stops only (in 256
-    // and 16 colours, so every colour shown is one of the stops and never an unrelated palette entry between them).
+    // Quiet marks over a chart: held peaks.
+    mark: u32 = 0x57534e,
+    // The signal scale, low to high, as the chart painters take it, and whether the terminal has few colours (256 or
+    // 16), where mixing two colours would land on an unrelated palette entry. In 256 colours the scale is drawn from
+    // Loon's converted ramp (`charts::SIGNAL_RAMP_256`), in 16 from its stops only.
     signal:  loon::GradientStop[7] = charts::SIGNAL_STOPS,
     stepped: bool                  = false,
     // The terminal's colour profile, from the session. Loon converts every colour to it; panels read it only where a
@@ -39,17 +42,13 @@ struct Theme {
     profile: loon::ColorProfile = loon::ColorProfile.TrueColor,
 }
 
-// The theme for a terminal's colour profile. In 256 colours the signal scale takes stops that are exact palette
-// entries and is drawn stepped (`charts::SIGNAL_STOPS_256`); in 16 colours it is stepped too. In 16 colours the border
+// The theme for a terminal's colour profile. In 256 colours the signal scale is drawn from the ramp Loon converts as a
+// whole (see `scale`); in 16 colours from its stops only. In 16 colours the border
 // and unlit greys (#292524, #1c1917) would land on black, the ground's own entry, so panel borders, unlit beats and
 // empty steps would vanish; there they take a grey that lands on dark grey instead.
 fn theme_for(profile: loon::ColorProfile) -> Theme {
     var theme = Theme { profile: profile, .. };
-    if profile == loon::ColorProfile.Ansi256 {
-        theme.signal = charts::SIGNAL_STOPS_256;
-        theme.stepped = true;
-    }
-    if profile == loon::ColorProfile.Ansi16 { theme.stepped = true; }
+    theme.stepped = profile == loon::ColorProfile.Ansi256 || profile == loon::ColorProfile.Ansi16;
     if profile == loon::ColorProfile.Ansi16 {
         if !shows_on_ground(theme, theme.border) { theme.border = 0x57534e; }
         if !shows_on_ground(theme, theme.unlit) { theme.unlit = 0x44403c; }
@@ -96,9 +95,16 @@ fn style_sounding(theme: const Theme&) -> loon::Style {
 }
 fn style_bar(theme: const Theme&) -> loon::Style { return loon::Style { fg: color(theme.ground), bg: color(theme.accent), bold: true, .. }; }
 
-fn scale(theme: const Theme&) -> charts::ColorScale { return charts::ColorScale { stops: theme.signal[..], stepped: theme.stepped }; }
+fn scale(theme: const Theme&) -> charts::ColorScale {
+    if theme.profile == loon::ColorProfile.Ansi256 { return charts::ColorScale { stops: theme.signal[..], ramp: charts::SIGNAL_RAMP_256[..], .. }; }
+    return charts::ColorScale { stops: theme.signal[..], stepped: theme.stepped, .. };
+}
 
 // The colour of a level 0..1 on the signal scale.
 fn signal_color(theme: const Theme&, level: f64) -> loon::Color { return charts::scale_color(scale(theme), level); }
 
 fn ground_of(theme: const Theme&) -> loon::Style { return style_text(theme); }
+
+// Where quiet starts on the signal scale for charts that colour whole areas (spectrogram, meters): above the scale's
+// first steps, which in 256 colours are the palette's greys 234 and 235 and would read as holes in the picture.
+let QUIET_FLOOR = 0.14;

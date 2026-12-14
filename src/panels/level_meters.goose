@@ -36,6 +36,6 @@ fn detail_meter_row(frame: loon::Frame&, body: loon::Rect, y: i32, rows: i64, na
     let label_width: i32 = 8;
     let bar = loon::Rect { body.x + 2, y, max(0, body.width - 2 - label_width), rows as i32 };
     charts::meter(frame, bar, detail_meter_position(rms), detail_meter_position(peak),
-                  charts::Meter { scale: scale(theme), track: color(theme.unlit), peak: color(theme.text), ground: style_text(theme), .. });
+                  charts::Meter { scale: scale(theme), low: QUIET_FLOOR, track: color(theme.unlit), peak: color(theme.text), ground: style_text(theme), .. });
     loon::text(frame, body, body.x + body.width - label_width + 1, y, db[..], style_dim(theme));
 }

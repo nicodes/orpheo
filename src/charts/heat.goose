@@ -130,8 +130,6 @@ fn heat_ring<T>(frame: loon::Frame&, area: loon::Rect, ring: HeatRing, storage: 
             if value <= options.cutoff { continue; }
             let shaped = pow((value - options.cutoff) / max(0.000001, 1.0 - options.cutoff), detail_clean(options.curve, 0.1, 8.0));
             let position = options.low + (options.high - options.low) * shaped;
-            // A stepped scale's lowest stop is a grey or near-black of the palette: there it is left as the ground.
-            if options.scale.stepped && options.scale.stops.len > 1 && position < options.scale.stops[1].position / 2.0 { continue; }
             let color = scale_color(options.scale, position);
             loon::surface_set(surface, x, y, loon::pixel_of(color));
         }
