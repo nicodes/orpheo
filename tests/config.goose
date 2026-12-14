@@ -79,7 +79,7 @@ fn round_trip() {
     // Printing what was read gives the same file.
     assert(has(text[..], "[start]\nworkspace = \"mission\"\nfile = \"stage\"\npattern = \"focus\"\n"));
     // The keys printed read back as the built-in bindings, in their order.
-    assert(has(text[..], "[keys]\nevaluate = [\"Ctrl+Enter\", \"Alt+Enter\", \"Ctrl+J\"]    # Play the pattern at the caret"));
+    assert(has(text[..], "[keys]\nevaluate = [\"Ctrl+Enter\", \"Alt+Enter\", \"Ctrl+J\", \"F7\"]    # Play the pattern at the caret"));
     assert(has(text[..], "mute = [\"m\", \"Alt+M\"]"));
     let keys = orpheo::config_bindings(config);
     var same = 0;

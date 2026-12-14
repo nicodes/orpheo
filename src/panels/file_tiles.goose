@@ -138,31 +138,30 @@ fn detail_tile(model: const Model&, frame: loon::Frame&, box: loon::Rect, file: 
 let LAUNCHER_TOP = 5;
 
 // The rows of the list, and its width (the preview of the selected file takes the rest where there is room).
-fn detail_launcher_rows(body: loon::Rect) -> i64 { return max(1, body.height as i64 - LAUNCHER_TOP - 2); }
+fn detail_launcher_rows(body: loon::Rect) -> i64 { return max(1, body.height as i64 - LAUNCHER_TOP); }
 
 fn launcher_list_width(body: loon::Rect) -> i32 { return if body.width >= 80 { min(40, body.width / 2 - 2) } else { body.width }; }
 
 fn launcher_first(model: const Model&, body: loon::Rect) -> i64 { return max(0, model.selected - detail_launcher_rows(body) + 1); }
 
-// Orpheo's name, the signal colours as a thin strip under it, and what the engine will do.
+// Orpheo's name, the signal colours as a thin strip under it, and the state: the engine and the workspace.
 fn detail_launcher_head(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
     let theme = model.theme;
     put(frame, body, 0, "O R P H E O", style_accent(theme));
+    let strip = min(body.width as i64, 72);
+    for x in strip {
+        put(frame, body, 1, "▀", loon::Style { fg: signal_color(theme, (x + 0.5) / strip), bg: color(theme.ground), .. }, x);
+    }
     let engine = model.default_caps.name[..];
     var line: u8[>..] = [];
     if engine.len > 0 {
         line.push(if engine[0] >= 'a' && engine[0] <= 'z' { engine[0] - 32 } else { engine[0] });
         line.append(engine[1..]);
-        line.append(" · ready when you open a file");
-    }
-    put(frame, body, 0, line[..], style_dim(theme), 14);
-    let strip = min(body.width as i64, 72);
-    for x in strip {
-        put(frame, body, 1, "▀", loon::Style { fg: signal_color(theme, (x + 0.5) / strip), bg: color(theme.ground), .. }, x);
+        line.append(" · ");
     }
     let count = model.files.len;
-    put(frame, body, 3, fit_text(str(count, if count == 1 { " pattern file in " } else { " pattern files in " },
-                                     model.workspace[..])[..], body.width)[..], style_dim(theme));
+    format(line, count, if count == 1 { " pattern file in " } else { " pattern files in " }, model.workspace[..]);
+    put(frame, body, 3, fit_text(line[..], body.width)[..], style_dim(theme));
 }
 
 // The start of the selected file: its patterns by name, then its first lines, labels and comments coloured.
@@ -204,7 +203,6 @@ fn detail_launcher_preview(model: const Model&, frame: loon::Frame&, area: loon:
 fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
     let theme = model.theme;
     let open = key_of(model, Command.ZoomIn, KeyContext.Browsing);
-    let new_file = key_of(model, Command.NewFile);
     let count = model.files.len;
     detail_launcher_head(model, frame, body);
     let width = launcher_list_width(body) as i64;
@@ -234,12 +232,8 @@ fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
     }
     if width < body.width {
         let x = body.x + width as i32 + 3;
-        detail_launcher_preview(model, frame, loon::Rect { x, body.y + LAUNCHER_TOP, body.x + body.width - x, body.height - LAUNCHER_TOP - 2 });
+        detail_launcher_preview(model, frame, loon::Rect { x, body.y + LAUNCHER_TOP, body.x + body.width - x, body.height - LAUNCHER_TOP });
     }
-    var help: u8[>..] = [];
-    format(help, "↑↓ choose · ", open[..], " opens the file and starts its sound · ", new_file[..], " makes a new one");
-    let fitted = fit_text(help[..], body.width);
-    put(frame, body, body.height as i64 - 1, fitted[..], style_dim(theme));
 }
 
 fn panel_file_tiles(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {

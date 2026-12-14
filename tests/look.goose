@@ -316,8 +316,22 @@ fn events_heights(model: orpheo::Model&, frame: loon::Frame&) {
         } else {
             assert(check::has(top[..], "times in cycles from the cycle's start"));
             assert(check::has(row_of(frame, 1)[..], "start end"));
+            // In time order: each start ("d.dd") no earlier than the one above.
             var events = 0;
-            for y in 2..height { if is_event(row_of(frame, y as i32)[..]) { events += 1; } }
+            var last = -1;
+            for y in 2..height {
+                let row = row_of(frame, y as i32);
+                if !is_event(row[..]) { continue; }
+                events += 1;
+                let text = trim(row[..]);
+                let from = text[(if starts_with(text, "▶") { 4 } else { 0 })..];
+                let cut = find(from, " ");
+                let start = if cut > 0 { from[..cut] } else { from };
+                assert(start.len == 4 && start[1] == '.');
+                let value = (start[0] - '0') as i64 * 100 + (start[2] - '0') as i64 * 10 + (start[3] - '0');
+                assert(value >= last);
+                last = value;
+            }
             assert(events >= 1);
         }
     }

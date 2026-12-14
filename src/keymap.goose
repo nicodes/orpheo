@@ -45,8 +45,9 @@ struct Binding {
 
 // Ctrl+Enter and Ctrl+. are Strudel's own keys. A terminal without the kitty keyboard protocol sends Ctrl+Enter as a
 // plain Enter and Ctrl+. as a plain dot, so Alt+Enter and Alt+. do the same everywhere, and F5 evaluates the whole
-// document. LIBRARY GAP (Loon): Loon reports Ctrl+Enter from the Windows console as Ctrl+J, and decodes a legacy
-// terminal's Ctrl+J (a line feed) as a plain Enter, so Ctrl+J is bound to evaluate as well. Alt+1 to Alt+9 mute the
+// document. Without an extended keyboard protocol Ctrl+Enter arrives as Ctrl+J (a line feed), so Ctrl+J is bound to
+// evaluate as well; F7 plays the pattern and F8 hushes on any terminal, and Windows Terminal, where Alt+Enter is the
+// terminal's own, names those in its hints until its reply settles what arrives (`KeyDelivery.function_first`). Alt+1 to Alt+9 mute the
 // pattern of that number (`MuteNumber`; the digit is read from the key). Every action that works while typing also has
 // a key from the set every terminal delivers (F-keys, Ctrl+letter, Alt+letter): Alt+H hushes where Ctrl+. and Alt+.
 // do not arrive (`arrives`), and the hints then name it.
@@ -54,11 +55,13 @@ let BINDINGS = [
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, control: true },
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, alt: true },
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Character, scalar: 'j', control: true },
+    Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Function, number: 7 },
     Binding { command: Command.EvaluateDocument, code: loon_terminal::KeyCode.Enter, control: true, shift: true },
     Binding { command: Command.EvaluateDocument, code: loon_terminal::KeyCode.Function, number: 5 },
     Binding { command: Command.Hush, code: loon_terminal::KeyCode.Character, scalar: '.', control: true },
     Binding { command: Command.Hush, code: loon_terminal::KeyCode.Character, scalar: '.', alt: true },
     Binding { command: Command.Hush, code: loon_terminal::KeyCode.Character, scalar: 'h', alt: true },
+    Binding { command: Command.Hush, code: loon_terminal::KeyCode.Function, number: 8 },
     Binding { command: Command.Save, code: loon_terminal::KeyCode.Character, scalar: 's', control: true },
     Binding { command: Command.NewFile, code: loon_terminal::KeyCode.Character, scalar: 'n', control: true },
     Binding { command: Command.Quit, code: loon_terminal::KeyCode.Character, scalar: 'q', control: true },
@@ -397,7 +400,9 @@ fn default_bindings(out: Binding[..MAX_BINDINGS]&) {
 // Which keys this terminal delivers as themselves (Loon's probe, app/session.goose): Ctrl+Enter apart from Enter
 // and Ctrl+J, Ctrl with punctuation at all, and Alt+Enter (Windows Terminal keeps it for full screen). Everything is
 // assumed to arrive until the probe says otherwise. F-keys, Ctrl+letter and Alt+letter always arrive.
-struct KeyDelivery { ctrl_enter: bool = true, ctrl_punctuation: bool = true, alt_enter: bool = true }
+// What the terminal delivers, for the hints. `function_first`: name an F-key where the command has one (Windows
+// Terminal before its reply settles which keys arrive: Ctrl+J for play would be true but reads as a riddle).
+struct KeyDelivery { ctrl_enter: bool = true, ctrl_punctuation: bool = true, alt_enter: bool = true, function_first: bool = false }
 
 // True when the terminal delivers this binding's key.
 fn arrives(b: Binding, delivery: KeyDelivery) -> bool {
@@ -409,14 +414,16 @@ fn arrives(b: Binding, delivery: KeyDelivery) -> bool {
     return true;
 }
 
-// The key a hint names for `command`: its first binding in `context` that this terminal delivers, else its first.
+// The key a hint names for `command`: its first binding in `context` that this terminal delivers (an F-key first
+// where `function_first`), else its first.
 fn command_key(bindings: const Binding[:], command: Command, context: KeyContext = KeyContext.Any,
                delivery: KeyDelivery = KeyDelivery { .. }) -> u8[>..] {
     var out: u8[>..] = [];
-    for pass in 4 {
+    for pass in 6 {
         for b in bindings {
             if b.command != command { continue; }
-            if pass < 2 && !arrives(b, delivery) { continue; }
+            if pass < 2 && (!delivery.function_first || b.code != loon_terminal::KeyCode.Function) { continue; }
+            if pass < 4 && !arrives(b, delivery) { continue; }
             let wide = pass % 2 == 1;
             let fits = if context == KeyContext.Any { wide || b.context == KeyContext.Any }
                        else { b.context == KeyContext.Any || b.context == context };

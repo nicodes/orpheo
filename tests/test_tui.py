@@ -470,6 +470,9 @@ class Journeys(unittest.TestCase):
             self.assertIn('id = "my-mix"', saved)
             self.assertIn('{ panel = "scope", weight = 2 }', saved)
             terminal.send(ESCAPE)
+            # Out of the layout mode and before anything plays, the charts are unlabelled; playing names them.
+            terminal.contains('plays this file')
+            terminal.send(F5)
             terminal.contains('SCOPE')
             terminal.send(CTRL_Q)
             terminal.restored()

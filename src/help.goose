@@ -29,15 +29,26 @@ fn key_of(model: const Model&, command: Command, context: KeyContext = KeyContex
 fn help_label(action: Action) -> const u8[:] { return action.about; }
 
 // The keys of an action as the screen writes them, every one the bindings give it, joined by " or ".
-fn help_keys(model: const Model&, command: Command) -> u8[>..] {
+fn help_keys(model: const Model&, command: Command, most: i64 = 0, width: i64 = 0) -> u8[>..] {
+    // The keys this terminal is known to deliver first (an F-key first where `function_first`), then the rest; at most `most` of them (0: all), and fewer
+    // where they would not fit `width` columns (0: any), so a key is never cut.
     var out: u8[>..] = [];
-    for b in config_bindings(model.config) {
-        if b.command != command { continue; }
-        var one: u8[>..] = [];
-        key_hint(b, one);
-        if find(out[..], one[..]) >= 0 { continue; }
-        if out.len > 0 { out.append(" or "); }
-        out.append(one[..]);
+    var count = 0;
+    for pass in 3 {
+        for b in config_bindings(model.config) {
+            if b.command != command { continue; }
+            if pass == 0 && (!model.keys.function_first || b.code != loon_terminal::KeyCode.Function) { continue; }
+            if pass < 2 && !arrives(b, model.keys) { continue; }
+            if most > 0 && count >= most { break; }
+            var one: u8[>..] = [];
+            key_hint(b, one);
+            if find(out[..], one[..]) >= 0 { continue; }
+            let joined = loon::text_width(out[..]) + (if out.len > 0 { 4 } else { 0 }) + loon::text_width(one[..]);
+            if width > 0 && out.len > 0 && joined > width { continue; }
+            if out.len > 0 { out.append(" or "); }
+            out.append(one[..]);
+            count += 1;
+        }
     }
     return out;
 }

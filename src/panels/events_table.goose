@@ -4,7 +4,7 @@ import loon;
 import math;
 import std;
 
-// The events in the engine's window, one per line: when (in cycles from the start of the current cycle), which
+// The events in the engine's window in time order, one per line: when (in cycles from the start of the current cycle), which
 // pattern, what it plays and its named parameters. The ones sounding now are marked ▶ and drawn in the accent colour.
 // The panel's title names the cycle ("Events · cycle 2"), and below 5 rows also the playhead (", now 0.42"): the
 // title costs no row and is never cut by the columns (see `events_title`). The rows go to events first; by the body's
@@ -65,9 +65,29 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
         row += 1;
         placed = true;
     }
-    for e in f.events {
-        if row >= body.height { break; }
+    // The events in time order, and from where they are listed: the first sounding one (or the first after the
+    // playhead) kept in view, a third of the way down.
+    var order: i64[>..] = [];
+    for e, i in f.events {
         if !panel_event(ctx, e) { continue; }
+        var at = order.len;
+        order.push(i);
+        while at > 0 && f.events[order[at - 1]].start > e.start {
+            order[at] = order[at - 1];
+            at -= 1;
+        }
+        order[at] = i;
+    }
+    var focus = order.len;
+    for k in order.len {
+        let e = f.events[order[k]];
+        if e.end > f.cycle || e.start > f.cycle { focus = k; break; }
+    }
+    let rows: i64 = body.height - row - (if placed { 0 } else { 1 });
+    let skip = clamp(focus - rows / 3, 0, max(0, order.len - rows));
+    for k in order.len - skip {
+        let e = f.events[order[skip + k]];
+        if row >= body.height { break; }
         if !placed && e.start > f.cycle {
             now_row();
             if row >= body.height { break; }

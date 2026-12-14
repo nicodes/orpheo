@@ -188,7 +188,8 @@ fn detail_top_line(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
             let out = key_of(model, Command.ZoomOut, KeyContext.Browsing);
             let into = key_of(model, Command.ZoomIn, KeyContext.Browsing);
             if after.len > 0 { after.append("   "); }
-            if level == Level.Workspace { if model.files.len > 0 { format(after, into[..], " opens"); } }
+            // At the Workspace level the selected row and the hints already say what Enter does.
+            if level == Level.Workspace {}
             else if level == Level.File { format(after, out[..], " ‹  ", into[..], " ›"); }
             else { format(after, out[..], " ‹"); }
         }
@@ -241,6 +242,8 @@ fn line_hints(model: const Model&, out: Hint[..MAX_HINTS]&) {
     let bit = level_bit(model.level);
     let config = editing_config(model) && model.level != Level.Workspace;
     let keys = config_bindings(model.config);
+    // The launcher: moving through the list comes first.
+    if model.level == Level.Workspace && model.sessions.len == 0 && model.files.len > 1 { detail_hint(out, "↑↓", "choose"); }
     for help in KEY_HELP {
         if out.len >= MAX_LINE_HINTS - 1 { break; }
         if (help.levels & bit) == 0 { continue; }
@@ -635,10 +638,31 @@ fn paint(model: const Model&, frame: loon::Frame&) {
     // The one panel that says how to start the sound: the largest chart shown.
     var cue_panel = PanelKind.Editor;
     var cue_area: i64 = 0;
+    var cue_rect = loon::Rect { .. };
     for placed in placement.leaves {
         if !panel_info(placed.panel).chart { continue; }
         let size: i64 = placed.rect.width * placed.rect.height;
-        if size > cue_area { cue_area = size; cue_panel = placed.panel; }
+        if size > cue_area { cue_area = size; cue_panel = placed.panel; cue_rect = placed.rect; }
+    }
+    // Before the sound starts the charts have nothing to show: without borders they lose their labels, and the cue
+    // sits in the middle of the whole column of empty charts, so the column reads as one quiet space.
+    var key: u8[>..] = [];
+    var words = "";
+    if session >= 0 && !boxes && !model.arranging && model.dialog != Dialog.Help && model.level != Level.Workspace {
+        let s = model.sessions[session];
+        if s.part < 0 && (s.status == EngineStatus.Stopped || s.status == EngineStatus.Failed) { key = key_of(model, Command.ToggleEngine); words = "starts the engine"; }
+        else if s.part < 0 && s.status == EngineStatus.Running && never_played(s) { key = key_of(model, Command.Evaluate); words = "plays this file"; }
+    }
+    let asleep = words.len > 0 && cue_area > 0;
+    var column = cue_rect;
+    if asleep {
+        for placed in placement.leaves {
+            let r = placed.rect;
+            if !panel_info(placed.panel).chart || r.x >= cue_rect.x + cue_rect.width || r.x + r.width <= cue_rect.x { continue; }
+            let top = min(column.y, r.y);
+            let bottom = max(column.y + column.height, r.y + r.height);
+            column = loon::Rect { column.x, top, column.width, bottom - top };
+        }
     }
     for placed in placement.leaves {
         // In the layout mode the selected cell is outlined instead of the focused panel.
@@ -653,6 +677,11 @@ fn paint(model: const Model&, frame: loon::Frame&) {
             ctx.pattern_line = model.sessions[model.current].patterns[p].eval_line as i32;
             // A pattern never evaluated has no events yet; name it by a line no event has.
             if ctx.pattern_line == 0 { ctx.pattern_line = -1; }
+        }
+        if asleep && panel_info(placed.panel).chart {
+            ctx.cue = false;
+            draw_panel(placed.panel, model, frame, detail_cell(view, placed), ctx);
+            continue;
         }
         if !boxes {
             let body = detail_open_panel(model, frame, view, placed, focused && placed.panel != PanelKind.Editor);
@@ -675,6 +704,7 @@ fn paint(model: const Model&, frame: loon::Frame&) {
             [loon::Title { text: title[..], style: title_style, .. }]);
         draw_panel(placed.panel, model, frame, body, ctx);
     }
+    if asleep { panel_cue(frame, detail_cell(view, Placed { rect: column, .. }), theme, key[..], words); }
     if model.arranging && model.dialog == Dialog.Picker { detail_picker(model, frame, area); }
     if model.dialog == Dialog.Help { detail_help(model, frame, area); }
 }
@@ -710,15 +740,16 @@ fn detail_help(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
         let i = first + k;
         if i >= entries.len { break; }
         let action = ACTIONS[entries[i]];
-        let keys = help_keys(model, action.command);
+        let key_width: i32 = 24;
+        let keys = help_keys(model, action.command, 2, key_width);
         let y = inner.y + 3 + k;
         let chosen = i == selected;
         let bg = if chosen { theme.selection } else { theme.unlit };
         loon::fill(frame, loon::Rect { inner.x - 1, y, inner.width + 2, 1 }, loon::Style { fg: color(theme.text), bg: color(bg), .. });
-        let key_width: i32 = 24;
         let about = fit_text(action.about, inner.width - key_width - 2);
         loon::text(frame, inner, inner.x, y, about[..], loon::Style { fg: color(if chosen { theme.text } else { theme.dim }), bg: color(bg), .. });
-        let shown_keys = fit_text(if keys.len > 0 { keys[..] } else { "no key" }, key_width);
+        var shown_keys = keys;
+        if keys.len == 0 { shown_keys.append("no key"); }
         loon::text(frame, inner, inner.x + inner.width - loon::text_width(shown_keys[..]) as i32, y, shown_keys[..],
                    loon::Style { fg: color(if keys.len > 0 { theme.accent } else { theme.dim }), bg: color(bg), .. });
     }

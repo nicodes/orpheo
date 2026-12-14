@@ -38,7 +38,7 @@ fn detail_time_pixel(options: BlockGrid, time: f64, pixels: i64) -> f64 {
 }
 
 // Blocks with their own colours, grid lines and a playhead at time `playhead` (NaN, or outside the window, draws
-// none). Each block keeps one empty pixel at its right end and, when a row is at least three pixels tall, at its
+// none), which stops at blocks. Each block keeps one empty pixel at its right end and, when a row is at least three pixels tall, at its
 // bottom, so neighbours stay apart. Blocks outside the window or on rows outside 0..rows are not drawn. A
 // colour may be RGB or a palette entry; `Color.Default` draws nothing.
 fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], playhead: f64,
@@ -104,12 +104,11 @@ fn blocks(frame: loon::Frame&, area: loon::Rect, items: const GridBlock[:], play
     }
     if playhead >= options.start && playhead <= options.start + options.span {
         let column = min(width - 1, detail_time_pixel(options, playhead, width) as! i64);
+        // The line stops at a block (the sounding note is bright already), so it never cuts a notch into one.
         for row in box.height {
-            let cell, _ = loon::cell_at(frame, (box.x + column) as i32, box.y + row);
-            // Over a solid block the line keeps the block's colour around it.
-            let solid = loon::glyph_at(frame, (box.x + column) as i32, box.y + row) == "█";
-            detail_paint_cell(frame, box.x + column, box.y + row, "▏",
-                              loon::Style { fg: options.playhead, bg: if solid { cell.style.fg } else { cell.style.bg }, .. });
+            let glyph = loon::glyph_at(frame, (box.x + column) as i32, box.y + row);
+            if glyph != " " && glyph != "▏" { continue; }
+            detail_paint_cell(frame, box.x + column, box.y + row, "▏", loon::Style { fg: options.playhead, bg: options.ground.bg, .. });
         }
     }
 }

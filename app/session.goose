@@ -184,7 +184,8 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
         let settled = capabilities.keys_established;
         model.keys = orpheo::KeyDelivery { ctrl_enter: settled && capabilities.ctrl_enter,
                                            ctrl_punctuation: settled && capabilities.ctrl_punctuation,
-                                           alt_enter: capabilities.name[..] != "windows-terminal" };
+                                           alt_enter:        capabilities.name[..] != "windows-terminal",
+                                           function_first: capabilities.name[..] == "windows-terminal" && !settled };
         var display = loon::Frame { .. };
         let source = detail_attach();
         defer {

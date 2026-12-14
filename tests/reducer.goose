@@ -440,8 +440,12 @@ fn layouts_and_focus() {
     open_tile(model, host, 0);
     // Stage (the code, the clock across the top, the spectrogram beside the code), deck, plain, each remembered per
     // level.
+    // Before anything plays the charts are one quiet column: no labels, one cue in its middle.
+    let quiet = check::screen(model, 160, 45);
+    assert(!check::has(quiet[..], "SPECTROGRAM") && !check::has(quiet[..], "WAVEFORM") && check::has(quiet[..], "plays this file"));
+    check::press(model, host, check::function(5));
     let shown4 = check::screen(model, 160, 45);
-    assert(check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "WAVEFORM") && !check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
+    assert(!check::has(shown4[..], "plays this file") && check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "WAVEFORM") && !check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
     check::press(model, host, check::function(3));
     let shown5 = check::screen(model, 160, 45);
     assert(model.layouts[1] == 1 && check::has(shown5[..], "PIANO ROLL") && check::has(shown5[..], "PATTERNS"));
@@ -1028,9 +1032,12 @@ fn modes_keys_and_launcher() {
     var model = orpheo::Model { prompt: prompt, .. };
     model.editors.push(&code);
     begin(directory[..], model, host);
-    // The launcher: the name, the engine, and the selected file's patterns beside the list.
+    // The launcher: the name, the state (engine and workspace), and the selected file's patterns beside the list;
+    // what Enter does is said by the selected row and the hints only.
     let launcher = check::screen(model, 120, 30);
-    assert(check::has(launcher[..], "O R P H E O") && check::has(launcher[..], "Null · ready when you open a file"));
+    assert(check::has(launcher[..], "O R P H E O") && check::has(launcher[..], "Null · 2 pattern files in "));
+    assert(check::has(launcher[..], "↑↓ choose") && check::has(launcher[..], "Enter opens it"));
+    assert(find(launcher[..find(launcher[..], "\n")], "opens") < 0 && !check::has(launcher[..], "starts its sound"));
     assert(check::has(launcher[..], "A.STRUDEL") && check::has(launcher[..], "3 patterns: $, bass, $"));
     check::press(model, host, check::down());
     let second = check::screen(model, 120, 30);
@@ -1068,6 +1075,21 @@ fn modes_keys_and_launcher() {
     assert(check::has(screen4[..], "Ctrl+J play"));
     check::press(model, host, check::alt('h'));
     assert(check::log_has(model, "hush"));
+    // Windows Terminal before its reply settles what arrives: F-keys for play and hush, and F7 plays.
+    model.keys = orpheo::KeyDelivery { ctrl_enter: false, ctrl_punctuation: false, alt_enter: false, function_first: true };
+    let screen5w = check::screen(model, 120, 30);
+    assert(check::has(screen5w[..], "F7 play") && check::has(screen5w[..], "F8 hush"));
+    // The command list: at most two keys an action, the delivered ones first, never cut.
+    check::press(model, host, check::function(1));
+    let list = check::screen(model, 120, 40);
+    assert(check::has(list[..], "F7 or Ctrl+J") && check::has(list[..], "F8 or Alt+H") && !check::has(list[..], "…"));
+    check::press(model, host, check::escape());
+    let before = model.log.len;
+    check::press(model, host, check::function(7));
+    orpheo::settle(model, host);
+    var played = false;
+    for i in before..model.log.len { if find(orpheo::log_line(model, model.log[i]), "eval #") >= 0 { played = true; } }
+    assert(played);
     model.keys = orpheo::KeyDelivery { .. };
     // A click on a pattern's row focuses it; a second click goes into it.
     check::press(model, host, check::function(3));
