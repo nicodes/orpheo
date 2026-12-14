@@ -113,5 +113,5 @@ fn signal_color(theme: const Theme&, level: f64) -> loon::Color { return charts:
 fn ground_of(theme: const Theme&) -> loon::Style { return style_text(theme); }
 
 // Where quiet starts on the signal scale for charts that colour whole areas (spectrogram, meters): above the scale's
-// first steps, which in 256 colours are the palette's darkest blue and purple and would read as holes in the picture.
+// first steps, which in 256 colours are the palette's dark grey 234 and deep purple 53 and would read as holes in the picture.
 let QUIET_FLOOR = 0.14;

@@ -2,7 +2,7 @@
 // removing, hiding and pinning, undo, dragging a border, saving to Orpheo's own layouts file, and leaving with or
 // without saving.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.7.0";
+import loon from "nicodes/loon@v0.7.1";
 import .support;
 import os;
 import std;

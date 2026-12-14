@@ -1,7 +1,7 @@
 // The configuration file: the built-in configuration printed and read back, a complete example, every kind of
 // mistake noted with its file and line, the workspace file over the user's, and the reducer putting it all in use.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.7.0";
+import loon from "nicodes/loon@v0.7.1";
 import .support;
 import os;
 import std;

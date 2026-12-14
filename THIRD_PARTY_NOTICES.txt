@@ -1,5 +1,5 @@
 This build of Orpheo includes the Goose runtime (aardappel/goose, built from the
-commit named in goose.pin) under the Apache License 2.0, and Loon v0.7.0 and
+commit named in goose.pin) under the Apache License 2.0, and Loon v0.7.1 and
 Aukio v0.9.1 (github.com/nicodes/loon, github.com/nicodes/aukio) under the MIT
 License; both licence texts follow.
 

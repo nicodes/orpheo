@@ -1,7 +1,7 @@
 // The chart painters, headlessly: exact cells and colours on small frames, the edge cases every painter must
 // survive, and that nothing is ever written outside the area a painter is given.
 import charts from "../src/charts";
-import loon from "nicodes/loon@v0.7.0";
+import loon from "nicodes/loon@v0.7.1";
 import math;
 import std;
 

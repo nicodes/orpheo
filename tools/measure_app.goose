@@ -4,7 +4,7 @@
 //
 //     goose run tools/measure_app.goose -- [frames]
 import orpheo from "..";
-import loon from "nicodes/loon@v0.7.0";
+import loon from "nicodes/loon@v0.7.1";
 import os;
 import std;
 

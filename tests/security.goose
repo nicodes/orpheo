@@ -1,7 +1,7 @@
 // Boundaries: Orpheo reads and writes only plain files directly inside the workspace folder, never through a path in
 // a name, never over an existing file when creating one, and never a name Windows would treat as a device.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.7.0";
+import loon from "nicodes/loon@v0.7.1";
 import .support;
 import os;
 import std;

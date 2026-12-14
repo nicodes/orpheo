@@ -2,7 +2,7 @@
 // chrome-headless-shell sent while running Orpheo's glue with @strudel/web (captured once; nothing here needs a browser
 // or the network).
 import orpheo from "..";
-import loon from "nicodes/loon@v0.7.0";
+import loon from "nicodes/loon@v0.7.1";
 import std;
 
 // Results of Runtime.evaluate on the glue, as the browser sent them.
