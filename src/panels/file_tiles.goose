@@ -35,11 +35,13 @@ fn tile_grid(body: loon::Rect, count: i64) -> i64, i64, i64, i64 {
     return best, shown, width / best, max(1, tile_height);
 }
 
-// The newest log line of a session, or "".
+// The newest log line of a session, debug lines aside, or "".
 fn detail_last_log(model: const Model&, session: i64) -> const u8[:], LogLevel {
     var i = model.log.len - 1;
     while i >= 0 {
-        if model.log[i].session == session { return log_line(model, model.log[i]), model.log[i].level; }
+        if model.log[i].session == session && model.log[i].level != LogLevel.Debug {
+            return log_line(model, model.log[i]), model.log[i].level;
+        }
         i -= 1;
     }
     return "", LogLevel.Info;

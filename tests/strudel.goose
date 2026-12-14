@@ -149,7 +149,7 @@ fn said() -> u8[>..] {
             Status s => match s.status {
                 Stopped => "stopped", Starting => "starting", Running => "running", Failed => "failed",
             },
-            Log l => match l.level { Info => "info", Warning => "warning", Error => "error" },
+            Log l => match l.level { Info => "info", Warning => "warning", Error => "error", Debug => "debug" },
             EvalError => "eval-error",
             Version => "version",
             Tempo => "tempo",
@@ -829,6 +829,7 @@ fn stale_profiles() {
 
 fn main() {
     stale_profiles();
+    cache_walk();
     starts_and_plays();
     telemetry();
     controls_and_errors();
@@ -844,4 +845,110 @@ fn main() {
     popups();
     sampler_lines();
     print("strudel: ok\n");
+}
+
+// The walk to the profiles folder, every combination of what the folder above lets through and what a component is,
+// against the rules restated one by one, and the cases of real machines.
+fn cache_walk() {
+    let gates = [orpheo::WalkGate.Trusted, orpheo::WalkGate.Unchecked, orpheo::WalkGate.Sticky];
+    let kinds = [orpheo::WalkKind.Missing, orpheo::WalkKind.Folder, orpheo::WalkKind.Link, orpheo::WalkKind.Other];
+    let owners = [orpheo::WalkOwner.Mine, orpheo::WalkOwner.MineShared, orpheo::WalkOwner.System,
+                  orpheo::WalkOwner.SystemShared, orpheo::WalkOwner.Someone, orpheo::WalkOwner.Unknown];
+    var combos = 0;
+    var going = 0;
+    for gate in gates {
+        for kind in kinds {
+            for owner in owners {
+                for sticky in [false, true] {
+                    for last in [false, true] {
+                        for make in [false, true] {
+                            combos += 1;
+                            let v = orpheo::walk_step(gate, kind, owner, sticky, last, make);
+                            if walk_goes_on(v) { going += 1; }
+                            walk_rules(gate, kind, owner, sticky, last, make, v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert(combos == 576);
+    // Real machines. Linux and macOS: / and /home the system's, the home folder the user's, ~/.cache the user's.
+    assert(orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.System, false, false, false) == orpheo::WalkVerdict.Pass);
+    // /tmp: the system's, shared, sticky; a folder the user made in it passes, another user's is refused.
+    let tmp = orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.SystemShared, true, false, false);
+    assert(tmp == orpheo::WalkVerdict.PassSticky);
+    assert(orpheo::walk_gate_below(tmp) == orpheo::WalkGate.Sticky);
+    assert(orpheo::walk_step(orpheo::WalkGate.Sticky, orpheo::WalkKind.Folder, orpheo::WalkOwner.Mine, false, false, false) == orpheo::WalkVerdict.Pass);
+    assert(orpheo::walk_step(orpheo::WalkGate.Sticky, orpheo::WalkKind.Folder, orpheo::WalkOwner.Someone, false, false, false) == orpheo::WalkVerdict.RefuseInSticky);
+    // Run as root, /tmp is root's own, so shared and sticky: the same as the system's.
+    assert(orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.MineShared, true, false, false) == orpheo::WalkVerdict.PassSticky);
+    // Windows: C:\ the system's, shared, sticky; C:\Users below it the system's alone.
+    assert(orpheo::walk_step(orpheo::WalkGate.Sticky, orpheo::WalkKind.Folder, orpheo::WalkOwner.System, false, false, false) == orpheo::WalkVerdict.Pass);
+    // A shared folder that is not sticky, and a link in a sticky one, are refused.
+    assert(orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.MineShared, false, false, false) == orpheo::WalkVerdict.RefuseShared);
+    assert(orpheo::walk_step(orpheo::WalkGate.Sticky, orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, false, false) == orpheo::WalkVerdict.RefuseLink);
+    // A home folder on NFS or an overlay: used with the warning; a link below it (Fedora Atomic's /home on a composefs
+    // /) is followed under the same warning.
+    let nfs = orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.Unknown, false, false, false);
+    assert(nfs == orpheo::WalkVerdict.PassUnknown);
+    assert(orpheo::walk_step(orpheo::walk_gate_below(nfs), orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, false, false) == orpheo::WalkVerdict.Follow);
+    var line: u8[>..] = [];
+    orpheo::walk_line(line, "/tmp", orpheo::WalkKind.Folder, orpheo::WalkOwner.SystemShared, true, tmp);
+    assert(line[..] == "cache folder walk: /tmp: the system's, others may write, sticky -> passes (only a folder of yours or the system's below)");
+    orpheo::walk_line(line, "/x", orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, orpheo::WalkVerdict.Follow);
+    assert(line[..] == "cache folder walk: /x: a link -> followed");
+}
+
+// Whether a verdict lets the walk go on.
+fn walk_goes_on(v: orpheo::WalkVerdict) -> bool {
+    return v == orpheo::WalkVerdict.Pass || v == orpheo::WalkVerdict.PassSticky || v == orpheo::WalkVerdict.PassUnknown
+        || v == orpheo::WalkVerdict.Follow || v == orpheo::WalkVerdict.Make;
+}
+
+// The walk's rules, each on its own, for one combination and its verdict.
+fn walk_rules(gate: orpheo::WalkGate, kind: orpheo::WalkKind, owner: orpheo::WalkOwner, sticky: bool, last: bool,
+              make: bool, v: orpheo::WalkVerdict) {
+    let mine = owner == orpheo::WalkOwner.Mine;
+    let system = owner == orpheo::WalkOwner.System;
+    let shared = owner == orpheo::WalkOwner.MineShared || owner == orpheo::WalkOwner.SystemShared;
+    // Nothing there: made where Orpheo makes it, else the place does not apply; whatever else is said.
+    if kind == orpheo::WalkKind.Missing {
+        assert(v == (if make { orpheo::WalkVerdict.Make } else { orpheo::WalkVerdict.Missing }));
+        return;
+    }
+    assert(v != orpheo::WalkVerdict.Make && v != orpheo::WalkVerdict.Missing);
+    if kind == orpheo::WalkKind.Other {
+        assert(v == orpheo::WalkVerdict.RefuseNotFolder);
+        return;
+    }
+    // A link: never followed in a folder others can add to, nor as the profiles folder; otherwise followed (below a
+    // folder whose owner is unknown, under that folder's warning).
+    if kind == orpheo::WalkKind.Link {
+        if last { assert(v == orpheo::WalkVerdict.RefuseLastLink); }
+        else if gate == orpheo::WalkGate.Sticky { assert(v == orpheo::WalkVerdict.RefuseLink); }
+        else { assert(v == orpheo::WalkVerdict.Follow); }
+        return;
+    }
+    assert(v != orpheo::WalkVerdict.Follow);
+    // Another user's folder never passes.
+    if owner == orpheo::WalkOwner.Someone { assert(!walk_goes_on(v)); }
+    // In a sticky folder only a folder of the user's or the system's alone passes (the system's not as the last).
+    if gate == orpheo::WalkGate.Sticky {
+        assert(walk_goes_on(v) == (mine || (system && !last)));
+        if walk_goes_on(v) { assert(v == orpheo::WalkVerdict.Pass); }
+        return;
+    }
+    // The profiles folder: the user's alone, or unknown with the warning.
+    if last {
+        assert(walk_goes_on(v) == (mine || owner == orpheo::WalkOwner.Unknown));
+        if owner == orpheo::WalkOwner.Unknown { assert(v == orpheo::WalkVerdict.PassUnknown); }
+        if shared { assert(v == orpheo::WalkVerdict.RefuseShared); }
+        return;
+    }
+    // On the way: the user's or the system's alone pass; unknown with the warning; shared only when sticky.
+    if mine || system { assert(v == orpheo::WalkVerdict.Pass); }
+    if owner == orpheo::WalkOwner.Unknown { assert(v == orpheo::WalkVerdict.PassUnknown); }
+    if shared { assert(v == (if sticky { orpheo::WalkVerdict.PassSticky } else { orpheo::WalkVerdict.RefuseShared })); }
+    if owner == orpheo::WalkOwner.Someone { assert(v == orpheo::WalkVerdict.RefuseOwner); }
 }

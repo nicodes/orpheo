@@ -11,6 +11,7 @@ fn detail_log_style(theme: const Theme&, level: LogLevel) -> loon::Style {
         Info => style_text(theme),
         Warning => style_accent(theme),
         Error => style_keyword(theme),
+        Debug => style_dim(theme),
     };
 }
 

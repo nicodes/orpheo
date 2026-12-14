@@ -39,7 +39,8 @@ enum EngineRequest {
     SetTempo { bpm: f64 },
 }
 
-enum LogLevel { Info, Warning, Error }
+// `Debug` lines say how Orpheo decided something (the walk to the browser's profiles folder); the log shows them dimmed.
+enum LogLevel { Info, Warning, Error, Debug }
 
 // What an engine reports on the event channel. The text of a message (a log line, a version string, an error) is held
 // in a byte arena beside the messages, so a message stays small however long its text is.
