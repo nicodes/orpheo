@@ -703,7 +703,7 @@ class Profiles(Journeys):
         # is refused itself, before its link is reached.
         target = self.path / 'elsewhere'
         target.mkdir(mode=0o700)
-        for mode, line in ((0o1777, 'is a link in a folder others can write to'), (0o777, 'others can write to')):
+        for mode, line in ((0o1777, 'is a link in a folder others can add to'), (0o777, 'others can write to')):
             shared = self.path / f'shared-{mode:o}'
             shared.mkdir()
             shared.chmod(mode)
@@ -796,6 +796,86 @@ class Profiles(Journeys):
         self.addCleanup(subprocess.run, ['sudo', '-n', 'umount', str(base / 'merged')], check=False)
         self.environment.update({'XDG_CACHE_HOME': '', 'HOME': str(base / 'merged')})
         self.start_and_quit('could not establish who may change', 'the browser exited with status 1')
+        # A home reached through a link in that overlay, as Fedora Atomic's /home links to var/home on a composefs /:
+        # the link is followed under the same one warning, and the profiles go where it leads.
+        home = self.path / 'real-home'
+        home.mkdir(mode=0o700)
+        subprocess.run(['sudo', '-n', 'ln', '-s', str(home), str(base / 'merged' / 'home')], check=True)
+        self.environment['HOME'] = str(base / 'merged' / 'home')
+        self.start_and_quit('could not establish who may change', 'the browser exited with status 1',
+                            once=('could not establish',))
+        self.assertTrue((home / '.cache' / 'orpheo').is_dir() or (home / 'Library').exists())
+
+    def mapped_namespace(self, uid_map, gid_map, inner):
+        """Skips unless `id -u` in a user namespace with these maps, written from outside as the journey terminal
+        writes them, says `inner`."""
+        from test_tui import Terminal
+        probe = Path(tempfile.mkdtemp(prefix='orpheo-ns-'))
+        self.addCleanup(shutil.rmtree, probe, True)
+        script = probe / 'id.sh'
+        script.write_text(f'#!/bin/sh\nid -u > "{probe}/uid"\n')
+        script.chmod(0o755)
+        try:
+            Terminal.run_mapped([str(script)], (uid_map, gid_map))
+            got = (probe / 'uid').read_text().strip()
+        except Exception as e:
+            self.skipTest(f'no user namespace with that map here ({e})')
+        if got != str(inner):
+            self.skipTest(f'no user namespace with that map here (inside, uid {got})')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'user namespaces are Linux only')
+    def test_the_default_place_starts_where_only_the_user_is_mapped(self):
+        # `unshare -r`, bwrap, flatpak: the user is mapped (here to 0) and the host's root is not, so the system's
+        # folders show as the overflow user's: whose they are cannot be told. One warning, and the default place is
+        # used.
+        uid, gid = os.getuid(), os.getgid()
+        self.mapped_namespace(f'0 {uid} 1', f'0 {gid} 1', 0)
+        self.environment['XDG_CACHE_HOME'] = ''
+        self.start_and_quit('could not establish who may change', 'the browser exited with status 1',
+                            once=('could not establish',), user_map=(f'0 {uid} 1', f'0 {gid} 1'))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'user namespaces are Linux only')
+    def test_the_default_place_starts_in_a_keep_id_container(self):
+        # toolbox, distrobox, rootless podman with keep-id: the namespace's 0 is a subordinate host user, the user
+        # keeps their own id (inner 1000), and the host's root is not mapped. One warning, and the default place is
+        # used.
+        if subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode != 0:
+            self.skipTest('a map of another host user needs root (sudo)')
+        uid, gid = os.getuid(), os.getgid()
+        self.mapped_namespace(f'0 100001 1\\n1000 {uid} 1', f'0 100001 1\\n1000 {gid} 1', 1000)
+        self.environment['XDG_CACHE_HOME'] = ''
+        self.start_and_quit('could not establish who may change', 'the browser exited with status 1',
+                            once=('could not establish',),
+                            user_map=(f'0 100001 1\\n1000 {uid} 1', f'0 100001 1\\n1000 {gid} 1'))
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root owns the folders it makes for anyone')
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX paths')
+    def test_two_leading_slashes_are_one_root(self):
+        # `//tmp/x/mine` is `/tmp/x/mine` on POSIX, not a share named `tmp/x`: every folder from / down is checked, so
+        # a folder others can write to on the way is refused.
+        shared = self.path / 'open'
+        shared.mkdir()
+        shared.chmod(0o777)
+        self.addCleanup(shared.chmod, 0o700)
+        self.environment['XDG_CACHE_HOME'] = '/' + str(shared / 'mine')
+        self.start_and_quit('others can write to')
+        self.assertEqual(list(shared.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), '/proc/self is Linux')
+    def test_a_proc_self_link_is_resolved_and_walked(self):
+        # `/proc/self/cwd` is a link whose target is the real folder (here the test's own): it is followed and its
+        # target walked from the root. /proc's owners cannot be told, so the one warning is given.
+        self.environment['XDG_CACHE_HOME'] = '/proc/self/cwd/cache'
+        self.start_and_quit('the browser exited with status 1', once=('could not establish',))
+        self.assertTrue(self.temp.is_dir())
+        # A target that is a path to something else (fd 0, the terminal): not a folder, refused.
+        self.environment['XDG_CACHE_HOME'] = '/proc/self/fd/0/cache'
+        self.start_and_quit('is not a folder')
+        # A target that is not a path (a pipe's `pipe:[N]`, here a link holding that text) names nothing: refused,
+        # never another place instead.
+        os.symlink('pipe:[123]', self.path / 'pipe')
+        self.environment['XDG_CACHE_HOME'] = str(self.path / 'pipe' / 'cache')
+        self.start_and_quit('a link on the way leads nowhere')
 
     def test_a_cache_root_ending_in_a_dot_is_the_folder(self):
         # `cache/.` and `cache/` name the cache folder itself; `cache/..` is refused with a clear line.

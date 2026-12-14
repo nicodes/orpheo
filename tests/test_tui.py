@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -30,7 +31,8 @@ class Terminal:
     """Orpheo in a pseudo-terminal, behind tests/pty_session.py, which reports its exit status and whether it put
     the terminal's modes back. These journeys run on the null engine, whatever browser the machine has."""
 
-    def __init__(self, *args, cwd, columns=80, rows=24, engine='null', config_home=None, user_namespace=False):
+    def __init__(self, *args, cwd, columns=80, rows=24, engine='null', config_home=None, user_namespace=False,
+                 user_map=None):
         self.master, self.slave = pty.openpty()
         self.screen = pyte.Screen(columns, rows)
         self.stream = pyte.Stream(self.screen)
@@ -39,11 +41,25 @@ class Terminal:
         self.reports = bytearray()
         self.resize(columns, rows)
 
+        # `user_map`: (uid map, gid map) for a user namespace of Orpheo's own, written from outside once the child has
+        # made it, as a container runtime does: by this process when the maps name only its own ids, else by root
+        # (sudo). Either way Orpheo's ids are already the inner ones the maps give the caller, so it needs no
+        # capabilities in the namespace.
+        if user_map:
+            made, self.made_ns = os.pipe()
+            self.go_ns, go = os.pipe()
+            self.map_writer = threading.Thread(target=Terminal.write_maps, args=(made, go, user_map), daemon=True)
+            self.map_writer.start()
+
         def attach_terminal():
             if user_namespace:
                 # A user namespace without a mapping, as some sandboxes run programs: the process's user is then the
                 # overflow user, who seems to own every file.
                 os.unshare(os.CLONE_NEWUSER)
+            if user_map:
+                os.unshare(os.CLONE_NEWUSER)
+                os.write(self.made_ns, str(os.getpid()).encode())
+                os.read(self.go_ns, 1)
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
@@ -63,6 +79,10 @@ class Terminal:
                  *args],
                 stdin=self.slave, stdout=self.slave, stderr=self.slave, cwd=cwd,
                 preexec_fn=attach_terminal, pass_fds=(reply, release), env=env)
+            if user_map:
+                self.map_writer.join(10)
+                os.close(self.made_ns)
+                os.close(self.go_ns)
         except BaseException:
             for descriptor in (self.master, self.slave, self.report, self.release):
                 os.close(descriptor)
@@ -70,6 +90,63 @@ class Terminal:
         finally:
             os.close(reply)
             os.close(release)
+
+    @staticmethod
+    def write_maps(made, go, user_map):
+        """Reads the child's pid from `made`, writes its user namespace's maps, and releases it through `go`."""
+        pid = int(os.read(made, 32))
+        os.close(made)
+        own = all(line.split()[1] in (str(os.getuid()), str(os.getgid()))
+                  for line in (*user_map[0].split('\\n'), *user_map[1].split('\\n')))
+        try:
+            if own:
+                try:
+                    with open(f'/proc/{pid}/setgroups', 'w') as f:
+                        f.write('deny')
+                    for name, text in (('uid_map', user_map[0]), ('gid_map', user_map[1])):
+                        with open(f'/proc/{pid}/{name}', 'w') as f:
+                            f.write(text.replace('\\n', '\n'))
+                except PermissionError:
+                    # Some systems (Ubuntu's AppArmor) let only root write even a user's own map.
+                    own = False
+            if not own:
+                script = (f"printf '{user_map[0]}\\n' > /proc/{pid}/uid_map && "
+                          f"printf '{user_map[1]}\\n' > /proc/{pid}/gid_map")
+                subprocess.run(['sudo', '-n', 'sh', '-c', script], check=True, capture_output=True)
+        finally:
+            os.write(go, b'x')
+            os.close(go)
+
+    @staticmethod
+    def run_mapped(command, user_map):
+        """Runs `command` in a user namespace with `user_map` (uid map, gid map; lines joined by a literal `\\n`),
+        written from outside as for the journeys."""
+        made_r, made_w = os.pipe()
+        go_r, go_w = os.pipe()
+        failed = []
+
+        def writer():
+            try:
+                Terminal.write_maps(made_r, go_w, user_map)
+            except Exception as e:
+                failed.append(e)
+
+        thread = threading.Thread(target=writer, daemon=True)
+        thread.start()
+
+        def enter():
+            os.unshare(os.CLONE_NEWUSER)
+            os.write(made_w, str(os.getpid()).encode())
+            os.read(go_r, 1)
+
+        try:
+            subprocess.run(command, preexec_fn=enter, check=True, timeout=30)
+        finally:
+            thread.join(10)
+            os.close(made_w)
+            os.close(go_r)
+        if failed:
+            raise failed[0]
 
     def __enter__(self):
         try:

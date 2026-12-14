@@ -888,10 +888,11 @@ fn cache_walk() {
     // A shared folder that is not sticky, and a link in a sticky one, are refused.
     assert(orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.MineShared, false, false, false) == orpheo::WalkVerdict.RefuseShared);
     assert(orpheo::walk_step(orpheo::WalkGate.Sticky, orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, false, false) == orpheo::WalkVerdict.RefuseLink);
-    // A home folder on NFS or an overlay: used with the warning; a link below it is not followed.
+    // A home folder on NFS or an overlay: used with the warning; a link below it (Fedora Atomic's /home on a composefs
+    // /) is followed under the same warning.
     let nfs = orpheo::walk_step(orpheo::WalkGate.Trusted, orpheo::WalkKind.Folder, orpheo::WalkOwner.Unknown, false, false, false);
     assert(nfs == orpheo::WalkVerdict.PassUnknown);
-    assert(orpheo::walk_step(orpheo::walk_gate_below(nfs), orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, false, false) == orpheo::WalkVerdict.RefuseLink);
+    assert(orpheo::walk_step(orpheo::walk_gate_below(nfs), orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, false, false) == orpheo::WalkVerdict.Follow);
     var line: u8[>..] = [];
     orpheo::walk_line(line, "/tmp", orpheo::WalkKind.Folder, orpheo::WalkOwner.SystemShared, true, tmp);
     assert(line[..] == "cache folder walk: /tmp: the system's, others may write, sticky -> passes (only a folder of yours or the system's below)");
@@ -921,11 +922,12 @@ fn walk_rules(gate: orpheo::WalkGate, kind: orpheo::WalkKind, owner: orpheo::Wal
         assert(v == orpheo::WalkVerdict.RefuseNotFolder);
         return;
     }
-    // A link: followed only from a folder of the user's or the system's alone, and never as the profiles folder.
+    // A link: never followed in a folder others can add to, nor as the profiles folder; otherwise followed (below a
+    // folder whose owner is unknown, under that folder's warning).
     if kind == orpheo::WalkKind.Link {
         if last { assert(v == orpheo::WalkVerdict.RefuseLastLink); }
-        else if gate == orpheo::WalkGate.Trusted { assert(v == orpheo::WalkVerdict.Follow); }
-        else { assert(v == orpheo::WalkVerdict.RefuseLink); }
+        else if gate == orpheo::WalkGate.Sticky { assert(v == orpheo::WalkVerdict.RefuseLink); }
+        else { assert(v == orpheo::WalkVerdict.Follow); }
         return;
     }
     assert(v != orpheo::WalkVerdict.Follow);

@@ -177,9 +177,9 @@ enum WalkVerdict {
     Pass,
     // A sticky folder others may add to: below it, only a folder of the user's or the system's alone.
     PassSticky,
-    // A folder whose owner could not be established: used, with one warning; no link below it is followed.
+    // A folder whose owner could not be established: used, with one warning; a link below it is followed under it.
     PassUnknown,
-    // A link in a folder that passed: the walk goes on along what it points to.
+    // A link in a folder that passed, not a sticky one: the walk goes on along what it points to.
     Follow,
     // Nothing there, and Orpheo makes it here, private to the user.
     Make,
@@ -189,7 +189,7 @@ enum WalkVerdict {
     RefuseShared,
     // Another user's; or, for the profiles folder itself, anyone's but the user's.
     RefuseOwner,
-    // A link where links are not followed: in a folder others may write to, or whose owner is unknown.
+    // A link where links are not followed: in a folder others may add to.
     RefuseLink,
     // The profiles folder itself is a link.
     RefuseLastLink,
@@ -204,9 +204,10 @@ enum WalkVerdict {
 //
 // - Missing: made when Orpheo may make it, else the place does not apply.
 // - Neither a folder nor a link: refused.
-// - A link: followed when the folder it is in is the user's or the system's alone; refused anywhere else, and always
-//   when it is the profiles folder itself. Orpheo cannot tell who owns a link, so a link in a folder others may add
-//   to (even a sticky one) could be someone else's.
+// - A link: followed when the folder it is in is the user's or the system's alone, or one whose owner is unknown
+//   (under that folder's warning: the target is walked in full like any path, and the link read again after the
+//   walk); refused in a folder others may add to, and always when it is the profiles folder itself. Orpheo cannot
+//   tell who owns a link, so a link in a folder others may add to (even a sticky one) could be someone else's.
 // - In a sticky folder: a folder of the user's or the system's alone passes; anything else is refused.
 // - The profiles folder itself: the user's alone passes, unknown passes with the warning, anything else is refused.
 // - Any other folder: the user's or the system's alone passes; unknown passes with the warning; one others may write
@@ -217,7 +218,9 @@ fn walk_step(gate: WalkGate, kind: WalkKind, owner: WalkOwner, sticky: bool, las
     if kind == WalkKind.Other { return WalkVerdict.RefuseNotFolder; }
     if kind == WalkKind.Link {
         if last { return WalkVerdict.RefuseLastLink; }
-        return if gate == WalkGate.Trusted { WalkVerdict.Follow } else { WalkVerdict.RefuseLink };
+        // Below a folder whose owner is unknown, under the same policy as that folder (its one warning): the target is
+        // walked in full like any path, and the link read again after the walk. Never in a folder others can add to.
+        return if gate == WalkGate.Sticky { WalkVerdict.RefuseLink } else { WalkVerdict.Follow };
     }
     if gate == WalkGate.Sticky {
         if owner == WalkOwner.Mine || (owner == WalkOwner.System && !last) { return WalkVerdict.Pass; }

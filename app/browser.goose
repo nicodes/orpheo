@@ -39,7 +39,13 @@ var detail_started_ns: i64 = 0;
 let detail_REMOVE_DEPTH = 24;
 let detail_REMOVE_ENTRIES = 100000;
 
-fn detail_separator(c: u8) -> bool { return c == '/' || c == '\\'; }
+fn detail_separator(c: u8) -> bool { return c == '/' || (c == '\\' && detail_windows); }
+
+// Whether paths are Windows paths, where `\` separates components too and `\\server\share` is a root; elsewhere a
+// backslash is an ordinary character and a path's leading slashes are one root. Set first thing by `main`, from
+// app/session.goose, the one place that tells the systems apart.
+var detail_windows = false;
+fn windows_paths(on: bool) { detail_windows = on; }
 
 // A program named by the user: a path to a file, or a name on the PATH.
 fn detail_named(name: const u8[:], search: Search&) -> bool {
@@ -103,11 +109,11 @@ fn choose(path: const u8[:]) {
     detail_program.append(path);
 }
 
-// True for an absolute path: `/...`, `\\...` or a drive (`C:\...`, `C:/...`). The XDG specification has relative
-// values ignored; so are relative HOME and LOCALAPPDATA.
+// True for an absolute path: `/...`, and on Windows `\\...` or a drive (`C:\...`, `C:/...`). The XDG
+// specification has relative values ignored; so are relative HOME and LOCALAPPDATA.
 fn detail_absolute(path: const u8[:]) -> bool {
     if path.len > 0 && detail_separator(path[0]) { return true; }
-    return path.len >= 3 && ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':'
+    return detail_windows && path.len >= 3 && ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':'
         && detail_separator(path[2]);
 }
 
@@ -120,12 +126,11 @@ fn detail_absolute(path: const u8[:]) -> bool {
 // every component of the path, from the file-system root down, is checked (`aukio::path_owner`) and judged by
 // `orpheo::walk_step`: folders of the user's or the system's alone pass; a sticky folder others may add to (/tmp)
 // passes when the next component is a folder of the user's or the system's alone; a link is followed, at most
-// `orpheo::WALK_MOST_LINKS` of them, only when it is in a folder of the user's or the system's alone; anything else is
-// refused with a way to fix it. Where ownership cannot be established (a network, Windows, FUSE or overlay drive, a
-// rootless container, a sandbox), Orpheo goes on and `note` says so once; no link below such a folder is followed. The
-// folders Orpheo makes are made private to the user (`aukio::create_private_dir`). Every link followed is read again
-// after the walk, and one that changed is refused. Not covered: mount points and bind mounts (only root can make them),
-// and changes made after the walk.
+// `orpheo::WALK_MOST_LINKS` of them, unless it is in a folder others may add to; anything else is refused with a way to
+// fix it. Where ownership cannot be established (a network, Windows, FUSE or overlay drive, a rootless container, a
+// sandbox), Orpheo goes on and `note` says so once, links below included. The folders Orpheo makes are made private to
+// the user (`aukio::create_private_dir`). Every link followed is read again after the walk, and one that changed is
+// refused. Not covered: mount points and bind mounts (only root can make them), and changes made after the walk.
 fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&, trace: u8[>..]&) -> bool {
     out.clear();
     note.clear();
@@ -173,6 +178,12 @@ struct detail_Part { at: i64, len: i64, make: bool }
 // The length of the file-system root at the start of absolute `path`: `C:\` (3), `\\server\share` (to the end of the
 // share's name), or one separator; 0 when it has none of those forms (`\\?\` paths included).
 fn detail_root_len(path: const u8[:]) -> i64 {
+    if !detail_windows {
+        // POSIX: any run of leading slashes is the one root (`//tmp/x` is `/tmp/x`); never a share.
+        var n = 0;
+        while n < path.len && path[n] == '/' { n += 1; }
+        return n;
+    }
     if path.len >= 3 && path[1] == ':' && detail_separator(path[2]) { return 3; }
     if path.len >= 2 && detail_separator(path[0]) && detail_separator(path[1]) {
         if path.len >= 3 && (path[2] == '?' || path[2] == '.') { return 0; }
@@ -270,7 +281,8 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
                 return detail_REFUSED;
             }
             cur.clear();
-            cur.append(start[..n]);
+            // On POSIX the root is `/` however many slashes lead the path.
+            cur.append(if detail_windows { start[..n] } else { "/" });
             lens.clear();
             gates.clear();
             first = false;
@@ -378,7 +390,14 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
             }
             continue;
         }
-        if v == orpheo::WalkVerdict.Missing { return detail_MISSING; }
+        if v == orpheo::WalkVerdict.Missing {
+            // Without links the place does not apply. Through a link, the link leads nowhere (a dangling link, or a
+            // target that is not a path, such as `pipe:[N]` from /proc): refused rather than going on elsewhere.
+            if links == 0 { return detail_MISSING; }
+            format(why, cur[..], ", on the way to the browser's private profile, is not there; a link on the way ",
+                   "leads nowhere; set XDG_CACHE_HOME to the real folder");
+            return detail_REFUSED;
+        }
         if !detail_walk_passes(v, cur[..], owner, why, note) { return detail_REFUSED; }
         lens.push(cur.len);
         gates.push(orpheo::walk_gate_below(v));
@@ -441,9 +460,8 @@ fn detail_walk_passes(v: orpheo::WalkVerdict, path: const u8[:], owner: orpheo::
         format(why, path, ", on the way to the browser's private profile, is in a folder others can add to, and is ",
                "not a folder of yours or the system's alone; set XDG_CACHE_HOME to a folder of your own");
     } else if v == orpheo::WalkVerdict.RefuseLink {
-        format(why, path, ", on the way to the browser's private profile, is a link in a folder others can write to ",
-               "or whose owner Orpheo could not establish, so where it leads could change; set XDG_CACHE_HOME to the ",
-               "real folder it points to");
+        format(why, path, ", on the way to the browser's private profile, is a link in a folder others can add to, ",
+               "so it could be anyone's and lead anywhere; set XDG_CACHE_HOME to the real folder it points to");
     } else if v == orpheo::WalkVerdict.RefuseLastLink {
         format(why, "the folder for the browser's private profile, ", path, ", is a link; Orpheo uses only a folder ",
                "of its own there");

@@ -2,7 +2,7 @@ import platform.loon;
 import platform.aukio;
 import orpheo from "..";
 import loon from "nicodes/loon@v0.6.0";
-import aukio from "github.com/nicodes/aukio@v0.9.0";
+import aukio from "github.com/nicodes/aukio@c1851cc03657a119b3a5c9cf340c98ec35dff82e";
 import .browser;
 import .session;
 import os;
@@ -48,6 +48,9 @@ fn config_path(out: u8[>..]&) {
 }
 
 fn main() {
+    // Paths follow the operating system's rules (app/session.goose tells them apart): on Windows `\` separates
+    // components too and `\\server\share` is a root.
+    orpheo_browser::windows_paths(orpheo_session::detail_console());
     let arguments = args();
     var directory: u8[>..] = [];
     var engine:    u8[>..] = [];
