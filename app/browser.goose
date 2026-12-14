@@ -173,7 +173,8 @@ let detail_MISSING = 1;
 let detail_REFUSED = 2;
 
 // A component still to walk: its name in the walk's text, and whether Orpheo makes it when it is missing.
-struct detail_Part { at: i64, len: i64, make: bool }
+// `linked`: the component comes from a link's target.
+struct detail_Part { at: i64, len: i64, make: bool, linked: bool = false }
 
 // The length of the file-system root at the start of absolute `path`: `C:\` (3), `\\server\share` (to the end of the
 // share's name), or one separator; 0 when it has none of those forms (`\\?\` paths included).
@@ -207,9 +208,9 @@ fn detail_root_len(path: const u8[:]) -> i64 {
 
 // Pushes the components of `path` (from `from`) onto `parts`, last first so the first is popped first, with their
 // text in `text`. A component that ends at `make_a` or `make_b` in `path`, and the last one when `make_last`, is
-// Orpheo's to make.
+// Orpheo's to make; `linked` marks them all as coming from a link's target.
 fn detail_push_parts(parts: detail_Part[>..]&, text: u8[>..]&, path: const u8[:], from: i64, make_a: i64, make_b: i64,
-                     make_last: bool) {
+                     make_last: bool, linked: bool) {
     var found: detail_Part[>..] = [];
     var at = from;
     while at < path.len {
@@ -217,7 +218,7 @@ fn detail_push_parts(parts: detail_Part[>..]&, text: u8[>..]&, path: const u8[:]
         let start = at;
         while at < path.len && !detail_separator(path[at]) { at += 1; }
         if at > start {
-            found.push(detail_Part { text.len, at - start, at == make_a || at == make_b });
+            found.push(detail_Part { text.len, at - start, at == make_a || at == make_b, linked });
             text.append(path[start..at]);
         }
     }
@@ -303,7 +304,7 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
             }
             lens.push(cur.len);
             gates.push(orpheo::walk_gate_below(v));
-            if parts.len == 0 { detail_push_parts(parts, text, path, n, make_root, make_at, true); }
+            if parts.len == 0 { detail_push_parts(parts, text, path, n, make_root, make_at, true, false); }
         }
         if parts.len == 0 { break; }
         let part = parts[parts.len - 1];
@@ -344,7 +345,7 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
             if c.existed {
                 // Something appeared there meanwhile: walk it again, never making it.
                 cur.resize(parent);
-                parts.push(detail_Part { part.at, part.len, false });
+                parts.push(detail_Part { part.at, part.len, false, part.linked });
                 continue;
             }
         }
@@ -381,19 +382,20 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
                            "to the real folder");
                     return detail_REFUSED;
                 }
-                detail_push_parts(parts, text, text[at..], n, -1, -1, part.make);
+                detail_push_parts(parts, text, text[at..], n, -1, -1, part.make, true);
                 first = true;
                 start.clear();
                 start.append(text[at..at + n]);
             } else {
-                detail_push_parts(parts, text, text[at..], 0, -1, -1, part.make);
+                detail_push_parts(parts, text, text[at..], 0, -1, -1, part.make, true);
             }
             continue;
         }
         if v == orpheo::WalkVerdict.Missing {
-            // Without links the place does not apply. Through a link, the link leads nowhere (a dangling link, or a
-            // target that is not a path, such as `pipe:[N]` from /proc): refused rather than going on elsewhere.
-            if links == 0 { return detail_MISSING; }
+            // A component of the place's own path: the place does not apply. One of a link's target: the link leads
+            // nowhere (a dangling link, or a target that is not a path, such as `pipe:[N]` from /proc), refused
+            // rather than going on elsewhere.
+            if !part.linked { return detail_MISSING; }
             format(why, cur[..], ", on the way to the browser's private profile, is not there; a link on the way ",
                    "leads nowhere; set XDG_CACHE_HOME to the real folder");
             return detail_REFUSED;
