@@ -184,6 +184,8 @@ fn detail_pattern_controls(model: const Model&, frame: loon::Frame&, editor: con
         var x = meter_x - 1 - chip_width("▶") - 1 - chip_width("S") - 1 - chip_width("›");
         if ends > x { x = meter_x; }
         if ends > x { continue; }
+        // Over the meter, its cells between the chips are cleared.
+        if x == meter_x { loon::fill(frame, loon::Rect { x, y, view.x + view.width - x, 1 }, style_text(model.theme)); }
         x += panel_chip(model, frame, ctx, x, y, "▶", T_PLAY_ROW, i) + 1;
         x += panel_chip(model, frame, ctx, x, y, "S", T_SOLO, i, true, p.soloed) + 1;
         panel_chip(model, frame, ctx, x, y, "›", T_INTO, i);
