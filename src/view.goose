@@ -135,14 +135,14 @@ fn detail_sound_state(model: const Model&, long: u8[>..]&, short: u8[>..]&) -> b
                 short.append("● playing");
                 return true;
             }
-            let key = command_key(config_bindings(model.config), Command.Evaluate);
+            let key = key_of(model, Command.Evaluate);
             format(long, "silent · ", key[..], " plays");
             short.append("silent");
         },
         Starting => { long.append("starting the engine…"); short.append("starting"); },
         Failed => { long.append("the engine failed · see the log"); short.append("failed"); },
         Stopped => {
-            let key = command_key(config_bindings(model.config), Command.ToggleEngine);
+            let key = key_of(model, Command.ToggleEngine);
             format(long, "stopped · ", key[..], " starts");
             short.append("stopped");
         },
@@ -185,8 +185,8 @@ fn detail_top_line(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
         }
         if !editing(model) && model.dialog == Dialog.None {
             let keys = config_bindings(model.config);
-            let out = command_key(keys, Command.ZoomOut, KeyContext.Browsing);
-            let into = command_key(keys, Command.ZoomIn, KeyContext.Browsing);
+            let out = key_of(model, Command.ZoomOut, KeyContext.Browsing);
+            let into = key_of(model, Command.ZoomIn, KeyContext.Browsing);
             if after.len > 0 { after.append("   "); }
             if level == Level.Workspace { if model.files.len > 0 { format(after, into[..], " opens"); } }
             else if level == Level.File { format(after, out[..], " ‹  ", into[..], " ›"); }
@@ -248,13 +248,13 @@ fn line_hints(model: const Model&, out: Hint[..MAX_HINTS]&) {
         if help.context == KeyContext.Editing && !typing { continue; }
         if help.context == KeyContext.Browsing && typing { continue; }
         if model.level == Level.Workspace && help.command == Command.ZoomIn && model.files.len == 0 { continue; }
-        let text = hint_keys(keys, help);
+        let text = hint_keys(keys, help, model.keys);
         var label = help.label;
         if config && help.command == Command.Save { label = "save and apply"; }
         if help.command == Command.ZoomOut { label = if model.level == Level.Pattern { "file" } else { "workspace" }; }
         detail_hint(out, text[..], label, false, help.command);
     }
-    let help_key = command_key(keys, Command.Help);
+    let help_key = key_of(model, Command.Help);
     detail_hint(out, help_key[..], "help", false, Command.Help);
 }
 
@@ -300,8 +300,41 @@ fn detail_status_line(model: const Model&, frame: loon::Frame&, area: loon::Rect
         detail_draw_hint(model, frame, area, hints[i], columns[i]);
         first = min(first, columns[i]);
     }
+    // Where the keys go, at the left: EDIT while they go to the code, CONTROL while they go to the panels.
+    var x = area.x + 1;
+    let badge = mode_badge(model);
+    if badge.len > 0 {
+        let style = if editing(model) { loon::Style { fg: color(theme.ground), bg: color(theme.accent), .. } }
+                    else { loon::Style { fg: color(theme.ground), bg: color(theme.text), .. } };
+        loon::text(frame, area, x, area.y, badge, style);
+        x += loon::text_width(badge) as i32 + 2;
+    }
     // The newest log line of what is shown, in the room left.
-    detail_newest_log(model, frame, loon::Rect { area.x + 1, area.y, first - area.x - 3, 1 });
+    detail_newest_log(model, frame, loon::Rect { x, area.y, first - x - 2, 1 });
+}
+
+// The mode badge of the bottom line, empty where there is no code (the Workspace level).
+fn mode_badge(model: const Model&) -> const u8[:] {
+    if model.level == Level.Workspace || !has_open_file(model) || model.arranging { return ""; }
+    return if editing(model) { " EDIT " } else { " CONTROL " };
+}
+
+// Faded towards the ground: the code while the keys are at the controls, so it is plain where they go.
+fn detail_fade(frame: loon::Frame&, area: loon::Rect, theme: const Theme&) {
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            let cell, ok = loon::cell_at(frame, x, y);
+            if !ok { continue; }
+            // A copy: the glyph lives in the frame that put_cell writes.
+            var glyph: u8[..16] = [];
+            let shown = loon::glyph_at(frame, x, y);
+            if shown.len == 0 || shown.len > 16 || shown == " " { continue; }
+            glyph.append(shown);
+            var style = cell.style;
+            style.fg = charts::mix(style.fg, theme.ground, 0.45);
+            loon::put_cell(frame, x, y, glyph[..], style);
+        }
+    }
 }
 
 // The newest log line about what is shown, cut to `area`: errors red, warnings orange, the rest dim.
@@ -525,14 +558,20 @@ fn panel_body(model: const Model&, placed: Placed) -> loon::Rect {
         return loon::Rect { r.x + 1, r.y + 1, max(0, r.width - 2), max(0, r.height - 2) };
     }
     let r = detail_cell(view_area(model), placed);
-    if !panel_info(placed.panel).labelled { return r; }
+    if !detail_labelled(model, placed.panel) { return r; }
     return loon::Rect { r.x, r.y + 1, r.width, max(0, r.height - 1) };
+}
+
+// The launcher (the file list before any file is open) has its own head instead of a label.
+fn detail_labelled(model: const Model&, kind: PanelKind) -> bool {
+    if kind == PanelKind.FileTiles && model.sessions.len == 0 { return false; }
+    return panel_info(kind).labelled;
 }
 
 fn detail_open_panel(model: const Model&, frame: loon::Frame&, area: loon::Rect, placed: Placed, focused: bool) -> loon::Rect {
     let theme = model.theme;
     let r = detail_cell(area, placed);
-    if !panel_info(placed.panel).labelled { return r; }
+    if !detail_labelled(model, placed.panel) { return r; }
     var title: u8[>..] = [];
     detail_title(model, placed, title);
     // The name in capitals at the left, what follows " · " at the right.
@@ -598,6 +637,9 @@ fn paint(model: const Model&, frame: loon::Frame&) {
         if !boxes {
             let body = detail_open_panel(model, frame, view, placed, focused && placed.panel != PanelKind.Editor);
             draw_panel(placed.panel, model, frame, body, ctx);
+            if placed.panel == PanelKind.Editor && !editing(model) && model.dialog == Dialog.None && model.level != Level.Workspace {
+                detail_fade(frame, body, theme);
+            }
             continue;
         }
         var title: u8[>..] = [];
@@ -631,7 +673,7 @@ fn detail_help(model: const Model&, frame: loon::Frame&, area: loon::Rect) {
     let inner = loon::Rect { box.x + 2, box.y + 1, box.width - 4, box.height - 2 };
     let panel_style = loon::Style { fg: color(theme.dim), bg: color(theme.unlit), .. };
     var head: u8[>..] = [];
-    format(head, "HELP · every action and its key");
+    format(head, "COMMANDS · every action and its key");
     let filter = field_text(model.prompt);
     loon::text(frame, inner, inner.x, inner.y, head[..], loon::Style { fg: color(theme.accent), bg: color(theme.unlit), .. });
     var query: u8[>..] = [];

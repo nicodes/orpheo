@@ -567,9 +567,10 @@ fn log_and_view() {
                 model.layouts[1] = layout % orpheo::level_layout_count(orpheo::Level.File);
                 model.layouts[2] = layout % orpheo::level_layout_count(orpheo::Level.Pattern);
                 let text = check::screen(model, size.width, size.height);
-                // The most important hint always shows, whole.
-                assert(check::has(text[..], "Workspace")
-                       && check::has(text[..], if level == orpheo::Level.Workspace { "Enter open" } else { "Ctrl+Enter play" }));
+                // The most important hint always shows, whole: opening, playing in the code, editing at the controls.
+                let first = if level == orpheo::Level.Workspace { "Enter open" } else if orpheo::editing(model) { "Ctrl+Enter play" }
+                            else { "E edit code" };
+                assert(check::has(text[..], "Workspace") && check::has(text[..], first));
                 if level != orpheo::Level.Workspace { assert(check::has(text[..], "a.strudel")); }
             }
         }
@@ -838,7 +839,8 @@ fn pattern_sound() {
     let s = model.sessions[0];
     assert(s.tap_found && s.tap.pattern_line == s.patterns[1].eval_line && s.tap.rms > 0.0);
     assert(shows(model, "Spectrum · pattern bass") && shows(model, "Level · pattern bass"));
-    assert(shows(model, "Scope · pattern bass") && shows(model, "P "));
+    // The focus layout keeps three small panels: the scope is not one of them.
+    assert(!shows(model, "Scope · pattern bass") && shows(model, "P "));
     let bass = tap_energy(model);
     // Another pattern, other sound: the history starts over and the bars follow the drums.
     check::press(model, host, check::left());
@@ -998,8 +1000,106 @@ fn config_editing() {
            && model.sessions[model.current].status == orpheo::EngineStatus.Running);
 }
 
+fn click(model: orpheo::Model&, host: orpheo::Host&, x: i32, y: i32) {
+    check::press(model, host, loon_terminal::Event.Mouse { loon_terminal::Mouse { x, y, loon_terminal::MouseAction.Press,
+                                                                                    loon_terminal::MouseButton.Left, .. } });
+}
+
+// The row of the screen holding `text`, or -1.
+fn row_with(screen: const u8[:], text: const u8[:]) -> i32 {
+    var row:   i32 = 0;
+    var found: i32 = -1;
+    each_split(screen, '\n') {
+        if found < 0 && find(it, text) >= 0 { found = row; }
+        row += 1;
+    };
+    return found;
+}
+
+// Round 2: the launcher's preview, the command list on Ctrl+K while typing, the EDIT and CONTROL modes, the keys the
+// terminal delivers, clickable pattern rows, and the thin level strip of a small Stage.
+fn modes_keys_and_launcher() {
+    let directory = check::scratch("reducer-modes");
+    check::write(directory, "a.strudel", PATTERNS);
+    check::write(directory, "b.strudel", FIRST);
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    begin(directory[..], model, host);
+    // The launcher: the name, the engine, and the selected file's patterns beside the list.
+    let launcher = check::screen(model, 120, 30);
+    assert(check::has(launcher[..], "O R P H E O") && check::has(launcher[..], "Null · ready when you open a file"));
+    assert(check::has(launcher[..], "A.STRUDEL") && check::has(launcher[..], "3 patterns: $, bass, $"));
+    check::press(model, host, check::down());
+    let second = check::screen(model, 120, 30);
+    assert(check::has(second[..], "B.STRUDEL") && check::has(second[..], "no patterns yet"));
+    check::press(model, host, check::up());
+    open_tile(model, host, 0);
+    // In the code: EDIT, and how to leave it; Ctrl+K lists every action, the most used first.
+    let screen0 = check::screen(model, 120, 30);
+    assert(check::has(screen0[..], " EDIT ") && check::has(screen0[..], "Esc controls"));
+    check::press(model, host, check::ctrl('k'));
+    assert(model.dialog == orpheo::Dialog.Help);
+    let screen1 = check::screen(model, 120, 40);
+    assert(check::has(screen1[..], "Play the pattern at the caret") && find(screen1[..], "Play the whole file") < find(screen1[..], "Next layout"));
+    check::press(model, host, check::escape());
+    // At the controls: CONTROL, E goes back to the code.
+    check::press(model, host, check::escape());
+    let screen2 = check::screen(model, 120, 30);
+    assert(!orpheo::editing(model) && check::has(screen2[..], " CONTROL ") && check::has(screen2[..], "E edit code"));
+    check::press(model, host, check::char('e'));
+    assert(orpheo::editing(model));
+    // A terminal without Ctrl+Enter or Ctrl+punctuation: the hints name keys that arrive.
+    model.keys = orpheo::KeyDelivery { ctrl_enter: false, ctrl_punctuation: false, alt_enter: true };
+    let screen3 = check::screen(model, 120, 30);
+    assert(check::has(screen3[..], "Alt+Enter play") && check::has(screen3[..], "Alt+H hush"));
+    // Windows Terminal keeps Alt+Enter: Ctrl+J then.
+    model.keys = orpheo::KeyDelivery { ctrl_enter: false, ctrl_punctuation: false, alt_enter: false };
+    let screen4 = check::screen(model, 120, 30);
+    assert(check::has(screen4[..], "Ctrl+J play"));
+    check::press(model, host, check::alt('h'));
+    assert(check::log_has(model, "hush"));
+    model.keys = orpheo::KeyDelivery { .. };
+    // A click on a pattern's row focuses it; a second click goes into it.
+    check::press(model, host, check::function(3));
+    let screen5 = check::screen(model, 160, 45);
+    let row = row_with(screen5[..], "bass  ");
+    let strips = row_with(screen5[..], "PATTERNS");
+    assert(row > strips && strips > 0);
+    var x: i32 = 0;
+    var r: i32 = 0;
+    each_split(screen5[..], '\n') {
+        if r == row { x = find(it, "bass  ") as i32; }
+        r += 1;
+    };
+    click(model, host, x, row);
+    let s = model.sessions[0];
+    assert(s.patterns[orpheo::pattern_index(s, s.focus_pattern)].display[..] == "bass");
+    click(model, host, x, row);
+    assert(model.level == orpheo::Level.Pattern);
+    check::press(model, host, check::escape());
+    check::press(model, host, check::escape());
+    check::press(model, host, check::function(3));
+    check::press(model, host, check::function(3));
+    // A small Stage keeps the code whole (here a long line) and a thin level strip.
+    check::press(model, host, check::char('e'));
+    check::type_text(model, host, "// a long line that does not fit beside the visuals of a small terminal\n");
+    check::press(model, host, check::function(5));
+    var now: i64 = 0;
+    for i in 10 { now += 33000000; orpheo::tick(model, host, now); }
+    assert(orpheo::view_layout(model).id[..] == "stage");
+    var placement = orpheo::Placement { .. };
+    model.size = loon::TerminalSize { 80, 24 };
+    assert(orpheo::solve_view(model, placement));
+    assert(orpheo::placed_index(placement, orpheo::PanelKind.LevelMeters) >= 0
+           && orpheo::placed_index(placement, orpheo::PanelKind.Spectrogram) < 0);
+}
+
 fn main() {
     starts_and_opens();
+    modes_keys_and_launcher();
     workspace_extensions();
     config_editing();
     syntax_tokens();

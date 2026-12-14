@@ -33,6 +33,8 @@ enum Effect {
     OpenConfig { part: i32 },
     Engine { session: i64, request: EngineRequest, at: i64, len: i64 },
     Quit,
+    // Reads the start of the file named `preview_for`, for the launcher's preview.
+    Preview,
 }
 
 // What comes back into the reducer. The text beside it is the event's payload: pasted text, file contents, the
@@ -53,6 +55,8 @@ enum Msg {
     LayoutsWritten { ok: bool },
     // A configuration file to edit: its text when `found`, else a starting text; when not `ok`, why it cannot be.
     ConfigOpened { part: i32, ok: bool, found: bool },
+    // The start of the file `preview_for` names (`Effect.Preview`).
+    Previewed { ok: bool },
 }
 
 struct FileEntry { name: Line = [] }
@@ -210,6 +214,11 @@ root struct Model {
     // first start does; the reducer's checks start at the Workspace level).
     listed_once: bool = false,
     open_lone:   bool = false,
+    // The launcher's preview: the file it is of, and its first lines.
+    preview_for: Line     = [],
+    preview:     u8[>..<] = [],
+    // Which keys the terminal delivers (app/session.goose sets it from Loon's probe): hints name keys that arrive.
+    keys: KeyDelivery = KeyDelivery { .. },
     // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
     config_notes_user:  u8[>..] = [],
     config_notes_local: u8[>..] = [],
@@ -392,3 +401,7 @@ fn start(model: Model&, workspace: const u8[:], caps: EngineCaps) {
     model.effects.push(Effect.ReadConfig { true });
     model.effects.push(Effect.Rescan);
 }
+
+// The terminal's colour profile changed (Loon raised it after asking the terminal): the theme and its scales are
+// converted again.
+fn set_profile(model: Model&, profile: loon::ColorProfile) { model.theme = config_theme(model.config, profile); }

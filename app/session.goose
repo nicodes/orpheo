@@ -174,6 +174,11 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
         orpheo::settle(model, host);
         var decoder = loon_terminal::EventDecoder { .. };
         let capabilities = loon_terminal::probe_capabilities(session, decoder);
+        // A terminal that keeps 24-bit colour gets it, and the theme is converted for it again.
+        if loon_terminal::upgrade_color(session, capabilities) { orpheo::set_profile(model, session.options.profile); }
+        // The hints name keys this terminal delivers; Windows Terminal keeps Alt+Enter for full screen.
+        model.keys = orpheo::KeyDelivery { ctrl_enter: capabilities.ctrl_enter, ctrl_punctuation: capabilities.ctrl_punctuation,
+                                           alt_enter: capabilities.name[..] != "windows-terminal" };
         var display = loon::Frame { .. };
         let source = detail_attach();
         defer {

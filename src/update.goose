@@ -230,7 +230,7 @@ fn detail_step_pattern(model: Model&, step: i64) {
 
 fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
     if editing_config(model) && model.level != Level.Workspace && engine_command(command) {
-        let save = command_key(config_bindings(model.config), Command.Save);
+        let save = key_of(model, Command.Save);
         log_add(model, LogLevel.Info, str(open_name(model), " is a configuration file, not patterns: nothing in it is played; ",
                                           save[..], " saves it and applies it"), model.current);
         return;
@@ -282,6 +282,11 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
         },
         ZoomIn => { detail_zoom_in(model); },
         ZoomOut => { detail_zoom_out(model); },
+        Edit => {
+            if model.level == Level.Workspace || !has_open_file(model) { return; }
+            model.focus = PanelKind.Editor;
+            detail_fix_focus(model, PanelKind.Editor);
+        },
         LeaveEditor => {
             // Esc clears a selection first, as editors do, and leaves the editor when there is none.
             let editor .= current_code(model);
@@ -598,13 +603,25 @@ fn detail_click(model: Model&, mouse: loon_terminal::Mouse, placement: const Pla
         }
         return true;
     }
+    // A pattern's row: the first click focuses the pattern, a click on the focused one goes into it.
+    if at >= 0 && placement.leaves[at].panel == PanelKind.PatternStrips && has_open_file(model) {
+        let body = panel_body(model, placement.leaves[at]);
+        if !loon::contains(body, mouse.x, mouse.y) { return false; }
+        let s = model.sessions[model.current];
+        let i = pattern_strips_first(s, body) + (mouse.y - body.y);
+        if i < 0 || i >= s.patterns.len { return true; }
+        model.focus = PanelKind.PatternStrips;
+        if s.patterns[i].id == s.focus_pattern && model.level == Level.File { detail_zoom_in(model); }
+        else { detail_step_pattern(model, i - max(0, focused_pattern(model))); }
+        return true;
+    }
     if at < 0 || placement.leaves[at].panel != PanelKind.FileTiles || model.files.len == 0 { return false; }
     let body = panel_body(model, placement.leaves[at]);
     if !loon::contains(body, mouse.x, mouse.y) { return false; }
     var file = -1;
     if model.sessions.len == 0 {
         let row: i64 = (mouse.y - body.y) - LAUNCHER_TOP;
-        if row >= 0 { file = launcher_first(model, body) + row; }
+        if row >= 0 && mouse.x < body.x + launcher_list_width(body) { file = launcher_first(model, body) + row; }
     } else {
         let columns, rows_shown, width, height = tile_grid(body, model.files.len);
         let first_row = max(0, model.selected / columns - rows_shown + 1);
@@ -794,7 +811,7 @@ fn detail_config_opened(model: Model&, part: i32, ok: bool, found: bool, text: c
     detail_show_config(model);
     log_add(model, LogLevel.Info, str(if found { "editing " } else { "new " }, display_path(model, path[..])[..],
                                       if found { "" } else { ", from the defaults" },
-                                      "; ", command_key(config_bindings(model.config), Command.Save)[..],
+                                      "; ", key_of(model, Command.Save)[..],
                                       " saves it and applies it, and its mistakes are marked on their lines"), index);
 }
 
@@ -960,6 +977,23 @@ fn detail_engine(model: Model&, session: i64, event: EngineEvent, text: const u8
 }
 
 fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
+    detail_update(model, msg, text);
+    detail_want_preview(model);
+}
+
+// The launcher shows the start of the selected file: asked for when the selection moves to another file.
+let PREVIEW_BYTES = 2048;
+
+fn detail_want_preview(model: Model&) {
+    if model.level != Level.Workspace || model.sessions.len > 0 || model.files.len == 0 { return; }
+    let i = clamp(model.selected, 0, model.files.len - 1);
+    if model.preview_for[..] == model.files[i].name[..] { return; }
+    model.preview_for = model.files[i].name;
+    model.preview.clear();
+    model.effects.push(Effect.Preview);
+}
+
+fn detail_update(model: Model&, msg: Msg, text: const u8[:]) {
     match msg {
         Terminal t => {
             detail_terminal(model, t.event, text);
@@ -973,6 +1007,10 @@ fn update(model: Model&, msg: Msg, text: const u8[:] = "") {
         Engine e => { detail_engine(model, e.session, e.message, text); },
         Frame f => { if f.session >= 0 && f.session < model.sessions.len { observe_frame(model, f.session); } },
         Listed l => { detail_listed(model, l.ok, text); },
+        Previewed p => {
+            model.preview.clear();
+            if p.ok { model.preview.append(text[..min(text.len, PREVIEW_BYTES)]); }
+        },
         Loaded l => { detail_loaded(model, l.ok, text); },
         Saved s => { detail_saved(model, s.session, s.ok, text); },
         Created c => { detail_created(model, c.ok, text); },

@@ -11,6 +11,10 @@ import std;
 // What the lanes show, for the panel's label.
 fn pattern_strips_caption() -> const u8[:] { return "this cycle's events · ▏ now"; }
 
+// The pattern on the body's first row: the list scrolls to keep the focused one in view. A click on row r is pattern
+// `first + r` (update.goose).
+fn pattern_strips_first(s: const Session&, body: loon::Rect) -> i64 { return max(0, pattern_index(s, s.focus_pattern) - body.height + 1); }
+
 fn panel_pattern_strips(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
     if ctx.session < 0 { put(frame, body, 0, "No file open.", style_dim(theme)); return; }
@@ -23,7 +27,7 @@ fn panel_pattern_strips(model: const Model&, frame: loon::Frame&, body: loon::Re
     for p in s.patterns { name_width = max(name_width, loon::text_width(p.display[..])); }
     name_width = min(name_width, 12);
     let state_width: i64 = 8;
-    let first = max(0, pattern_index(s, s.focus_pattern) - body.height + 1);
+    let first = pattern_strips_first(s, body);
     let cycle = s.frame.cycle;
     let base = floor(cycle);
     let playing = s.status == EngineStatus.Running && s.frame.running;

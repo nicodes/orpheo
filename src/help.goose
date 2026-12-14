@@ -20,6 +20,11 @@ fn detail_folded_has(text: const u8[:], word: const u8[:]) -> bool {
     return false;
 }
 
+// The key the screen names for an action: the user's binding this terminal delivers.
+fn key_of(model: const Model&, command: Command, context: KeyContext = KeyContext.Any) -> u8[>..] {
+    return command_key(config_bindings(model.config), command, context, model.keys);
+}
+
 // The text an action is listed with: what it does, in words.
 fn help_label(action: Action) -> const u8[:] { return action.about; }
 

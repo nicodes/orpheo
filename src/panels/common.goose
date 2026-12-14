@@ -114,12 +114,12 @@ fn panel_has_data(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     if s.part >= 0 { panel_note(frame, body, model.theme, "a configuration file makes no sound"); return false; }
     if s.status == EngineStatus.Starting { panel_note(frame, body, model.theme, "starting the engine…"); return false; }
     if s.status != EngineStatus.Running {
-        let key = command_key(config_bindings(model.config), Command.ToggleEngine);
+        let key = key_of(model, Command.ToggleEngine);
         if ctx.cue { panel_cue(frame, body, model.theme, key[..], "starts the engine"); }
         return false;
     }
     if never_played(s) {
-        let key = command_key(config_bindings(model.config), Command.Evaluate);
+        let key = key_of(model, Command.Evaluate);
         if ctx.cue { panel_cue(frame, body, model.theme, key[..], "plays this file"); }
         return false;
     }

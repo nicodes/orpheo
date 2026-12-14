@@ -42,6 +42,11 @@ fn detail_run(model: Model&, host: Host&, effect: Effect) {
             let ok = list_patterns(model.workspace[..], names);
             update(model, Msg.Listed { ok }, names[..]);
         },
+        Preview => {
+            var text: u8[>..] = [];
+            let ok, _problem = read_pattern(model.workspace[..], model.preview_for[..], text);
+            update(model, Msg.Previewed { ok }, if ok { text[..min(text.len, PREVIEW_BYTES)] } else { "" });
+        },
         Load => {
             var text: u8[>..] = [];
             let ok, problem = read_pattern(model.workspace[..], model.target[..], text);

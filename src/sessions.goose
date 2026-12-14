@@ -227,7 +227,7 @@ fn pattern_view_note(model: const Model&, out: u8[>..]&) {
     let pattern = s.patterns[p];
     // The keys named are the user's.
     let keys = config_bindings(model.config);
-    fn key(command: Command, context: KeyContext = KeyContext.Any) -> u8[>..] { return command_key(keys, command, context); }
+    fn key(command: Command, context: KeyContext = KeyContext.Any) -> u8[>..] { return key_of(model, command, context); }
     var soloed = -1;
     for i in s.patterns.len { if s.patterns[i].soloed { soloed = i; } }
     if pattern.span.muted {
@@ -252,7 +252,11 @@ fn view_layout(model: const Model&) -> Layout {
     // A configuration file shows only itself and the log.
     if editing_config(model) && model.level != Level.Workspace && !model.arranging { return preset_file_plain(); }
     // Before any file is open the Workspace level is a launcher: the list of pattern files, and nothing to meter yet.
-    if model.level == Level.Workspace && model.sessions.len == 0 && !model.arranging { return preset_launcher(); }
+    // A configured start layout, or the user's own mission layout, is respected.
+    if model.level == Level.Workspace && model.sessions.len == 0 && !model.arranging && model.layouts[0] == 0
+       && config_start(model.config, Level.Workspace).len == 0 && !config_overrides(model.config, "mission") {
+        return preset_launcher();
+    }
     let index = model.layouts[match model.level { Workspace => 0, File => 1, Pattern => 2 }];
     let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };
     var layout = if model.arranging { model.arrange } else if model.edited_on[slot] { model.edited[slot] }
@@ -276,7 +280,7 @@ fn view_layout(model: const Model&) -> Layout {
             }
         }
     }
-    var automatic = automatic_layout(view_panels(model), varying[..], lines);
+    var automatic = automatic_layout(view_panels(model), varying[..], lines, layout.id[..] == "focus");
     detail_default_options(model, automatic);
     return automatic;
 }
@@ -302,8 +306,10 @@ fn view_area(model: const Model&) -> loon::Rect {
 
 // Solves the current view: its layout, else the level's plain layout. False when not even that fits.
 // At the File level the code comes first: in the first built-in layout (Stage), panels other than the code and the top strip are left
-// out, lowest on screen first, until the code is as tall as the view less 8 rows (up to 18) and three fifths of
-// its width (up to 64 columns). So a 120x30 terminal shows the code, one column of visuals and the top strip.
+// out, lowest on screen first, until the code is as tall as the view less 8 rows (up to 18) and as wide as its
+// longest line with the gutter and pattern meters (up to 72 columns; from 100 columns on, at most three fifths of the
+// view). So a 120x30 terminal shows the code, one column of visuals and the top strip, and an 80x24 one the code
+// whole with a thin level strip (`preset_stage_narrow`).
 fn solve_view(model: const Model&, out: Placement&) -> bool {
     let area = view_area(model);
     var mask = view_panels(model);
@@ -316,11 +322,19 @@ fn solve_view(model: const Model&, out: Placement&) -> bool {
         return solve_layout(plain, area, mask, out);
     }
     if !code_first { return true; }
+    // The width the code wants: its longest line, the gutter and the pattern meters, up to 72 columns.
+    var code_width: i32 = 40;
+    if has_open_file(model) && model.sessions[model.current].editor >= 0 {
+        let editor .= current_view(model);
+        for line in loon::code_line_count(editor) {
+            code_width = max(code_width, min(72, loon::text_width(loon::code_line(editor, line)) as i32 + 6 + PATTERN_METER + 2));
+        }
+    }
     for attempt in MAX_NODES {
         let editor = placed_index(out, PanelKind.Editor);
         if editor < 0 { return true; }
         let r = out.leaves[editor].rect;
-        if r.height >= min(18, area.height - 8) && r.width >= min(64, area.width * 3 / 5) { return true; }
+        if r.height >= min(18, area.height - 8) && r.width >= min(code_width, if area.width >= 100 { area.width * 3 / 5 } else { area.width - 2 }) { return true; }
         var victim = -1;
         for i in out.leaves.len {
             let kind = out.leaves[i].panel;
@@ -333,6 +347,16 @@ fn solve_view(model: const Model&, out: Placement&) -> bool {
             if a.y > b.y || (a.y == b.y && panel_info(kind).priority < panel_info(out.leaves[victim].panel).priority) { victim = i; }
         }
         if victim < 0 { return true; }
+        // The last visual does not go: on a small terminal a thin level strip stays under the top strip, so the
+        // screen never looks dead while playing.
+        var charts = 0;
+        for leaf in out.leaves { if panel_info(leaf.panel).chart { charts += 1; } }
+        if charts <= 1 && panel_info(out.leaves[victim].panel).chart {
+            var narrow = Placement { .. };
+            let thin = preset_stage_narrow();
+            if solve_layout(thin, area, view_panels(model), narrow) { out = narrow; }
+            return true;
+        }
         var trial = Placement { .. };
         let without = mask & ~panel_bit(out.leaves[victim].panel);
         if !solve_layout(layout, area, without, trial) { return true; }
