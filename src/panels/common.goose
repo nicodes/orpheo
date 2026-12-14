@@ -16,6 +16,8 @@ struct PanelContext {
     pattern_line: i32 = 0,
     // This panel says what to press when the file has not played yet; the others shown stay empty (one cue a screen).
     cue: bool = false,
+    // Where the panel registers what the mouse can act on (controls.goose); empty when nothing listens.
+    zones: pointer::Zones&[..1] = [],
 }
 
 fn put(frame: loon::Frame&, body: loon::Rect, row: i64, text: const u8[:], style: loon::Style, column: i64 = 0) {

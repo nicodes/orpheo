@@ -210,6 +210,34 @@ class Terminal:
         if text in self.display():
             raise AssertionError(f'Unexpected {text!r}:\n{self.display()}')
 
+    def where(self, text, from_row=0, seconds=15):
+        """The column and row (0-based) where `text` first shows, from row `from_row` on, once it shows."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.pump()
+            for row, line in enumerate(self.screen.display):
+                if row >= from_row and text in line:
+                    return line.index(text), row
+        raise AssertionError(f'Missing {text!r} to point at:\n{self.display()}')
+
+    def mouse(self, button, column, row, release=False):
+        """An SGR mouse report at a 0-based cell."""
+        self.send(f'\x1b[<{button};{column + 1};{row + 1}{"m" if release else "M"}')
+
+    def click(self, text, from_row=0, times=1):
+        """Clicks the middle of `text` where it shows, with the left button, `times` in a row (a double click)."""
+        column, row = self.where(text, from_row)
+        column += len(text) // 2
+        for _ in range(times):
+            self.mouse(0, column, row)
+            self.mouse(0, column, row, release=True)
+        # Past the double-click window, so the next click starts its own count.
+        time.sleep(0.45)
+
+    def wheel(self, text, up=True, shift=False, from_row=0):
+        column, row = self.where(text, from_row)
+        self.mouse((64 if up else 65) + (4 if shift else 0), column, row)
+
     def wait_for_report(self):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -268,7 +296,7 @@ class Journeys(unittest.TestCase):
             terminal.lacks('null engine ready')
             terminal.send('\r')
             terminal.contains('null engine ready')
-            terminal.contains('silent · Alt+Enter plays')
+            terminal.contains('○ silent')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -367,9 +395,9 @@ class Journeys(unittest.TestCase):
             terminal.contains('null engine stopped')
             terminal.send(CTRL_ENTER)
             terminal.contains('the engine is not running')
-            terminal.contains('stopped · F2 starts')
+            terminal.contains(' stopped ')
             terminal.send(F2)
-            terminal.contains('silent · Alt+Enter plays')
+            terminal.contains('○ silent')
             terminal.send(CTRL_Q)
             terminal.restored()
         self.assertEqual((self.path / 'c.strudel').read_bytes(), b'stack(s("bd"))')
@@ -625,6 +653,58 @@ class Levels(unittest.TestCase):
             terminal.send(F3)
             terminal.contains('layout: Mission control')
             terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_mouse_only(self):
+        """Everything a newcomer needs with the mouse alone: open a file from the launcher, play, mute a pattern, go
+        into a pattern and back by the breadcrumb, change the tempo with the wheel, hush, and quit through the command
+        list."""
+        with Terminal(str(self.path), cwd=ROOT, columns=160, rows=45) as terminal:
+            terminal.contains('Enter opens it')
+            # Motion and button reports, SGR-encoded, are asked for.
+            for mode in (b'\x1b[?1003h', b'\x1b[?1006h'):
+                if mode not in terminal.raw:
+                    raise AssertionError(f'Mouse mode {mode!r} was not asked for: {terminal.raw[:400]!r}')
+            terminal.click('patterns.strudel')
+            terminal.contains('› patterns.strudel')
+            terminal.click('patterns.strudel', from_row=2)
+            terminal.contains('Workspace › patterns.strudel')
+            # The caret into bass by a click in the code, then Play: what Ctrl+Enter plays, the pattern at the caret.
+            terminal.click('bass: note')
+            terminal.click('▶ Play')
+            terminal.contains('eval #1')
+            terminal.contains('▶ Update')
+            # Into CONTROL by the mode badge, pick bass by its row, and mute it by the hint.
+            terminal.click(' EDIT ', from_row=44)
+            terminal.contains(' CONTROL ')
+            # The layout chip's menu: Deck has the pattern rows.
+            terminal.click('Stage')
+            terminal.contains('● Stage')
+            terminal.click('Deck', from_row=1)
+            terminal.contains('PATTERNS')
+            # A click on a row picks that pattern; bass is picked already (the caret is in it).
+            terminal.click('$3  ', from_row=2)
+            terminal.contains('› $3')
+            terminal.click('M mute', from_row=44)
+            terminal.contains('muted')
+            # Into bass by its row: once to pick it, again to go in; back by the breadcrumb.
+            terminal.click('bass  ', from_row=2)
+            terminal.contains('› bass')
+            terminal.click('bass  ', from_row=2)
+            terminal.contains('pattern 2 of 3')
+            terminal.click('patterns.strudel')
+            terminal.lacks('pattern 2 of 3')
+            # The wheel over the tempo.
+            terminal.wheel('bpm', from_row=1)
+            terminal.contains('tempo 121.0 bpm')
+            terminal.click('■ Hush')
+            terminal.contains('hush')
+            terminal.click('☰')
+            terminal.contains('Click a row to run it')
+            terminal.click('Quit', from_row=1)
+            # Muting changed the file: the question has buttons.
+            terminal.contains('Unsaved changes')
+            terminal.click('Discard', from_row=44)
             terminal.restored()
 
     def test_levels_layouts_mute_and_solo_at_160_by_45(self):

@@ -89,6 +89,8 @@ struct Config {
     theme: Theme = Theme { .. },
     // [look] borders: every panel in a rounded box, as before the borderless look.
     borders: bool = false,
+    // [mouse] enabled: Orpheo takes the mouse (click, drag, wheel); false leaves it to the terminal's own selection.
+    mouse: bool = true,
 }
 
 // True when the workspace lists a file of this name: by its extension, compared without case.
@@ -300,6 +302,19 @@ fn config_read(config: Config&, input: const u8[:], file: const u8[:], notes: u8
                         else { note(c, "borders is true or false; it is ignored"); }
                     } else {
                         unknown(c, "look setting");
+                    }
+                    c = doc.values[c].next;
+                }
+            }
+        } else if key == "mouse" {
+            if expect(top, toml::Kind.Table, "mouse") {
+                var c = doc.values[top].first;
+                while c >= 0 {
+                    if toml::key_of(doc, c) == "enabled" {
+                        if doc.values[c].kind == toml::Kind.Boolean { config.mouse = doc.values[c].boolean; }
+                        else { note(c, "enabled is true or false; it is ignored"); }
+                    } else {
+                        unknown(c, "mouse setting");
                     }
                     c = doc.values[c].next;
                 }
@@ -849,6 +864,8 @@ fn config_print(out: u8[>..]&) {
     }
     format(out, "\n# The look: borders = true draws every panel in a box; by default a panel is a label and space.\n",
            "[look]\nborders = false\n");
+    format(out, "\n# The mouse: enabled = true lets you click, drag and scroll everything (Shift with the mouse still selects\n",
+           "# text the terminal's way); false leaves the mouse to the terminal.\n[mouse]\nenabled = true\n");
     format(out, "\n# Colours, as \"#rrggbb\". Terminals with fewer colours get the nearest they have.\n", "[theme]\n");
     var theme = Theme { .. };
     for i in detail_THEME_KEYS.len {

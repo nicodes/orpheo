@@ -79,6 +79,7 @@ run = [
   "goose check --offline tests/toml.goose",
   "goose check --offline tests/config.goose",
   "goose check --offline tests/arrange.goose",
+  "goose check --offline tests/pointer.goose",
   "goose check --offline tools/measure_app.goose",
   "goose check --offline gallery/main.goose",
 ]
@@ -97,6 +98,7 @@ run = [
   "goose run --offline --debug tests/toml.goose",
   "goose run --offline --debug tests/config.goose",
   "goose run --offline --debug tests/arrange.goose",
+  "goose run --offline --debug tests/pointer.goose",
   "goose run --offline --debug gallery/main.goose -- --headless 30",
 ]
 

@@ -154,6 +154,16 @@ if os.name == 'nt':
                 time.sleep(0.05)
             raise AssertionError(f'Missing {text!r}, exit {self.exit_code() if not self.alive() else "running"}:\n{self.display()}')
 
+        def click(self, text, seconds=60):
+            """A left click on the middle of `text`, as SGR reports the pseudoconsole turns into mouse records."""
+            self.contains(text, seconds)
+            with self.lock:
+                lines = list(self.screen.display)
+            row = next(i for i, line in enumerate(lines) if text in line)
+            column = lines[row].index(text) + len(text) // 2
+            self.send(f'\x1b[<0;{column + 1};{row + 1}M')
+            self.send(f'\x1b[<0;{column + 1};{row + 1}m')
+
         def close(self):
             if self.alive():
                 k32.TerminateProcess(self.process, 1)
@@ -173,8 +183,9 @@ class Console(unittest.TestCase):
                 terminal.contains('Enter opens it')
                 # Keys reach the loop through the console wait: Enter opens the selected file and starts its engine.
                 terminal.send('\r')
-                # The play key named is one the console delivers: Ctrl+Enter where it says so, else Alt+Enter or Ctrl+J.
-                terminal.contains(' plays')
+                # The engine is on and quiet; the play button is on the top line.
+                terminal.contains('○ silent')
+                terminal.contains('▶ Play')
                 terminal.contains('note("c e g")')
                 # The plain layout keeps the log in view for the rest of the journey (Stage, Deck, then Plain).
                 terminal.send(F3 + F3)
@@ -213,6 +224,10 @@ class Console(unittest.TestCase):
                 terminal.contains('FILES ◂')
                 terminal.send('\x1b[H\r')  # Home: the first tile
                 terminal.contains('Workspace › a.strudel')
+                # The mouse: a click on ☰ opens the command list (console mouse records, through Loon's decoding).
+                terminal.click('☰')
+                terminal.contains('Click a row to run it')
+                terminal.escape()
                 # Quitting with unsaved changes asks; n discards them.
                 terminal.send('y')
                 terminal.contains('(modified)')

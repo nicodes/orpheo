@@ -221,6 +221,15 @@ root struct Model {
     preview:     u8[>..<] = [],
     // Which keys the terminal delivers (app/session.goose sets it from Loon's probe): hints name keys that arrive.
     keys: KeyDelivery = KeyDelivery { .. },
+    // The mouse (pointer.goose): the zones the last paint registered, and the pointer between reports.
+    zones:   pointer::Zones   = pointer::Zones { .. },
+    pointer: pointer::Pointer = pointer::Pointer { .. },
+    // The layout menu (the layout chip on the top line), and its row under the pointer.
+    layout_menu: bool = false,
+    // A panel zoomed to the whole view (a double click on it), or the editor for none.
+    zoomed: PanelKind = PanelKind.Editor,
+    // Rows the events table is scrolled from where it follows the playhead (the wheel over it).
+    events_scroll: i64 = 0,
     // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
     config_notes_user:  u8[>..] = [],
     config_notes_local: u8[>..] = [],

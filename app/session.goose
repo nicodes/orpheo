@@ -52,9 +52,9 @@ fn detail_sooner(a: i64, b: i64) -> i64 {
 fn detail_options() -> loon::TerminalOptions {
     var options = loon_terminal::options();
     // Kitty keyboard reporting where the terminal has it, so Ctrl+Enter and Ctrl+. arrive as themselves.
-    // The mouse places the caret, drags a selection and scrolls the code (Shift with the mouse still selects text in
-    // the terminal itself).
-    options.input = loon::InputModes { mouse: loon::MouseMode.Drag, paste: true, extended_keys: true, .. };
+    // The mouse works every control, with motion reports for hover where the terminal sends them (Shift with the mouse
+    // still selects text in the terminal itself). `[mouse] enabled = false` turns it off (`detail_mouse_mode`).
+    options.input = loon::InputModes { mouse: loon::MouseMode.Motion, paste: true, extended_keys: true, .. };
     // Ctrl+C and SIGINT reach the model as an event, so unsaved changes are asked about first.
     options.interrupts = loon::InterruptMode.Report;
     return options;
@@ -68,8 +68,17 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
     var redraw = true;
     var frame_at:  i64 = 0;
     var config_at: i64 = clock_ns() + CONFIG_NS;
+    var mouse_on = true;
     while true {
         if model.quit { return true; }
+        // `[mouse] enabled` as the configuration last said: off leaves the mouse to the terminal's own selection.
+        if model.config.mouse != mouse_on {
+            var modes = session.options.input;
+            modes.mouse = if model.config.mouse { loon::MouseMode.Motion } else { loon::MouseMode.Off };
+            // Tried once per change: a terminal that refuses keeps what it had.
+            loon_terminal::set_input(session, modes);
+            mouse_on = model.config.mouse;
+        }
         // The browser's news, engine events that came in since the last turn, frames that arrived, then the animation's
         // frame when it is due.
         let now = clock_ns();

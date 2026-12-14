@@ -595,9 +595,9 @@ fn log_and_view() {
     };
     assert(lanes >= 3);
     assert(check::has(deck[..], "120 bpm") && !check::has(deck[..], "120.0"));
-    // The top line (see `detail_top_line`): where you are at the left, what the sound is doing in words at the right,
-    // never the engine's or the layout's name outside the layout mode. At 60, 80, 100 and 120 columns, on every level,
-    // outside and in the layout mode.
+    // The top line (see `detail_top_line`): where you are at the left, the controls and what the sound is doing at the
+    // right, never the engine's name. At 60, 80, 100 and 120 columns, on every level, outside and in the layout mode;
+    // the longer words where there is room.
     for level in [orpheo::Level.Workspace, orpheo::Level.File, orpheo::Level.Pattern] {
         model.level = level;
         for arranging in [false, true] {
@@ -609,7 +609,9 @@ fn log_and_view() {
                 assert(check::has(top, "Workspace") && check::has(top, "playing") && check::has(top, "ARRANG") == arranging);
                 assert(!check::has(top, "layout:") && !check::has(top, "engine") && !check::has(top, "null"));
                 if level != orpheo::Level.Workspace { assert(check::has(top, "a.strudel")); }
-                if width >= 80 {
+                assert(check::has(top, "☰"));
+                if level != orpheo::Level.Workspace && width >= 80 && !arranging { assert(check::has(top, "▶ ")); }
+                if width >= 100 {
                     if arranging { assert(check::has(top, str("ARRANGING ", orpheo::view_layout(model).name[..])[..])); }
                     if level == orpheo::Level.Workspace { assert(check::has(top, "● 1 playing")); }
                     else { assert(check::has(top, "playing · 120 bpm")); }
@@ -1007,6 +1009,8 @@ fn config_editing() {
 fn click(model: orpheo::Model&, host: orpheo::Host&, x: i32, y: i32) {
     check::press(model, host, loon_terminal::Event.Mouse { loon_terminal::Mouse { x, y, loon_terminal::MouseAction.Press,
                                                                                     loon_terminal::MouseButton.Left, .. } });
+    check::press(model, host, loon_terminal::Event.Mouse { loon_terminal::Mouse { x, y, loon_terminal::MouseAction.Release,
+                                                                                    loon_terminal::MouseButton.Left, .. } });
 }
 
 // The row of the screen holding `text`, or -1.
@@ -1018,6 +1022,226 @@ fn row_with(screen: const u8[:], text: const u8[:]) -> i32 {
         row += 1;
     };
     return found;
+}
+
+fn mouse_at(model: orpheo::Model&, host: orpheo::Host&, x: i32, y: i32, action: loon_terminal::MouseAction,
+            button: loon_terminal::MouseButton = loon_terminal::MouseButton.Left, shift: bool = false) {
+    check::press(model, host, loon_terminal::Event.Mouse { loon_terminal::Mouse { x, y, action, button,
+                                                                                    loon_terminal::Modifiers { shift: shift, .. } } });
+}
+
+// Where `text` first shows on the screen painted at `width` by `height` (its display column and row), from row `from`
+// on; -1, -1 when it does not.
+fn spot(model: orpheo::Model&, width: i32, height: i32, text: const u8[:], from: i32 = 0) -> i32, i32 {
+    let screen = check::screen(model, width, height);
+    var row: i32 = 0;
+    var x:   i32 = -1;
+    var y:   i32 = -1;
+    each_split(screen[..], '\n') {
+        let at = find(it, text);
+        if y < 0 && row >= from && at >= 0 { x = loon::text_width(it[..at]) as i32; y = row; }
+        row += 1;
+    };
+    return x, y;
+}
+
+// Paints at 120 by 30 (as the app does after every event), then clicks at x, y.
+fn tap(model: orpheo::Model&, host: orpheo::Host&, x: i32, y: i32) {
+    check::screen(model, 120, 30);
+    click(model, host, x, y);
+}
+
+// Paints at 120 by 30, then clicks the middle of `text`; the clock moves on so clicks apart are not a double click.
+fn click_on(model: orpheo::Model&, host: orpheo::Host&, text: const u8[:], from: i32 = 0, w: i32 = 120, h: i32 = 30) {
+    let x, y = spot(model, w, h, text, from);
+    if y < 0 { print("not on the screen: ", text, "\n", check::screen(model, w, h)[..]); }
+    assert(y >= 0);
+    model.now += 1000000000;
+    click(model, host, x + loon::text_width(text) as i32 / 2, y);
+}
+
+fn wheel_on(model: orpheo::Model&, host: orpheo::Host&, text: const u8[:], down: bool, shift: bool = false) {
+    let x, y = spot(model, 120, 30, text);
+    assert(y >= 0);
+    mouse_at(model, host, x, y, loon_terminal::MouseAction.Scroll,
+             if down { loon_terminal::MouseButton.WheelDown } else { loon_terminal::MouseButton.WheelUp }, shift);
+}
+
+// Round 4: everything a newcomer needs, with the mouse alone (see controls.goose and `detail_mouse`).
+fn mouse_controls() {
+    let directory = check::scratch("reducer-mouse");
+    check::write(directory, "a.strudel", PATTERNS);
+    check::write(directory, "b.strudel", FIRST);
+    var code = orpheo::CodeBuffer { .. };
+    var prompt = orpheo::Field { .. };
+    var host = orpheo::Host { .. };
+    var model = orpheo::Model { prompt: prompt, .. };
+    model.editors.push(&code);
+    begin(directory[..], model, host);
+    // The launcher: a click picks a row, a click on the picked row opens it; the wheel moves the pick; a button for a
+    // new file, whose prompt has OK and Cancel buttons.
+    click_on(model, host, "b.strudel");
+    assert(model.selected == 1 && model.level == orpheo::Level.Workspace);
+    wheel_on(model, host, "b.strudel", false);
+    assert(model.selected == 0);
+    click_on(model, host, "+ New file");
+    assert(model.dialog == orpheo::Dialog.NewFile);
+    click_on(model, host, "Cancel", 20);
+    assert(model.dialog == orpheo::Dialog.None);
+    // Hover: motion with no button lights the row under it.
+    let hx, hy = spot(model, 120, 30, "b.strudel");
+    mouse_at(model, host, hx, hy, loon_terminal::MouseAction.Move, loon_terminal::MouseButton.None);
+    assert(model.pointer.motion && orpheo::hovered(model, orpheo::T_FILE, 1));
+    // A double click opens a row that was not picked.
+    model.now += 1000000000;
+    tap(model, host, hx, hy);
+    tap(model, host, hx, hy);
+    assert(model.level == orpheo::Level.File && orpheo::open_name(model) == "b.strudel");
+    // The breadcrumb's Workspace goes back; then open a.strudel by clicks.
+    click_on(model, host, "Workspace");
+    assert(model.level == orpheo::Level.Workspace);
+    click_on(model, host, "a.strudel", 2);
+    click_on(model, host, "a.strudel", 2);
+    assert(model.level == orpheo::Level.File && orpheo::open_name(model) == "a.strudel");
+    // Play and Hush on the top line.
+    var before = model.log.len;
+    click_on(model, host, "▶ Play");
+    orpheo::settle(model, host);
+    var played = false;
+    for i in before..model.log.len { if find(orpheo::log_line(model, model.log[i]), "eval #") >= 0 { played = true; } }
+    assert(played);
+    click_on(model, host, "■ Hush");
+    assert(check::log_has(model, "hush"));
+    // The engine's chip stops and starts it.
+    click_on(model, host, "○ silent");
+    orpheo::settle(model, host);
+    assert(model.sessions[model.current].status != orpheo::EngineStatus.Running);
+    click_on(model, host, "stopped");
+    orpheo::settle(model, host);
+    assert(model.sessions[model.current].status == orpheo::EngineStatus.Running);
+    // The layout's chip opens a menu of layouts; a click on one puts it; the wheel on the chip cycles.
+    let first_layout = model.layouts[1];
+    let name = orpheo::view_layout(model).name;
+    click_on(model, host, name[..]);
+    assert(model.layout_menu);
+    let other = orpheo::config_layout(model.config, orpheo::Level.File, (first_layout + 1) % orpheo::level_layout_count(orpheo::Level.File)).name;
+    click_on(model, host, other[..], 1);
+    assert(!model.layout_menu && model.layouts[1] == (first_layout + 1) % orpheo::level_layout_count(orpheo::Level.File));
+    let now_name = orpheo::view_layout(model).name;
+    wheel_on(model, host, now_name[..], false);
+    assert(model.layouts[1] == first_layout);
+    // A click outside the menu closes it.
+    click_on(model, host, name[..]);
+    assert(model.layout_menu);
+    model.now += 1000000000;
+    tap(model, host, 2, 20);
+    assert(!model.layout_menu);
+    // ☰ opens the command list; a click on a row runs it; a click outside closes it.
+    click_on(model, host, "☰");
+    assert(model.dialog == orpheo::Dialog.Help);
+    let list = check::screen(model, 120, 30);
+    assert(check::has(list[..], "Shift+drag selects text"));
+    click_on(model, host, "Next layout");
+    assert(model.dialog == orpheo::Dialog.None && model.layouts[1] != first_layout);
+    click_on(model, host, "☰");
+    model.now += 1000000000;
+    tap(model, host, 0, 15);
+    assert(model.dialog == orpheo::Dialog.None);
+    model.layouts[1] = first_layout;
+    // The bottom line: the badge toggles the mode; a hint runs its action.
+    assert(orpheo::editing(model));
+    click_on(model, host, " EDIT ", 25);
+    assert(!orpheo::editing(model));
+    click_on(model, host, "E edit code", 25);
+    assert(orpheo::editing(model));
+    // A press on a panel outside the code focuses it (CONTROL); a double click zooms it, and back.
+    let px, py = spot(model, 120, 30, "SPECTROGRAM");
+    assert(py > 0);
+    model.now += 1000000000;
+    mouse_at(model, host, px, py + 1, loon_terminal::MouseAction.Press);
+    assert(model.focus == orpheo::PanelKind.Spectrogram && !orpheo::editing(model));
+    mouse_at(model, host, px, py + 1, loon_terminal::MouseAction.Release);
+    tap(model, host, px, py + 1);
+    assert(model.zoomed == orpheo::PanelKind.Spectrogram);
+    var placement = orpheo::Placement { .. };
+    assert(orpheo::solve_view(model, placement) && placement.leaves.len == 1);
+    model.now += 1000000000;
+    tap(model, host, px, py + 1);
+    tap(model, host, px, py + 1);
+    assert(model.zoomed == orpheo::PanelKind.Editor);
+    // A click in the code places the caret there and enters EDIT.
+    let cx, cy = spot(model, 120, 30, "bass");
+    model.now += 1000000000;
+    tap(model, host, cx, cy);
+    assert(orpheo::editing(model));
+    // A pattern's row picks it; a click on the picked one (bass, where the caret is) goes into it; the breadcrumb
+    // comes back.
+    model.layouts[1] = (first_layout + 1) % orpheo::level_layout_count(orpheo::Level.File);
+    click_on(model, host, "$3  ", 2);
+    assert(model.level == orpheo::Level.File);
+    click_on(model, host, "bass  ", 2);
+    assert(model.level == orpheo::Level.File);
+    click_on(model, host, "bass  ", 2);
+    assert(model.level == orpheo::Level.Pattern);
+    let at = orpheo::focused_pattern(model);
+    let nx, ny = spot(model, 120, 30, " of 3  ›");
+    assert(ny == 0);
+    model.now += 1000000000;
+    tap(model, host, nx + 7, ny);
+    assert(orpheo::focused_pattern(model) != at);
+    click_on(model, host, "‹", 0);
+    assert(orpheo::focused_pattern(model) == at);
+    click_on(model, host, "a.strudel");
+    assert(model.level == orpheo::Level.File);
+    // The tempo prompt's buttons: Cancel closes it, OK sets it.
+    check::press(model, host, check::ctrl('t'));
+    assert(model.dialog == orpheo::Dialog.Tempo && model.level == orpheo::Level.File);
+    click_on(model, host, "Cancel", 29);
+    assert(model.dialog == orpheo::Dialog.None);
+    check::press(model, host, check::ctrl('t'));
+    check::type_text(model, host, "90");
+    click_on(model, host, "OK", 29);
+    orpheo::settle(model, host);
+    assert(model.dialog == orpheo::Dialog.None && check::log_has(model, "tempo 90.0 bpm"));
+    // The wheel over the tempo: up raises it by one, Shift by ten; − and + beside it, one.
+    wheel_on(model, host, "bpm", false);
+    orpheo::settle(model, host);
+    assert(check::log_has(model, "tempo 91.0 bpm"));
+    wheel_on(model, host, "bpm", false, true);
+    orpheo::settle(model, host);
+    assert(check::log_has(model, "tempo 101.0 bpm"));
+    wheel_on(model, host, "bpm", true);
+    orpheo::settle(model, host);
+    assert(check::log_has(model, "tempo 100.0 bpm"));
+    let mx, my = spot(model, 120, 30, "−");
+    assert(my > 0);
+    model.now += 1000000000;
+    tap(model, host, mx + 4, my);
+    orpheo::settle(model, host);
+    assert(find(orpheo::log_line(model, model.log[model.log.len - 1]), "tempo 101.0 bpm") >= 0);
+    click_on(model, host, "−");
+    orpheo::settle(model, host);
+    assert(find(orpheo::log_line(model, model.log[model.log.len - 1]), "tempo 100.0 bpm") >= 0);
+    // The tempo's figures open its prompt.
+    click_on(model, host, "bpm");
+    assert(model.dialog == orpheo::Dialog.Tempo);
+    check::press(model, host, check::escape());
+    // The status message opens the log over the whole view; Esc puts it back.
+    orpheo::log_add(model, orpheo::LogLevel.Info, "a message for the mouse");
+    click_on(model, host, "a message for the mouse", 29);
+    assert(model.zoomed == orpheo::PanelKind.Log);
+    check::press(model, host, check::escape());
+    assert(model.zoomed == orpheo::PanelKind.Editor);
+    // Quitting with unsaved changes: Cancel, then Discard, as buttons.
+    check::press(model, host, check::char('e'));
+    check::type_text(model, host, "// changed\n");
+    check::press(model, host, check::ctrl('q'));
+    assert(model.dialog == orpheo::Dialog.Unsaved);
+    click_on(model, host, "Cancel", 29);
+    assert(model.dialog == orpheo::Dialog.None && !model.quit);
+    check::press(model, host, check::ctrl('q'));
+    click_on(model, host, "Discard", 29);
+    assert(model.quit);
 }
 
 // Round 2: the launcher's preview, the command list on Ctrl+K while typing, the EDIT and CONTROL modes, the keys the
@@ -1103,10 +1327,10 @@ fn modes_keys_and_launcher() {
         if r == row { x = find(it, "bass  ") as i32; }
         r += 1;
     };
-    click(model, host, x, row);
+    tap(model, host, x, row);
     let s = model.sessions[0];
     assert(s.patterns[orpheo::pattern_index(s, s.focus_pattern)].display[..] == "bass");
-    click(model, host, x, row);
+    tap(model, host, x, row);
     assert(model.level == orpheo::Level.Pattern);
     check::press(model, host, check::escape());
     check::press(model, host, check::escape());
@@ -1142,5 +1366,6 @@ fn main() {
     layouts_and_focus();
     new_file_and_tempo();
     log_and_view();
+    mouse_controls();
     print("reducer: ok");
 }

@@ -312,6 +312,14 @@ fn view_area(model: const Model&) -> loon::Rect {
 // whole with a thin level strip (`preset_stage_narrow`).
 fn solve_view(model: const Model&, out: Placement&) -> bool {
     let area = view_area(model);
+    // A panel zoomed to the whole view (a double click on it, or the status message for the log).
+    if model.zoomed != PanelKind.Editor && !model.arranging && area.width > 0 && area.height > 0 {
+        out.leaves.clear();
+        var leaf = Placed { panel: model.zoomed, rect: area, .. };
+        if model.zoomed == PanelKind.Log { leaf.option.append("all"); }
+        out.leaves.push(leaf);
+        return true;
+    }
     var mask = view_panels(model);
     let layout = view_layout(model);
     let slot = match model.level { Workspace => 0, File => 1, Pattern => 2 };

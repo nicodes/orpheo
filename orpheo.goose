@@ -31,6 +31,7 @@ import .src.sessions;
 import .src.update;
 import .src.host;
 import .src.view;
+import .src.controls;
 // The panels, one file each, drawn through `draw_panel` (view.goose).
 import .src.panels.common;
 import .src.panels.editor;
@@ -56,3 +57,5 @@ import .src.panels.cycle_radar;
 import .src.panels.engine_health;
 // The chart painters, generic so they can move into Loon; the gallery also uses them as a package of their own.
 import .src.charts.charts;
+// Hit regions and pointer gestures, generic so they can move into Loon.
+import .src.pointer;

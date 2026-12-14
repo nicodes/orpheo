@@ -76,6 +76,13 @@ fn round_trip() {
         assert(abs(config.theme.signal[i].position - builtin.theme.signal[i].position) < 1e-12);
     }
     assert(config.panels.len == 0 && config.rules.len == 0);
+    // The mouse: on by default, printed with what it does, and off when the file says so.
+    assert(config.mouse && has(text[..], "[mouse]\nenabled = true\n") && has(text[..], "Shift with the mouse"));
+    var off = orpheo::Config { .. };
+    var off_notes: u8[>..] = [];
+    assert(orpheo::config_read(off, "[mouse]\nenabled = false\n", "mouse.toml", off_notes) && off_notes.len == 0 && !off.mouse);
+    assert(orpheo::config_read(off, "[mouse]\nenabled = \"yes\"\nwheel = 1\n", "mouse.toml", off_notes));
+    assert(has(off_notes[..], "mouse.toml:2") && has(off_notes[..], "mouse.toml:3"));
     // Printing what was read gives the same file.
     assert(has(text[..], "[start]\nworkspace = \"mission\"\nfile = \"stage\"\npattern = \"focus\"\n"));
     // The keys printed read back as the built-in bindings, in their order.

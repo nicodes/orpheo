@@ -138,7 +138,7 @@ fn detail_tile(model: const Model&, frame: loon::Frame&, box: loon::Rect, file: 
 let LAUNCHER_TOP = 5;
 
 // The rows of the list, and its width (the preview of the selected file takes the rest where there is room).
-fn detail_launcher_rows(body: loon::Rect) -> i64 { return max(1, body.height as i64 - LAUNCHER_TOP); }
+fn detail_launcher_rows(body: loon::Rect) -> i64 { return max(1, body.height as i64 - LAUNCHER_TOP - 2); }
 
 fn launcher_list_width(body: loon::Rect) -> i32 { return if body.width >= 80 { min(40, body.width / 2 - 2) } else { body.width }; }
 
@@ -200,7 +200,7 @@ fn detail_launcher_preview(model: const Model&, frame: loon::Frame&, area: loon:
     };
 }
 
-fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
+fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
     let open = key_of(model, Command.ZoomIn, KeyContext.Browsing);
     let count = model.files.len;
@@ -214,6 +214,9 @@ fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
         let chosen = i == model.selected;
         let y: i64 = LAUNCHER_TOP + k;
         let name = fit_text(model.files[i].name[..], width - 4);
+        let row = loon::Rect { body.x, body.y + y as! i32, width as! i32, 1 };
+        zone(ctx, T_FILE, i, row, pointer::CLICK | pointer::WHEEL);
+        if !chosen && hovered(model, T_FILE, i) { loon::fill(frame, row, loon::Style { fg: color(theme.text), bg: color(theme.unlit), .. }); }
         if chosen {
             loon::fill(frame, loon::Rect { body.x, body.y + y as! i32, width as! i32, 1 },
                        loon::Style { fg: color(theme.text), bg: color(theme.selection), .. });
@@ -227,9 +230,13 @@ fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
                 put(frame, body, y, tail[..], loon::Style { fg: color(theme.text), bg: color(theme.selection), .. }, at);
             }
         } else {
-            put(frame, body, y, name[..], style_text(theme), 3);
+            loon::text(frame, row, row.x + 3, row.y, name[..], loon::Style { fg: color(theme.text), bg: color(if hovered(model, T_FILE, i) { theme.unlit } else { theme.ground }), .. });
         }
     }
+    // The list takes the wheel; under it, a button for a new file.
+    zone(ctx, T_FILES, 0, loon::Rect { body.x, body.y + LAUNCHER_TOP, width as! i32, rows as! i32 }, pointer::WHEEL);
+    let below = body.y + LAUNCHER_TOP + min(rows, count) as! i32 + 1;
+    if below < body.y + body.height { panel_chip(model, frame, ctx, body.x + 1, below, "+ New file", T_NEW_FILE); }
     if width < body.width {
         let x = body.x + width as i32 + 3;
         detail_launcher_preview(model, frame, loon::Rect { x, body.y + LAUNCHER_TOP, body.x + body.width - x, body.height - LAUNCHER_TOP });
@@ -239,7 +246,7 @@ fn detail_launcher(model: const Model&, frame: loon::Frame&, body: loon::Rect) {
 fn panel_file_tiles(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
     let theme = model.theme;
     if model.files.len > 0 && model.sessions.len == 0 {
-        detail_launcher(model, frame, body);
+        detail_launcher(model, frame, body, ctx);
         return;
     }
     if model.files.len == 0 {
@@ -258,6 +265,7 @@ fn panel_file_tiles(model: const Model&, frame: loon::Frame&, body: loon::Rect, 
             format(text, "). ", new_file[..], " makes one: name it, and it opens ready to play.");
         }
         put_wrapped(frame, body, 0, text[..], style_dim(theme));
+        if body.height >= 4 { panel_chip(model, frame, ctx, body.x, body.y + 3, "+ New file", T_NEW_FILE); }
         return;
     }
     let columns, rows_shown, width, height = tile_grid(body, model.files.len);
@@ -270,5 +278,6 @@ fn panel_file_tiles(model: const Model&, frame: loon::Frame&, body: loon::Rect, 
         let column = file % columns;
         let box = loon::Rect { body.x + (column * width) as i32, body.y + (row * height) as i32, width as i32, height as i32 };
         detail_tile(model, frame, box, file, file == model.selected && model.level == Level.Workspace);
+        zone(ctx, T_FILE, file, box);
     }
 }

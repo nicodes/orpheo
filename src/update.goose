@@ -173,6 +173,8 @@ fn detail_open_selected(model: Model&) {
 }
 
 fn detail_zoom_in(model: Model&) {
+    model.zoomed = PanelKind.Editor;
+    model.events_scroll = 0;
     match model.level {
         Workspace => { detail_open_selected(model); },
         File => {
@@ -197,6 +199,8 @@ fn detail_zoom_in(model: Model&) {
 }
 
 fn detail_zoom_out(model: Model&) {
+    model.zoomed = PanelKind.Editor;
+    model.events_scroll = 0;
     match model.level {
         Workspace => {},
         File => {
@@ -281,7 +285,11 @@ fn detail_command(model: Model&, command: Command, key: loon_terminal::Key) {
             model.dialog = Dialog.Tempo;
         },
         ZoomIn => { detail_zoom_in(model); },
-        ZoomOut => { detail_zoom_out(model); },
+        ZoomOut => {
+            // A zoomed panel goes back into its layout first.
+            if model.zoomed != PanelKind.Editor { model.zoomed = PanelKind.Editor; detail_fix_focus(model, model.focus); return; }
+            detail_zoom_out(model);
+        },
         Edit => {
             if model.level == Level.Workspace || !has_open_file(model) { return; }
             model.focus = PanelKind.Editor;
@@ -575,88 +583,183 @@ fn detail_panel_at(model: const Model&, x: i32, y: i32, placement: Placement&) -
     return -1;
 }
 
-// A click focuses the panel under it; the editor also gets clicks, drags and the wheel; the log scrolls with the wheel.
-// A click on the top line goes to that part of the breadcrumb; on the bottom line it runs the hint under it; on a file
-// it selects it, and on the selected one opens it.
-fn detail_click(model: Model&, mouse: loon_terminal::Mouse, placement: const Placement&, at: i64) -> bool {
-    if mouse.action != loon_terminal::MouseAction.Press || mouse.button != loon_terminal::MouseButton.Left { return false; }
-    if mouse.y == 0 {
-        let c = crumbs(model);
-        if mouse.x >= c.workspace && mouse.x < c.workspace_end {
-            while model.level != Level.Workspace { detail_zoom_out(model); }
-        } else if c.file >= 0 && mouse.x >= c.file && mouse.x < c.file_end && model.level == Level.Pattern {
-            detail_zoom_out(model);
-        }
-        return true;
-    }
-    if mouse.y == model.size.height - 1 {
-        if model.dialog != Dialog.None || model.arranging { return true; }
-        var hints: Hint[..MAX_HINTS] = [];
-        line_hints(model, hints);
-        var columns: i32[..MAX_HINTS] = [];
-        hint_columns(hints[..], 0, model.size.width, hint_room(model, model.size.width), columns);
-        for i in hints.len {
-            if columns[i] < 0 { continue; }
-            if mouse.x >= columns[i] && mouse.x < columns[i] + detail_hint_width(hints[i]) as i32 {
-                detail_command(model, hints[i].command, loon_terminal::Key { code: loon_terminal::KeyCode.Character, .. });
-            }
-        }
-        return true;
-    }
-    // A pattern's row: the first click focuses the pattern, a click on the focused one goes into it.
-    if at >= 0 && placement.leaves[at].panel == PanelKind.PatternStrips && has_open_file(model) {
-        let body = panel_body(model, placement.leaves[at]);
-        if !loon::contains(body, mouse.x, mouse.y) { return false; }
-        let s = model.sessions[model.current];
-        let i = pattern_strips_first(s, body) + (mouse.y - body.y);
-        if i < 0 || i >= s.patterns.len { return true; }
-        model.focus = PanelKind.PatternStrips;
-        if s.patterns[i].id == s.focus_pattern && model.level == Level.File { detail_zoom_in(model); }
-        else { detail_step_pattern(model, i - max(0, focused_pattern(model))); }
-        return true;
-    }
-    if at < 0 || placement.leaves[at].panel != PanelKind.FileTiles || model.files.len == 0 { return false; }
-    let body = panel_body(model, placement.leaves[at]);
-    if !loon::contains(body, mouse.x, mouse.y) { return false; }
-    var file = -1;
-    if model.sessions.len == 0 {
-        let row: i64 = (mouse.y - body.y) - LAUNCHER_TOP;
-        if row >= 0 && mouse.x < body.x + launcher_list_width(body) { file = launcher_first(model, body) + row; }
-    } else {
-        let columns, rows_shown, width, height = tile_grid(body, model.files.len);
-        let first_row = max(0, model.selected / columns - rows_shown + 1);
-        let column: i64 = (mouse.x - body.x) / max(1, width);
-        let row:    i64 = (mouse.y - body.y) / max(1, height) + first_row;
-        if column < columns { file = row * columns + column; }
-    }
-    if file < 0 || file >= model.files.len { return true; }
-    model.focus = PanelKind.FileTiles;
-    if file == model.selected && model.level == Level.Workspace { detail_open_selected(model); }
-    else { model.selected = file; }
-    return true;
+// ---- The mouse ----
+//
+// Each report goes through the pointer (pointer.goose) against the zones the last paint registered (controls.goose),
+// and the action it gives runs here. The code takes its own gestures from Loon's editor: a press on it, the drag and
+// release that follow, and the wheel over it. A press on a panel focuses it at once; a click (the release on the same
+// zone) runs the control.
+
+// The key `code` (or character) typed into the open dialog: its OK and Cancel, and the help list's rows, answer like
+// keys.
+fn detail_type(model: Model&, code: loon_terminal::KeyCode, scalar: i64 = 0) {
+    if model.dialog == Dialog.None { return; }
+    let key = loon_terminal::Key { code: code, scalar: scalar, .. };
+    detail_key_dialog(model, loon_terminal::Event.Key { key }, key, "");
 }
 
+fn detail_run(model: Model&, command: Command) {
+    detail_command(model, command, loon_terminal::Key { code: loon_terminal::KeyCode.Character, .. });
+}
+
+// Puts layout `index` of the level in use, as F3 does.
+fn detail_set_layout(model: Model&, index: i64) {
+    let slot = detail_level_slot(model.level);
+    let count = config_layout_count(model.config, model.level);
+    let next = ((index % count) + count) % count;
+    if next == model.layouts[slot] { return; }
+    if model.edited_on[slot] {
+        model.edited_on[slot] = false;
+        log_add(model, LogLevel.Info, "the unsaved changes to the layout were dropped");
+    }
+    model.layouts[slot] = next;
+    model.zoomed = PanelKind.Editor;
+    log_add(model, LogLevel.Info, str("layout: ", config_layout(model.config, model.level, next).name[..]));
+    detail_fix_focus(model, model.focus);
+}
+
+fn detail_panel_kind(index: i64) -> PanelKind { return PANELS[clamp(index, 0, PANELS.len - 1)].kind; }
+
 fn detail_mouse(model: Model&, event: loon_terminal::Event, mouse: loon_terminal::Mouse, payload: const u8[:]) {
-    if model.dialog != Dialog.None && model.dialog != Dialog.Find { return; }
-    var placement = Placement { .. };
-    if !(has_open_file(model) && model.level != Level.Workspace && current_view(model).dragging) {
-        let under = detail_panel_at(model, mouse.x, mouse.y, placement);
-        if detail_click(model, mouse, placement, under) { return; }
-    }
-    let at = detail_panel_at(model, mouse.x, mouse.y, placement);
-    let dragging = has_open_file(model) && model.level != Level.Workspace && current_view(model).dragging;
-    if at < 0 && !dragging { return; }
-    let panel = if at >= 0 { placement.leaves[at].panel } else { PanelKind.Editor };
-    if mouse.action == loon_terminal::MouseAction.Press && mouse.button == loon_terminal::MouseButton.Left {
-        model.focus = panel;
-    }
-    if (panel == PanelKind.Editor || dragging) && has_open_file(model) && model.level != Level.Workspace {
+    let held = pointer::captured(model.pointer);
+    let action = pointer::event(model.pointer, model.zones, mouse, model.now);
+    let code = has_open_file(model) && model.level != Level.Workspace
+               && (model.dialog == Dialog.None || model.dialog == Dialog.Find) && !model.layout_menu;
+    let on_code = match action {
+        Press p => p.zone.id == T_EDITOR,
+        Wheel w => w.zone.id == T_EDITOR,
+        _ => held.id == T_EDITOR || (current_code_dragging(model) && mouse.action != loon_terminal::MouseAction.Scroll),
+    };
+    if code && on_code {
+        if mouse.action == loon_terminal::MouseAction.Press && mouse.button == loon_terminal::MouseButton.Left {
+            model.focus = PanelKind.Editor;
+        }
         detail_code_event(model, event, payload);
         return;
     }
-    if panel == PanelKind.Log && mouse.action == loon_terminal::MouseAction.Scroll {
-        if mouse.button == loon_terminal::MouseButton.WheelUp { model.log_scroll = min(max(0, model.log.len - 1), model.log_scroll + 3); }
-        if mouse.button == loon_terminal::MouseButton.WheelDown { model.log_scroll = max(0, model.log_scroll - 3); }
+    match action {
+        Press p => {
+            if p.button != loon_terminal::MouseButton.Left || model.dialog != Dialog.None || model.layout_menu { return; }
+            if p.zone.id == T_PANEL { detail_focus_panel(model, detail_panel_kind(p.zone.arg)); }
+        },
+        Click c => {
+            if c.button == loon_terminal::MouseButton.Left { detail_clicked(model, c.zone, c.count); }
+        },
+        Wheel w => { detail_wheel(model, w.zone, w.delta, w.modifiers.shift); },
+        _ => {},
+    }
+}
+
+fn current_code_dragging(model: const Model&) -> bool {
+    return has_open_file(model) && model.level != Level.Workspace && current_view(model).dragging;
+}
+
+fn detail_focus_panel(model: Model&, kind: PanelKind) {
+    model.focus = kind;
+    detail_fix_focus(model, kind);
+}
+
+fn detail_clicked(model: Model&, zone: pointer::Zone, count: i32) {
+    let id = zone.id;
+    // An open list or prompt takes the clicks: its rows and buttons, and outside it, closing.
+    if model.layout_menu {
+        if id == T_LAYOUT_ROW && zone.arg >= 0 { model.layout_menu = false; detail_set_layout(model, zone.arg); }
+        else if id == T_BACKDROP || id == T_LAYOUT { model.layout_menu = false; }
+        return;
+    }
+    if model.dialog == Dialog.Help {
+        if id == T_HELP_ROW && zone.arg >= 0 {
+            model.help_selected = zone.arg;
+            detail_type(model, loon_terminal::KeyCode.Enter);
+        } else if id == T_BACKDROP || id == T_MENU { detail_type(model, loon_terminal::KeyCode.Escape); }
+        return;
+    }
+    if model.dialog == Dialog.Unsaved {
+        if id == T_OK { detail_type(model, loon_terminal::KeyCode.Character, 'y'); }
+        else if id == T_DISCARD { detail_type(model, loon_terminal::KeyCode.Character, 'n'); }
+        else if id == T_CANCEL { detail_type(model, loon_terminal::KeyCode.Escape); }
+        return;
+    }
+    if model.dialog != Dialog.None {
+        if id == T_OK { detail_type(model, loon_terminal::KeyCode.Enter); }
+        else if id == T_CANCEL { detail_type(model, loon_terminal::KeyCode.Escape); }
+        return;
+    }
+    if id == T_CRUMB {
+        if zone.arg == 0 { while model.level != Level.Workspace { detail_zoom_out(model); } }
+        else if model.level == Level.Pattern { detail_zoom_out(model); }
+    } else if id == T_PLAY { detail_run(model, Command.Evaluate); }
+    else if id == T_HUSH { detail_run(model, Command.Hush); }
+    else if id == T_ENGINE { detail_run(model, Command.ToggleEngine); }
+    else if id == T_LAYOUT { model.layout_menu = true; }
+    else if id == T_MENU { detail_run(model, Command.Help); }
+    else if id == T_HINT {
+        var hints: Hint[..MAX_HINTS] = [];
+        line_hints(model, hints);
+        if zone.arg >= 0 && zone.arg < hints.len && hints[zone.arg].command != Command.None { detail_run(model, hints[zone.arg].command); }
+    } else if id == T_BADGE { detail_run(model, if editing(model) { Command.LeaveEditor } else { Command.Edit }); }
+    else if id == T_STATUS { model.zoomed = PanelKind.Log; detail_focus_panel(model, PanelKind.Log); }
+    else if id == T_FILE {
+        if zone.arg < 0 || zone.arg >= model.files.len { return; }
+        model.focus = PanelKind.FileTiles;
+        if (zone.arg == model.selected || count >= 2) && model.level == Level.Workspace {
+            model.selected = zone.arg;
+            detail_open_selected(model);
+        } else { model.selected = zone.arg; }
+    } else if id == T_NEW_FILE { detail_run(model, Command.NewFile); }
+    else if id == T_PATTERN || id == T_INTO {
+        if !has_open_file(model) { return; }
+        let s = model.sessions[model.current];
+        if zone.arg < 0 || zone.arg >= s.patterns.len { return; }
+        let already = s.patterns[zone.arg].id == s.focus_pattern;
+        detail_step_pattern(model, zone.arg - max(0, focused_pattern(model)));
+        if (id == T_INTO || already || count >= 2) && model.level == Level.File { detail_zoom_in(model); }
+    } else if id == T_MUTE || id == T_SOLO {
+        if !has_open_file(model) { return; }
+        let s = model.sessions[model.current];
+        if zone.arg < 0 || zone.arg >= s.patterns.len { return; }
+        detail_step_pattern(model, zone.arg - max(0, focused_pattern(model)));
+        detail_run(model, if id == T_MUTE { Command.Mute } else { Command.Solo });
+    } else if id == T_PREVIOUS { detail_run(model, Command.PreviousPattern); }
+    else if id == T_NEXT { detail_run(model, Command.NextPattern); }
+    else if id == T_TEMPO { detail_run(model, Command.Tempo); }
+    else if id == T_TEMPO_DOWN || id == T_TEMPO_UP { detail_nudge_tempo(model, if id == T_TEMPO_UP { 1.0 } else { -1.0 }); }
+    else if id == T_ELEMENT { detail_select_source(model, zone.arg); }
+    else if id == T_PANEL {
+        // A double click zooms the panel to the whole view, and back.
+        if count == 2 {
+            let kind = detail_panel_kind(zone.arg);
+            model.zoomed = if model.zoomed == kind { PanelKind.Editor } else { kind };
+            detail_focus_panel(model, kind);
+        }
+    }
+}
+
+fn detail_wheel(model: Model&, zone: pointer::Zone, delta: i32, shift: bool) {
+    let id = zone.id;
+    if model.layout_menu { return; }
+    if model.dialog == Dialog.Help {
+        if id == T_HELP_ROW || id == T_BACKDROP {
+            var entries: i64[..MAX_HELP] = [];
+            help_entries(model, entries);
+            model.help_selected = clamp(model.help_selected + delta, 0, max(0, entries.len - 1));
+        }
+        return;
+    }
+    if model.dialog != Dialog.None { return; }
+    if id == T_LAYOUT { detail_set_layout(model, model.layouts[detail_level_slot(model.level)] + delta); }
+    else if id == T_FILES || id == T_FILE {
+        if model.files.len > 0 { model.selected = clamp(model.selected + delta, 0, model.files.len - 1); }
+    } else if id == T_TEMPO || id == T_TEMPO_DOWN || id == T_TEMPO_UP {
+        // Up raises the tempo; Shift by ten.
+        detail_nudge_tempo(model, (if shift { 10.0 } else { 1.0 }) * (-delta as f64));
+    } else if id == T_EVENTS { model.events_scroll += delta; }
+    else if id == T_PANEL {
+        let kind = detail_panel_kind(zone.arg);
+        if kind == PanelKind.Log {
+            if delta < 0 { model.log_scroll = min(max(0, model.log.len - 1), model.log_scroll + 3); }
+            else { model.log_scroll = max(0, model.log_scroll - 3); }
+        } else if kind == PanelKind.EventsTable { model.events_scroll += delta; }
     }
 }
 
@@ -694,6 +797,11 @@ fn detail_terminal(model: Model&, event: loon_terminal::Event, payload: const u8
         Key k => {
             let key = k.key;
             if key.action == loon_terminal::KeyAction.Release { return; }
+            // Any key closes the layout menu; Escape does nothing else.
+            if model.layout_menu {
+                model.layout_menu = false;
+                if key.code == loon_terminal::KeyCode.Escape { return; }
+            }
             if model.dialog != Dialog.None { detail_key_dialog(model, event, key, payload); return; }
             if model.arranging {
                 if arrange_key(model, key) { return; }
@@ -1029,4 +1137,32 @@ fn detail_update(model: Model&, msg: Msg, text: const u8[:]) {
                                               "; your config.toml is not touched"));
         },
     }
+}
+
+// The tempo up or down by `step` beats per minute (the wheel over the tempo, or its − and + chips).
+fn detail_nudge_tempo(model: Model&, step: f64) {
+    if !has_open_file(model) { return; }
+    let s = model.sessions[model.current];
+    if !s.caps.tempo {
+        log_add(model, LogLevel.Warning, str("the ", s.caps.name[..], " engine cannot set a tempo"), model.current);
+        return;
+    }
+    let now = session_cps(s) * 240.0;
+    let base = if now > 0.0 { floor(now + 0.5) } else { 120.0 };
+    let bpm = clamp(base + step, 1.0, 999.0);
+    engine_effect(model, model.current, EngineRequest.SetTempo { bpm });
+}
+
+// The caret on the element at byte `offset` of the code (a step, a note or an event the mouse picked), with the word
+// there selected, and the keys in the code.
+fn detail_select_source(model: Model&, offset: i64) {
+    if !has_open_file(model) || model.level == Level.Workspace || offset < 0 { return; }
+    var text: u8[>..] = [];
+    session_text(model, model.current, text);
+    let at = position_of(text[..], offset);
+    let code .= current_code(model);
+    let from, to = loon::code_word_at(code, at);
+    loon::code_select(code, from, to);
+    model.focus = PanelKind.Editor;
+    detail_fix_focus(model, PanelKind.Editor);
 }

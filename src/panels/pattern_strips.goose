@@ -41,6 +41,10 @@ fn panel_pattern_strips(model: const Model&, frame: loon::Frame&, body: loon::Re
         let y = body.y + row as i32;
         let silenced = p.span.muted || (soloing && !p.soloed);
         let sounding = playing && !silenced && p.traits.activity > 0.05;
+        // The row picks the pattern (a second click goes into it).
+        let line = loon::Rect { body.x, y, body.width, 1 };
+        zone(ctx, T_PATTERN, i, line);
+        if !focused && hovered(model, T_PATTERN, i) { loon::fill(frame, line, loon::Style { fg: color(theme.text), bg: color(theme.unlit), .. }); }
         put(frame, body, row, if focused { "›" } else { " " }, style_accent(theme));
         let name = fit_text(p.display[..], name_width);
         put(frame, body, row, name[..], if focused { style_accent(theme) } else if silenced { style_dim(theme) } else { style_text(theme) }, 2);

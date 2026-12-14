@@ -36,6 +36,8 @@ fn panel_tempo(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: 
     }
     let figures = bpm_text(cps * 240.0);
     let running = s.frame.running;
+    // The figures open the tempo prompt on a click; the wheel nudges the tempo (Shift by ten).
+    zone(ctx, T_TEMPO, 0, body, pointer::CLICK | pointer::WHEEL);
     var detail: u8[>..] = [];
     var short:  u8[>..] = [];
     if running {
@@ -59,6 +61,12 @@ fn panel_tempo(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: 
         charts::digits(frame, beside, figures[..], "bpm", options);
         put(frame, body, 0, detail[..], detail_style, used + 2);
         put(frame, body, 1, rate[..], style_dim(theme), used + 2);
+        // − and + beside the figures, a beat a minute at a time.
+        if body.height >= 3 && used + 2 + 8 <= body.width {
+            let x = body.x + used as i32 + 2;
+            let w = panel_chip(model, frame, ctx, x, body.y + 2, "−", T_TEMPO_DOWN);
+            panel_chip(model, frame, ctx, x + w + 1, body.y + 2, "+", T_TEMPO_UP);
+        }
         return;
     }
     if body.height < 2 {
