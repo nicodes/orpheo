@@ -67,6 +67,8 @@ struct LogEntry {
     level:   LogLevel = LogLevel.Info,
     at:      i64      = 0,
     len:     i64      = 0,
+    // When it was added (`Model.now`).
+    when: i64 = 0,
 }
 
 let MAX_LOG = 1000;
@@ -268,7 +270,7 @@ fn log_add(model: Model&, level: LogLevel, text: const u8[:], session: i64 = -1)
         if end < it.len { while end > 0 && (it[end] & 0xc0) == 0x80 { end -= 1; } }
         let at = model.log_text.len;
         model.log_text.append(it[..end]);
-        model.log.push(LogEntry { session, level, at, end });
+        model.log.push(LogEntry { session, level, at, end, model.now });
         if model.log_scroll > 0 { model.log_scroll = min(model.log_scroll + 1, model.log.len - 1); }
     };
 }

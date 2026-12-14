@@ -207,9 +207,13 @@ fn flash_lines(model: Model&, first: i64, last: i64) {
 }
 
 // The earliest time (the caller's clock) a timed decoration of a visible editor ends, or -1: the loop wakes then to
-// redraw without it.
+// redraw without it. A new message's time on the bottom line (`hint_room`) counts as one.
 fn decoration_deadline(model: const Model&) -> i64 {
     var next = -1;
+    if model.log.len > 0 {
+        let fresh = model.log[model.log.len - 1].when + FRESH_MESSAGE_NS;
+        if fresh > model.now { next = fresh; }
+    }
     if model.current < 0 || model.sessions[model.current].editor < 0 { return next; }
     for d in loon::code_decorations(current_view(model)) {
         if d.expires != 0 && (next < 0 || d.expires < next) { next = d.expires; }

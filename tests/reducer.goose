@@ -441,7 +441,7 @@ fn layouts_and_focus() {
     // Stage (the code, the clock across the top, the spectrogram beside the code), deck, plain, each remembered per
     // level.
     let shown4 = check::screen(model, 160, 45);
-    assert(check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
+    assert(check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "WAVEFORM") && !check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
     check::press(model, host, check::function(3));
     let shown5 = check::screen(model, 160, 45);
     assert(model.layouts[1] == 1 && check::has(shown5[..], "PIANO ROLL") && check::has(shown5[..], "PATTERNS"));
@@ -1040,6 +1040,10 @@ fn modes_keys_and_launcher() {
     // In the code: EDIT, and how to leave it; Ctrl+K lists every action, the most used first.
     let screen0 = check::screen(model, 120, 30);
     assert(check::has(screen0[..], " EDIT ") && check::has(screen0[..], "Esc controls"));
+    // At 80 columns, once the newest message has been up for four seconds, the hints name how to leave the code.
+    model.now += 5000000000;
+    let small = check::screen(model, 80, 24);
+    assert(check::has(small[..], "Esc controls"));
     check::press(model, host, check::ctrl('k'));
     assert(model.dialog == orpheo::Dialog.Help);
     let screen1 = check::screen(model, 120, 40);

@@ -259,6 +259,16 @@ fn line_hints(model: const Model&, out: Hint[..MAX_HINTS]&) {
 }
 
 // Where each hint of `hints` starts on a line `width` wide, right-aligned with two columns between; hints that do not
+// The columns the status text keeps on the left of the bottom line: half the line for four seconds after a new
+// message, so it can be read; then enough for the mode and a short message, so an 80-column line names play, hush,
+// how to leave the code and help.
+let FRESH_MESSAGE_NS: i64 = 4000000000;
+
+fn hint_room(model: const Model&, width: i32) -> i32 {
+    let fresh = model.log.len > 0 && model.now - model.log[model.log.len - 1].when < FRESH_MESSAGE_NS;
+    return if fresh { min(48, width / 2) } else { min(48, width / 3) };
+}
+
 // fit before `min_left` are left out from the end, keeping the last (help). -1 for a hint left out.
 fn hint_columns(hints: const Hint[:], x0: i32, width: i32, min_left: i32, out: i32[..MAX_HINTS]&) {
     out.clear();
@@ -293,7 +303,7 @@ fn detail_status_line(model: const Model&, frame: loon::Frame&, area: loon::Rect
     var hints: Hint[..MAX_HINTS] = [];
     line_hints(model, hints);
     var columns: i32[..MAX_HINTS] = [];
-    hint_columns(hints[..], area.x, area.width, min(48, area.width / 2), columns);
+    hint_columns(hints[..], area.x, area.width, hint_room(model, area.width), columns);
     var first: i32 = area.x + area.width;
     for i in hints.len {
         if columns[i] < 0 { continue; }

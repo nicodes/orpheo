@@ -73,6 +73,8 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         // The browser's news, engine events that came in since the last turn, frames that arrived, then the animation's
         // frame when it is due.
         let now = clock_ns();
+        // Taken before the clock moves on, so a deadline that passed is still seen (and drawn) once.
+        let flash = orpheo::decoration_deadline(model);
         if orpheo_browser::turn(host, now) { redraw = true; }
         if now >= config_at {
             let before = model.config_hash;
@@ -97,8 +99,8 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         // Requests for the browser go out now.
         orpheo_browser::flush();
         if model.quit { return true; }
-        // The end of an evaluation's flash needs a frame of its own when nothing else is animating.
-        let flash = orpheo::decoration_deadline(model);
+        // The end of an evaluation's flash, or of a new message's room, needs a frame of its own when nothing else is
+        // animating.
         if flash > 0 && now >= flash { redraw = true; }
         if redraw {
             let painted = loon_terminal::draw(session, display, next) { frame => orpheo::paint(model, frame); };

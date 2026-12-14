@@ -268,7 +268,7 @@ class Journeys(unittest.TestCase):
             terminal.lacks('null engine ready')
             terminal.send('\r')
             terminal.contains('null engine ready')
-            terminal.contains('silent · Ctrl+Enter plays')
+            terminal.contains('silent · Alt+Enter plays')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -369,7 +369,7 @@ class Journeys(unittest.TestCase):
             terminal.contains('the engine is not running')
             terminal.contains('stopped · F2 starts')
             terminal.send(F2)
-            terminal.contains('silent · Ctrl+Enter plays')
+            terminal.contains('silent · Alt+Enter plays')
             terminal.send(CTRL_Q)
             terminal.restored()
         self.assertEqual((self.path / 'c.strudel').read_bytes(), b'stack(s("bd"))')
@@ -398,7 +398,7 @@ class Journeys(unittest.TestCase):
             # The log names the whole path, which wraps where temporary folders are long (macOS).
             terminal.contains('# Orpheo configuration.')
             terminal.contains('save and apply')
-            terminal.lacks('Ctrl+Enter play')
+            terminal.lacks('Alt+Enter play')
             terminal.send(CTRL_ENTER)
             terminal.contains('is a configuration file, not patterns')
             # A mistake typed at the top is marked on its line once saved; the file and its folder are written.
@@ -518,7 +518,8 @@ class Journeys(unittest.TestCase):
                 else:
                     terminal.contains('s("bd sd")')
                     terminal.contains('a.strudel')
-            terminal.contains('Ctrl+Enter play')
+            # A terminal that does not say Ctrl+Enter arrives gets the key that does.
+            terminal.contains('Alt+Enter play')
             terminal.send('w')
             terminal.contains('(modified)')
             terminal.send(CTRL_S)
@@ -551,8 +552,9 @@ class Levels(unittest.TestCase):
             terminal.contains('Enter opens it')
             terminal.contains('Enter open')
             open_patterns(terminal)
-            # The File level: Stage, the code first, with the clock across the top once evaluated.
-            terminal.contains('Esc panels')
+            # The File level: Stage, the code first, with the clock across the top once evaluated. In the code: EDIT.
+            terminal.contains('Esc controls')
+            terminal.contains(' EDIT ')
             terminal.send(F5)
             terminal.contains('eval #1 document')
             terminal.contains('beat ')
@@ -566,10 +568,11 @@ class Levels(unittest.TestCase):
             terminal.contains('PIANO ROLL')
             terminal.contains('PARAMETER LPF')
             terminal.lacks('$: s("hh*4")')
-            # The pattern's code has the keys; Esc leaves it for the panels.
-            terminal.contains('Esc panels')
+            # The pattern's code has the keys; Esc leaves it for the controls, E goes back.
+            terminal.contains('Esc controls')
             terminal.send(ESCAPE)
-            terminal.contains('Enter edit')
+            terminal.contains(' CONTROL ')
+            terminal.contains('E edit code')
             # Right and Left move between patterns.
             terminal.send(RIGHT)
             terminal.contains('pattern 3 of 3')
@@ -592,12 +595,14 @@ class Levels(unittest.TestCase):
             terminal.lacks('_$: s("bd sd")')
             terminal.send('s')
             terminal.lacks('· solo')
-            # F3 cycles the Pattern layouts: automatic, then plain, then back.
+            # F3 cycles the Pattern layouts: focus, automatic, then plain, then back.
+            terminal.send(F3)
+            terminal.contains('layout: Automatic')
             terminal.send(F3)
             terminal.contains('layout: Plain')
             terminal.lacks('PIANO ROLL')
             terminal.send(F3)
-            terminal.contains('layout: Automatic')
+            terminal.contains('layout: Focus')
             terminal.contains('PIANO ROLL')
             # Escape zooms back out, level by level.
             terminal.send(ESCAPE)

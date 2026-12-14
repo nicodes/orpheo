@@ -173,7 +173,8 @@ class Console(unittest.TestCase):
                 terminal.contains('Enter opens it')
                 # Keys reach the loop through the console wait: Enter opens the selected file and starts its engine.
                 terminal.send('\r')
-                terminal.contains('silent · Ctrl+Enter plays')
+                # The play key named is one the console delivers: Ctrl+Enter where it says so, else Alt+Enter or Ctrl+J.
+                terminal.contains(' plays')
                 terminal.contains('note("c e g")')
                 # The plain layout keeps the log in view for the rest of the journey (Stage, Deck, then Plain).
                 terminal.send(F3 + F3)

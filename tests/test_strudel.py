@@ -163,7 +163,7 @@ class Strudel(Journeys):
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
             started = time.monotonic()
-            terminal.contains('silent · Ctrl+Enter plays', 60)
+            terminal.contains('silent · Alt+Enter plays', 60)
             print(f'\nstart to ready: {time.monotonic() - started:.2f} s', file=sys.stderr)
             self.assertTrue(self.browser_pids(), 'no browser process uses the private profile')
             # The profile is the browser's own making, private to the user.
@@ -209,8 +209,8 @@ class Strudel(Journeys):
 
             # Hush stops the sound but not the engine.
             terminal.send(CTRL_DOT)
-            terminal.contains('silent · Ctrl+Enter plays', 15)
-            terminal.contains('silent · Ctrl+Enter plays', 5)
+            terminal.contains('silent · Alt+Enter plays', 15)
+            terminal.contains('silent · Alt+Enter plays', 5)
 
             # A second file plays in a page of its own; its error is reported on its line.
             terminal.send(ESCAPE)
@@ -218,7 +218,7 @@ class Strudel(Journeys):
             terminal.send(LEFT)
             terminal.send('\r')
             terminal.contains('Workspace › broken.strudel')
-            terminal.contains('silent · Ctrl+Enter plays', 60)
+            terminal.contains('silent · Alt+Enter plays', 60)
             terminal.send(F5)
             terminal.contains('broken.strudel:4:', 30)
 
@@ -230,7 +230,7 @@ class Strudel(Journeys):
             terminal.contains('the engine failed', 20)
             terminal.contains('Strudel stopped: the page crashed', 5)
             terminal.send(F2)
-            terminal.contains('silent · Ctrl+Enter plays', 60)
+            terminal.contains('silent · Alt+Enter plays', 60)
             terminal.send(F5)
             terminal.contains('broken.strudel:4:', 30)
 
@@ -281,7 +281,7 @@ class Strudel(Journeys):
             terminal.contains('reverb.strudel')
             terminal.send(DOWN + DOWN + '\r')
             terminal.contains('Workspace › reverb.strudel')
-            terminal.contains('silent · Ctrl+Enter plays', 60)
+            terminal.contains('silent · Alt+Enter plays', 60)
             terminal.send(CTRL_ENTER)
             terminal.contains('playing', 30)
             started = time.monotonic()
@@ -302,7 +302,7 @@ class Strudel(Journeys):
             terminal.contains('zz-block.strudel')
             terminal.send(DOWN + DOWN + '\r')
             terminal.contains('Workspace › zz-block.strudel')
-            terminal.contains('silent · Ctrl+Enter plays', 60)
+            terminal.contains('silent · Alt+Enter plays', 60)
             terminal.send(F5)
             terminal.contains('playing', 30)
             terminal.send(F3 + F3)
@@ -316,7 +316,7 @@ class Strudel(Journeys):
         with self.terminal() as terminal:
             terminal.contains('live.strudel')
             terminal.send(DOWN + '\r')
-            terminal.contains('silent · Ctrl+Enter plays', 60)
+            terminal.contains('silent · Alt+Enter plays', 60)
             browser = self.browser_pids()
             self.assertTrue(browser)
             os.kill(terminal.child, signal.SIGKILL)

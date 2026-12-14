@@ -40,7 +40,7 @@ fn preset_workspace_plain() -> Layout {
 }
 
 // File, "stage" (mockup F), the File level's first layout: the tempo and the beat across the top; the code, the largest
-// thing on screen, with the spectrogram beside it; the waveform, spectrum and stereo field below where there is room.
+// thing on screen, with the spectrogram beside it; the waveform and spectrum below where there is room.
 // The log is the status line at the bottom of the screen. The code comes first (`solve_view`): on a 120x30 terminal
 // this is the top strip, the code and one column of visuals.
 fn preset_stage() -> Layout {
@@ -57,7 +57,6 @@ fn preset_stage() -> Layout {
     add_split(l, 1, SplitAxis.Row, cells(10));
     add_leaf(l, 2, PanelKind.Waveform, weight(3));
     add_leaf(l, 2, PanelKind.Spectrum, weight(2));
-    add_leaf(l, 2, PanelKind.StereoField, weight(1));
     return l;
 }
 

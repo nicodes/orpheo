@@ -594,7 +594,7 @@ fn detail_click(model: Model&, mouse: loon_terminal::Mouse, placement: const Pla
         var hints: Hint[..MAX_HINTS] = [];
         line_hints(model, hints);
         var columns: i32[..MAX_HINTS] = [];
-        hint_columns(hints[..], 0, model.size.width, min(48, model.size.width / 2), columns);
+        hint_columns(hints[..], 0, model.size.width, hint_room(model, model.size.width), columns);
         for i in hints.len {
             if columns[i] < 0 { continue; }
             if mouse.x >= columns[i] && mouse.x < columns[i] + detail_hint_width(hints[i]) as i32 {
