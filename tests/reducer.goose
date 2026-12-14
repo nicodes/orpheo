@@ -442,10 +442,10 @@ fn layouts_and_focus() {
     // level.
     // Before anything plays the charts are one quiet column: no labels, one cue in its middle.
     let quiet = check::screen(model, 160, 45);
-    assert(!check::has(quiet[..], "SPECTROGRAM") && !check::has(quiet[..], "WAVEFORM") && check::has(quiet[..], "plays this file"));
+    assert(!check::has(quiet[..], "SPECTROGRAM") && !check::has(quiet[..], "WAVEFORM") && check::has(quiet[..], "Click ▶ Play, or press"));
     check::press(model, host, check::function(5));
     let shown4 = check::screen(model, 160, 45);
-    assert(!check::has(shown4[..], "plays this file") && check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "WAVEFORM") && !check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
+    assert(!check::has(shown4[..], "Click ▶ Play, or press") && check::has(shown4[..], "SPECTROGRAM") && check::has(shown4[..], "WAVEFORM") && !check::has(shown4[..], "STEREO") && !check::has(shown4[..], "PIANO ROLL"));
     check::press(model, host, check::function(3));
     let shown5 = check::screen(model, 160, 45);
     assert(model.layouts[1] == 1 && check::has(shown5[..], "PIANO ROLL") && check::has(shown5[..], "PATTERNS"));
@@ -609,7 +609,7 @@ fn log_and_view() {
                 assert(check::has(top, "Workspace") && check::has(top, "playing") && check::has(top, "ARRANG") == arranging);
                 assert(!check::has(top, "layout:") && !check::has(top, "engine") && !check::has(top, "null"));
                 if level != orpheo::Level.Workspace { assert(check::has(top, "a.strudel")); }
-                assert(check::has(top, "☰"));
+                assert(check::has(top, "Menu"));
                 if level != orpheo::Level.Workspace && width >= 80 && !arranging { assert(check::has(top, "▶ ")); }
                 if width >= 100 {
                     if arranging { assert(check::has(top, str("ARRANGING ", orpheo::view_layout(model).name[..])[..])); }
@@ -621,7 +621,8 @@ fn log_and_view() {
             if arranging { check::press(model, host, check::escape()); }
         }
     }
-    let narrower = check::screen(model, 46, 24);
+    // The word Menu takes two cells more than the glyph did: 48 columns keep the state beside it.
+    let narrower = check::screen(model, 48, 24);
     assert(check::has(narrower[..], "playing") && !check::has(narrower[..], "null"));
     let tiny = check::screen(model, 30, 8);
     assert(check::has(tiny[..], "needs at least"));
@@ -1045,6 +1046,17 @@ fn spot(model: orpheo::Model&, width: i32, height: i32, text: const u8[:], from:
     return x, y;
 }
 
+// Where the `nth` newline from the end of `text` starts (so text[it..] is the last nth - 1 lines and a newline).
+fn find_last(text: const u8[:], needle: const u8[:], nth: i64) -> i64 {
+    var seen = 0;
+    var k = text.len - needle.len;
+    while k >= 0 {
+        if text[k..k + needle.len] == needle { seen += 1; if seen == nth { return k; } }
+        k -= 1;
+    }
+    return 0;
+}
+
 // Paints at 120 by 30 (as the app does after every event), then clicks at x, y.
 fn tap(model: orpheo::Model&, host: orpheo::Host&, x: i32, y: i32) {
     check::screen(model, 120, 30);
@@ -1102,7 +1114,17 @@ fn mouse_panels() {
     assert(model.sessions[0].patterns[1].span.muted);
     click_zone(model, host, orpheo::T_MUTE, 1);
     assert(!model.sessions[0].patterns[1].span.muted);
-    // The picked pattern's line has S and › chips: S solos it, › goes into it.
+    // The picked pattern's line has ▶, S and › chips without any motion reports (a terminal that sends buttons only):
+    // ▶ plays that pattern alone, S solos it, › goes into it.
+    assert(!model.pointer.motion);
+    assert(zone_of(model, orpheo::T_PLAY_ROW, 1).width > 0 && zone_of(model, orpheo::T_SOLO, 1).width > 0
+           && zone_of(model, orpheo::T_INTO, 1).width > 0);
+    let evals = model.log.len;
+    click_zone(model, host, orpheo::T_PLAY_ROW, 1);
+    orpheo::settle(model, host);
+    var one = false;
+    for i in evals..model.log.len { if find(orpheo::log_line(model, model.log[i]), "eval #") >= 0 && find(orpheo::log_line(model, model.log[i]), "document") < 0 { one = true; } }
+    assert(one);
     assert(orpheo::focused_pattern(model) == 1);
     click_zone(model, host, orpheo::T_SOLO, 1);
     assert(model.sessions[0].patterns[1].soloed);
@@ -1219,8 +1241,9 @@ fn mouse_controls() {
     var before = model.log.len;
     click_on(model, host, "▶ Play");
     orpheo::settle(model, host);
+    // Play plays the whole file, wherever the caret is (here on line 1, setcps).
     var played = false;
-    for i in before..model.log.len { if find(orpheo::log_line(model, model.log[i]), "eval #") >= 0 { played = true; } }
+    for i in before..model.log.len { if find(orpheo::log_line(model, model.log[i]), "eval #") >= 0 && find(orpheo::log_line(model, model.log[i]), "document") >= 0 { played = true; } }
     assert(played);
     click_on(model, host, "■ Hush");
     assert(check::log_has(model, "hush"));
@@ -1248,14 +1271,14 @@ fn mouse_controls() {
     model.now += 1000000000;
     tap(model, host, 2, 20);
     assert(!model.layout_menu);
-    // ☰ opens the command list; a click on a row runs it; a click outside closes it.
-    click_on(model, host, "☰");
+    // Menu opens the command list; a click on a row runs it; a click outside closes it.
+    click_on(model, host, "Menu");
     assert(model.dialog == orpheo::Dialog.Help);
     let list = check::screen(model, 120, 30);
     assert(check::has(list[..], "Shift+drag selects text"));
     click_on(model, host, "Next layout");
     assert(model.dialog == orpheo::Dialog.None && model.layouts[1] != first_layout);
-    click_on(model, host, "☰");
+    click_on(model, host, "Menu");
     model.now += 1000000000;
     tap(model, host, 0, 15);
     assert(model.dialog == orpheo::Dialog.None);
@@ -1338,6 +1361,25 @@ fn mouse_controls() {
     click_on(model, host, "bpm");
     assert(model.dialog == orpheo::Dialog.Tempo);
     check::press(model, host, check::escape());
+    // At the File level in CONTROL the top line has no Esc/Enter words after the breadcrumb.
+    if orpheo::editing(model) { check::press(model, host, check::escape()); }
+    assert(model.level == orpheo::Level.File && !orpheo::editing(model));
+    let control_top = check::screen(model, 120, 30);
+    assert(!check::has(control_top[..find(control_top[..], "\n")], "Esc") && !check::has(control_top[..find(control_top[..], "\n")], "Enter"));
+    // The layout mode's instruction leaves the bottom line with the mode.
+    check::press(model, host, check::function(4));
+    assert(check::log_has(model, "layout mode: arrows"));
+    check::press(model, host, check::escape());
+    let after_mode = check::screen(model, 120, 30);
+    assert(!model.arranging && !check::has(after_mode[find_last(after_mode[..], "\n", 2)..], "layout mode: arrows"));
+    // Where the controls' glyphs may not show (the Linux console), they take ASCII forms of the same width.
+    model.plain_glyphs = true;
+    let plain = check::screen(model, 120, 30);
+    let plain_top = plain[..find(plain[..], "\n")];
+    assert(check::has(plain_top, "> Play") && check::has(plain_top, "# Hush") && check::has(plain_top, "Workspace > a.strudel"));
+    assert(!check::has(plain_top, "▶") && !check::has(plain_top, "■") && !check::has(plain_top, "›"));
+    model.plain_glyphs = false;
+    if !orpheo::editing(model) { check::press(model, host, check::char('e')); }
     // The status message opens the log over the whole view; Esc puts it back.
     orpheo::log_add(model, orpheo::LogLevel.Info, "a message for the mouse");
     click_on(model, host, "a message for the mouse", 29);

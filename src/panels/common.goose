@@ -96,8 +96,10 @@ fn never_played(s: const Session&) -> bool {
 
 // A cue in the middle of a panel saying which key brings it to life ("Ctrl+Enter plays this file"): the key in the
 // accent, the words dim; cut to what fits.
-fn panel_cue(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, key: const u8[:], words: const u8[:]) {
-    let whole = loon::text_width(key) + 1 + loon::text_width(words);
+fn panel_cue(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, key: const u8[:], words: const u8[:],
+             last: const u8[:] = "") {
+    let tail = if last.len > 0 { 1 + loon::text_width(last) } else { 0 };
+    let whole = loon::text_width(key) + 1 + loon::text_width(words) + tail;
     if whole > body.width {
         panel_note(frame, body, theme, key);
         return;
@@ -106,6 +108,7 @@ fn panel_cue(frame: loon::Frame&, body: loon::Rect, theme: const Theme&, key: co
     let row = body.height / 2;
     put(frame, body, row, key, style_accent(theme), x);
     put(frame, body, row, words, style_dim(theme), x + loon::text_width(key) + 1);
+    if last.len > 0 { put(frame, body, row, last, style_accent(theme), x + loon::text_width(key) + 1 + loon::text_width(words) + 1); }
 }
 
 // Draws the reason a panel has no data, and returns true when it has some. A file nothing was played from yet says
@@ -121,8 +124,8 @@ fn panel_has_data(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
         return false;
     }
     if never_played(s) {
-        let key = key_of(model, Command.Evaluate);
-        if ctx.cue { panel_cue(frame, body, model.theme, key[..], "plays this file"); }
+        let key = key_of(model, Command.EvaluateDocument);
+        if ctx.cue { panel_cue(frame, body, model.theme, shown_text(model, "Click ▶ Play,")[..], "or press", key[..]); }
         return false;
     }
     if s.frames == 0 { panel_note(frame, body, model.theme, "listening…"); return false; }

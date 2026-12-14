@@ -262,12 +262,9 @@ class Console(unittest.TestCase):
                 terminal.contains('FILES ◂')
                 terminal.send('\x1b[H\r')  # Home: the first tile
                 terminal.contains('Workspace › a.strudel')
-                # The mouse: a click on Play plays (console mouse records, through Loon's decoding).
+                # The mouse: a click on Play plays the whole file (console mouse records, through Loon's decoding).
                 terminal.click('▶ Play')
-                terminal.contains('eval #3 block')
-                with terminal.lock:
-                    raw = bytes(terminal.raw)
-                print(f'conpty: the menu glyph is in the output {"☰".encode() in raw}, on the screen {"☰" in terminal.display()}')
+                terminal.contains('eval #3 document')
                 # Quitting with unsaved changes asks; n discards them.
                 terminal.send('y')
                 terminal.contains('(modified)')

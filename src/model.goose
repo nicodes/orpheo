@@ -69,6 +69,8 @@ struct LogEntry {
     len:     i64      = 0,
     // When it was added (`Model.now`).
     when: i64 = 0,
+    // A mode's instruction (the layout mode's keys): off the bottom line once the mode ends.
+    instruction: bool = false,
 }
 
 let MAX_LOG = 1000;
@@ -226,6 +228,8 @@ root struct Model {
     pointer: pointer::Pointer = pointer::Pointer { .. },
     // The layout menu (the layout chip on the top line), and its row under the pointer.
     layout_menu: bool = false,
+    // Controls draw ASCII forms of their glyphs (see `shown_text`).
+    plain_glyphs: bool = false,
     // A panel zoomed to the whole view (a double click on it), or the editor for none.
     zoomed: PanelKind = PanelKind.Editor,
     // Rows the events table is scrolled from where it follows the playhead (the wheel over it).

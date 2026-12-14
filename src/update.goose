@@ -73,7 +73,8 @@ fn detail_lines(text: const u8[:], first: i64, last: i64) -> i64, i64 {
 
 // Sends the current session's text to its engine: the engine's unit, or the whole document. Soloed patterns are
 // applied to the copy that is sent, never to the user's text.
-fn detail_evaluate(model: Model&, unit: EvalUnit) {
+// `line` (0-based), when given, stands for the caret: a pattern row's ▶ plays that pattern.
+fn detail_evaluate(model: Model&, unit: EvalUnit, line: i64 = -1) {
     if !has_open_file(model) {
         log_add(model, LogLevel.Warning, "open a file to evaluate it");
         return;
@@ -81,7 +82,7 @@ fn detail_evaluate(model: Model&, unit: EvalUnit) {
     var whole: u8[>..] = [];
     session_text(model, model.current, whole);
     let text = whole[..];
-    let caret = offset_of(text, current_code(model).caret);
+    let caret = if line >= 0 { offset_of(text, loon::CodePosition { line, 0 }) } else { offset_of(text, current_code(model).caret) };
     let span = if unit == EvalUnit.Block { block_at(text, caret) } else { whole_document(text) };
     if !span.found {
         log_add(model, LogLevel.Warning, "nothing to evaluate: the caret is on a blank line", model.current);
@@ -753,7 +754,14 @@ fn detail_clicked(model: Model&, zone: pointer::Zone, count: i32) {
     if id == T_CRUMB {
         if zone.arg == 0 { while model.level != Level.Workspace { detail_zoom_out(model); } }
         else if model.level == Level.Pattern { detail_zoom_out(model); }
-    } else if id == T_PLAY { detail_run(model, Command.Evaluate); }
+    } else if id == T_PLAY { detail_run(model, Command.EvaluateDocument); }
+    else if id == T_PLAY_ROW {
+        // One pattern, as Ctrl+Enter plays the pattern at the caret.
+        if !has_open_file(model) { return; }
+        let s = model.sessions[model.current];
+        if zone.arg < 0 || zone.arg >= s.patterns.len { return; }
+        detail_evaluate(model, s.caps.unit, s.patterns[zone.arg].span.first_line - 1);
+    }
     else if id == T_HUSH { detail_run(model, Command.Hush); }
     else if id == T_ENGINE { detail_run(model, Command.ToggleEngine); }
     else if id == T_LAYOUT { model.layout_menu = true; }

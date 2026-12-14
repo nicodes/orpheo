@@ -195,6 +195,8 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
                                            ctrl_punctuation: settled && capabilities.ctrl_punctuation,
                                            alt_enter:        capabilities.name[..] != "windows-terminal",
                                            function_first: capabilities.name[..] == "windows-terminal" && !settled };
+        // The Linux console's fonts lack the controls' glyphs: they take ASCII forms there.
+        model.plain_glyphs = capabilities.name[..] == "linux";
         var display = loon::Frame { .. };
         let source = detail_attach();
         defer {

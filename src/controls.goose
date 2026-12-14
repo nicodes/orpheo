@@ -44,6 +44,7 @@ let T_DISCARD = 33;        // the unsaved-changes question
 let T_ARRANGE_TITLE = 34;  // arg: the layout node; drag onto another to swap
 let T_ARRANGE_REMOVE = 35; // arg: the layout node
 let T_ARRANGE_SPLIT = 36;  // arg 0 side by side, 1 stacked
+let T_PLAY_ROW = 37;       // arg pattern index: play that pattern
 
 fn panel_index(kind: PanelKind) -> i64 {
     for i in PANELS.len { if PANELS[i].kind == kind { return i; } }
@@ -69,6 +70,32 @@ fn chip_style(model: const Model&, id: i64, arg: i64, enabled: bool = true, lit:
     return loon::Style { fg: fg, bg: color(theme.unlit), .. };
 }
 
+// The glyphs controls use, and the one-cell ASCII form each takes where the terminal may not show it: the Linux
+// console, whose fonts lack most of them (`Model.plain_glyphs`). Under the Windows pseudoconsole all of them show (the
+// ConPTY glyph test checks that).
+let FANCY_GLYPHS = ["▶", "■", "●", "○", "‹", "›", "×", "−", "↑", "↓", "←", "→"];
+let PLAIN_GLYPHS = [">", "#", "*", "o", "<", ">", "x", "-", "^", "v", "<", ">"];
+
+// `text` as this terminal shows it: the same width either way.
+fn shown_text(model: const Model&, text: const u8[:]) -> u8[>..] {
+    var out: u8[>..] = [];
+    if !model.plain_glyphs { out.append(text); return out; }
+    var at = 0;
+    while at < text.len {
+        var swapped = false;
+        for g, i in FANCY_GLYPHS {
+            if at + g.len <= text.len && text[at..at + g.len] == g {
+                out.append(PLAIN_GLYPHS[i]);
+                at += g.len;
+                swapped = true;
+                break;
+            }
+        }
+        if !swapped { out.push(text[at]); at += 1; }
+    }
+    return out;
+}
+
 // A chip with `label` at column `x` of row `y`, padded by a space each side; its zone is registered. Returns its
 // width. Nothing is drawn where it would pass `limit` (the column after the last it may use).
 fn chip(model: const Model&, frame: loon::Frame&, zones: pointer::Zones&, x: i32, y: i32, label: const u8[:], id: i64,
@@ -77,7 +104,7 @@ fn chip(model: const Model&, frame: loon::Frame&, zones: pointer::Zones&, x: i32
     let style = chip_style(model, id, arg, enabled, lit);
     let area = loon::Rect { x, y, width, 1 };
     loon::fill(frame, area, style);
-    loon::text(frame, area, x + 1, y, label, style);
+    loon::text(frame, area, x + 1, y, shown_text(model, label)[..], style);
     if enabled { pointer::add(zones, id, arg, area, accepts); }
     return width;
 }

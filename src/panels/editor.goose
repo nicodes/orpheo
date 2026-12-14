@@ -157,9 +157,9 @@ fn detail_pattern_meters(model: const Model&, frame: loon::Frame&, editor: const
     }
 }
 
-// The mouse on a pattern's first line: its gutter mark mutes it; S solos it and › goes into it, chips at the end of
-// the line shown on the picked pattern and on the line under the pointer (over the meter where the line is long); the
-// meter goes into it too.
+// The mouse on a pattern's first line: its gutter mark mutes it; ▶ plays it alone, S solos it and › goes into it,
+// chips at the end of the line shown on the picked pattern and on the line under the pointer (over the meter where the
+// line is long); the meter goes into it too.
 fn detail_pattern_controls(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64,
                            ctx: PanelContext) {
     if ctx.zones.len == 0 { return; }
@@ -181,11 +181,12 @@ fn detail_pattern_controls(model: const Model&, frame: loon::Frame&, editor: con
         let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
         let ends = view.x + width - editor.scroll_x + 2;
         // Before the meter where the line leaves room, else over it.
-        var x = meter_x - 1 - chip_width("S") - 1 - chip_width("›");
+        var x = meter_x - 1 - chip_width("▶") - 1 - chip_width("S") - 1 - chip_width("›");
         if ends > x { x = meter_x; }
         if ends > x { continue; }
-        let w = panel_chip(model, frame, ctx, x, y, "S", T_SOLO, i, true, p.soloed);
-        panel_chip(model, frame, ctx, x + w + 1, y, "›", T_INTO, i);
+        x += panel_chip(model, frame, ctx, x, y, "▶", T_PLAY_ROW, i) + 1;
+        x += panel_chip(model, frame, ctx, x, y, "S", T_SOLO, i, true, p.soloed) + 1;
+        panel_chip(model, frame, ctx, x, y, "›", T_INTO, i);
     }
 }
 

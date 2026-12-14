@@ -499,7 +499,7 @@ class Journeys(unittest.TestCase):
             self.assertIn('{ panel = "scope", weight = 2 }', saved)
             terminal.send(ESCAPE)
             # Out of the layout mode and before anything plays, the charts are unlabelled; playing names them.
-            terminal.contains('plays this file')
+            terminal.contains('Click ▶ Play, or press')
             terminal.send(F5)
             terminal.contains('SCOPE')
             terminal.send(CTRL_Q)
@@ -661,7 +661,7 @@ class Levels(unittest.TestCase):
         list."""
         with Terminal(str(self.path), cwd=ROOT, columns=160, rows=45) as terminal:
             terminal.contains('Enter opens it')
-            # Motion and button reports, SGR-encoded, are asked for.
+            # Motion and button reports, SGR-encoded, are asked for (the journey itself sends button reports only).
             for mode in (b'\x1b[?1003h', b'\x1b[?1006h'):
                 if mode not in terminal.raw:
                     raise AssertionError(f'Mouse mode {mode!r} was not asked for: {terminal.raw[:400]!r}')
@@ -669,11 +669,32 @@ class Levels(unittest.TestCase):
             terminal.contains('› patterns.strudel')
             terminal.click('patterns.strudel', from_row=2)
             terminal.contains('Workspace › patterns.strudel')
-            # The caret into bass by a click in the code, then Play: what Ctrl+Enter plays, the pattern at the caret.
-            terminal.click('bass: note')
+            # Play plays the whole file, wherever the caret is.
             terminal.click('▶ Play')
-            terminal.contains('eval #1')
+            terminal.contains('eval #1 document')
             terminal.contains('▶ Update')
+            # The caret into bass by a click in the code; its line's chips show without hover (this journey sends no
+            # motion reports, as a terminal with button reports only): ▶ plays bass alone, S solos it and back.
+            terminal.click('bass: note')
+            terminal.contains('bass: note')
+            end = time.monotonic() + 10
+            while True:
+                column, row = terminal.where('▶   S   ›', from_row=2)
+                if 'bass: note' in terminal.screen.display[row] or time.monotonic() > end:
+                    break
+                terminal.pump()
+            self.assertIn('bass: note', terminal.screen.display[row], terminal.display())
+            terminal.mouse(0, column, row)
+            terminal.mouse(0, column, row, release=True)
+            terminal.contains('eval #2 block')
+            time.sleep(0.45)
+            terminal.mouse(0, column + 4, row)
+            terminal.mouse(0, column + 4, row, release=True)
+            terminal.contains(' S  5 bass')  # the gutter marks the soloed pattern
+            time.sleep(0.45)
+            terminal.mouse(0, column + 4, row)
+            terminal.mouse(0, column + 4, row, release=True)
+            terminal.lacks(' S  5 bass', 2)
             # Into CONTROL by the mode badge, pick bass by its row, and mute it by the hint.
             terminal.click(' EDIT ', from_row=44)
             terminal.contains(' CONTROL ')
@@ -699,7 +720,7 @@ class Levels(unittest.TestCase):
             terminal.contains('tempo 121.0 bpm')
             terminal.click('■ Hush')
             terminal.contains('hush')
-            terminal.click('☰')
+            terminal.click('Menu')
             terminal.contains('Click a row to run it')
             terminal.click('Quit', from_row=1)
             # Muting changed the file: the question has buttons.

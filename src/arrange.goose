@@ -76,6 +76,7 @@ fn arrange_enter(model: Model&) {
         for p in placement.leaves { if p.panel == model.focus { model.arrange_cell = p.node; break; } }
     }
     log_add(model, LogLevel.Info, "layout mode: arrows select a cell, r and b split it, Enter chooses its panel, s saves, F4 or Esc leaves");
+    if model.log.len > 0 { model.log[model.log.len - 1].instruction = true; }
 }
 
 // Leaves the layout mode. A changed layout stays in use for this level until it is saved or F3 moves on.
