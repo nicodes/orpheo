@@ -2,7 +2,7 @@ import platform.loon;
 import platform.aukio;
 import orpheo from "..";
 import loon from "nicodes/loon@v0.6.0";
-import aukio from "github.com/nicodes/aukio@c1851cc03657a119b3a5c9cf340c98ec35dff82e";
+import aukio from "github.com/nicodes/aukio@v0.9.1";
 import .browser;
 import .session;
 import os;
