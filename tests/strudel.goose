@@ -898,6 +898,17 @@ fn cache_walk() {
     assert(line[..] == "cache folder walk: /tmp: the system's, others may write, sticky -> passes (only a folder of yours or the system's below)");
     orpheo::walk_line(line, "/x", orpheo::WalkKind.Link, orpheo::WalkOwner.Unknown, false, orpheo::WalkVerdict.Follow);
     assert(line[..] == "cache folder walk: /x: a link -> followed");
+    // Missing through a link: refused only on the way to the folder the user named; elsewhere the place does not
+    // apply, as for any missing folder. The debug line says the same as the refusal.
+    assert(orpheo::walk_missing(true, true) == orpheo::WalkVerdict.RefuseNowhere);
+    assert(orpheo::walk_missing(true, false) == orpheo::WalkVerdict.Missing);
+    assert(orpheo::walk_missing(false, true) == orpheo::WalkVerdict.Missing);
+    assert(orpheo::walk_missing(false, false) == orpheo::WalkVerdict.Missing);
+    orpheo::walk_line(line, "/x/pipe:[1]", orpheo::WalkKind.Missing, orpheo::WalkOwner.Unknown, false,
+                      orpheo::WalkVerdict.RefuseNowhere);
+    assert(line[..] == "cache folder walk: /x/pipe:[1]: missing -> refused (a link on the way leads nowhere)");
+    // Only XDG_CACHE_HOME is named by the user; the built-in places are not.
+    for place in orpheo::cache_places() { assert(place.named == (place.root == "XDG_CACHE_HOME")); }
 }
 
 // Whether a verdict lets the walk go on.

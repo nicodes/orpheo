@@ -46,17 +46,19 @@ let detail_BROWSER_PLACES = [
 // Where the browser's private profiles live: a folder of the user's own that other users cannot write, never the
 // shared temporary folder. The first place that applies wins: under the directory the environment variable `root`
 // names, when `needs` (if any) already exists there; that directory itself is made when `own_root` says it may be,
-// then `make` (if any), then `path`.
+// then `make` (if any), then `path`. `named`: the variable names the cache folder itself, so the user chose it; a link
+// on its way that leads nowhere stops the start there, where in a built-in place it only makes the place not apply.
 struct CachePlace {
     root:     const u8[:] = "",
     own_root: bool        = false,
     needs:    const u8[:] = "",
     make:     const u8[:] = "",
     path:     const u8[:] = "",
+    named:    bool        = false,
 }
 
 let detail_CACHE_PLACES = [
-    CachePlace { "XDG_CACHE_HOME", true, "", "", "/orpheo" },
+    CachePlace { "XDG_CACHE_HOME", true, "", "", "/orpheo", true },
     CachePlace { "LOCALAPPDATA", false, "", "", "\\orpheo" },
     CachePlace { "HOME", false, "/Library/Caches", "", "/Library/Caches/orpheo" },
     CachePlace { "HOME", false, "", "/.cache", "/.cache/orpheo" },
@@ -197,6 +199,9 @@ enum WalkVerdict {
     RefuseNotFolder,
     // In a sticky folder, and not a folder of the user's or the system's alone.
     RefuseInSticky,
+    // Missing, where a link on the way to a folder the user named leads (a dangling link, or a target that is not a
+    // path): `walk_step` never gives it; the walk does, in place of `Missing`, through `walk_missing`.
+    RefuseNowhere,
 }
 
 // The verdict on one component: `gate` is what the folder above it lets through, `kind`, `owner` and `sticky` what
@@ -281,11 +286,19 @@ fn walk_line(out: u8[>..]&, path: const u8[:], kind: WalkKind, owner: WalkOwner,
         Missing => "this place does not apply",
         RefuseShared => "refused (others may write to it)",
         RefuseOwner => "refused (not yours)",
-        RefuseLink => "refused (a link in a folder others may write to, or of unknown owner)",
+        RefuseLink => "refused (a link in a folder others may add to)",
+        RefuseNowhere => "refused (a link on the way leads nowhere)",
         RefuseLastLink => "refused (the profiles folder is a link)",
         RefuseNotFolder => "refused (not a folder)",
         RefuseInSticky => "refused (in a folder others may add to, and not yours or the system's alone)",
     });
+}
+
+// The verdict on a component that is missing (`walk_step` said `Missing`): `linked` when it comes from a link's
+// target, `named` when the place is a folder the user named. Only a link that leads nowhere on the way to a named
+// folder is refused; otherwise the place does not apply and the next one is tried, as for any missing folder.
+fn walk_missing(linked: bool, named: bool) -> WalkVerdict {
+    return if linked && named { WalkVerdict.RefuseNowhere } else { WalkVerdict.Missing };
 }
 
 fn cache_places() -> const CachePlace[:] { return detail_CACHE_PLACES[..]; }

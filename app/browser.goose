@@ -159,7 +159,8 @@ fn detail_cache_folder(out: u8[>..]&, why: u8[>..]&, note: u8[>..]&, trace: u8[>
         let joined = detail_separator(root[root.len - 1]) && place.path.len > 0 && detail_separator(place.path[0]);
         path.append(if joined { place.path[1..] } else { place.path });
         let make_at = if place.make.len > 0 { root.len + place.make.len - (if joined { 1 } else { 0 }) } else { -1 };
-        let v = detail_walk(path[..], if place.own_root { root.len } else { -1 }, make_at, out, why, note, trace);
+        let v = detail_walk(path[..], if place.own_root { root.len } else { -1 }, make_at, place.named, out, why, note,
+                            trace);
         if v == detail_WALKED { return true; }
         if v == detail_REFUSED { return false; }
     }
@@ -256,8 +257,8 @@ fn detail_walk_owner(o: aukio::Owner) -> orpheo::WalkOwner {
 // `detail_cache_folder` describes: the components that end at `make_root` and `make_at` (offsets in `path`, or -1),
 // and the last, are made when missing. WALKED with the folder, links resolved, in `out`; MISSING when a component
 // Orpheo may not make is missing (the place does not apply); REFUSED with `why`.
-fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, why: u8[>..]&, note: u8[>..]&,
-               trace: u8[>..]&) -> i64 {
+fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, named: bool, out: u8[>..]&, why: u8[>..]&,
+               note: u8[>..]&, trace: u8[>..]&) -> i64 {
     var text:  u8[>..]          = [];
     var parts: detail_Part[>..] = [];
     var cur:   u8[>..]          = [];
@@ -272,6 +273,9 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
     var target: u8[>..] = [];
     // Each link followed and what it pointed to, NUL after each: read again once the walk is done.
     var followed: u8[>..] = [];
+    // The last link followed and its target, to name them when what it leads to is not there.
+    var last_link:   u8[>..] = [];
+    var last_target: u8[>..] = [];
     while true {
         if first {
             // The file-system root, checked like any folder (nothing is above it).
@@ -332,6 +336,7 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
         let kind = detail_walk_kind(o.kind);
         let owner = detail_walk_owner(o.owner);
         var v = orpheo::walk_step(gate, kind, owner, o.sticky, last, part.make);
+        if v == orpheo::WalkVerdict.Missing { v = orpheo::walk_missing(part.linked, named); }
         if v == orpheo::WalkVerdict.Make {
             let c = aukio::create_private_dir(cur[..]);
             if c.err != aukio::Err.Ok && !c.existed {
@@ -367,6 +372,10 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
                        "real folder");
                 return detail_REFUSED;
             }
+            last_link.clear();
+            last_link.append(cur[..]);
+            last_target.clear();
+            last_target.append(target[..]);
             followed.append(cur[..]);
             followed.push(0);
             followed.append(target[..]);
@@ -391,13 +400,13 @@ fn detail_walk(path: const u8[:], make_root: i64, make_at: i64, out: u8[>..]&, w
             }
             continue;
         }
-        if v == orpheo::WalkVerdict.Missing {
-            // A component of the place's own path: the place does not apply. One of a link's target: the link leads
-            // nowhere (a dangling link, or a target that is not a path, such as `pipe:[N]` from /proc), refused
-            // rather than going on elsewhere.
-            if !part.linked { return detail_MISSING; }
-            format(why, cur[..], ", on the way to the browser's private profile, is not there; a link on the way ",
-                   "leads nowhere; set XDG_CACHE_HOME to the real folder");
+        // Missing: the place does not apply, unless a link on the way to a folder the user named leads nowhere (a
+        // dangling link, or a target that is not a path, such as `pipe:[N]` from /proc): then the start stops rather
+        // than going on elsewhere.
+        if v == orpheo::WalkVerdict.Missing { return detail_MISSING; }
+        if v == orpheo::WalkVerdict.RefuseNowhere {
+            format(why, last_link[..], " points to ", last_target[..], ", which is not there (", cur[..], " is missing), ",
+                   "on the way to the browser's private profile; set XDG_CACHE_HOME to the real folder");
             return detail_REFUSED;
         }
         if !detail_walk_passes(v, cur[..], owner, why, note) { return detail_REFUSED; }
