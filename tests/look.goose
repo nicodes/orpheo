@@ -1,7 +1,7 @@
 // The look under every colour profile, checked headlessly with Loon's own colour conversion: what a user would notice
 // on a true-colour, 256-colour, 16-colour or monochrome terminal while a file plays.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.6.0";
+import loon from "nicodes/loon@092f44da10272b4559e34f7d2a803e5a7bbef0f7";
 import .support;
 import math;
 import os;
