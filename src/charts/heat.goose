@@ -98,8 +98,10 @@ struct Heat {
     scale: ColorScale = ColorScale { .. },
     low:   f64        = 0.0,
     high:  f64        = 1.0,
-    // Values at or below the cutoff show the ground.
+    // Values at or below the cutoff show the ground; the rest are spread over the scale with this exponent (above 1
+    // keeps quiet values dark, so the loud ones stand out, as on a studio spectrogram).
     cutoff: f64               = 0.0,
+    curve:  f64               = 1.0,
     mode:   loon::SurfaceMode = loon::SurfaceMode.HalfBlock,
     ground: loon::Style       = ground_style(),
 }
@@ -126,7 +128,9 @@ fn heat_ring<T>(frame: loon::Frame&, area: loon::Rect, ring: HeatRing, storage: 
             var value = 0.0;
             for row in first..last { value = max(value, heat_ring_value(ring, storage, age, row)); }
             if value <= options.cutoff { continue; }
-            let color = scale_color(options.scale, options.low + (options.high - options.low) * value);
+            let shaped = pow((value - options.cutoff) / max(0.000001, 1.0 - options.cutoff), detail_clean(options.curve, 0.1, 8.0));
+            let position = options.low + (options.high - options.low) * shaped;
+            let color = scale_color(options.scale, position);
             loon::surface_set(surface, x, y, loon::pixel_of(color));
         }
     }

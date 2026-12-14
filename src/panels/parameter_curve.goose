@@ -43,6 +43,6 @@ fn panel_parameter_curve(model: const Model&, frame: loon::Frame&, body: loon::R
     format(label, fixed_text(low, 2)[..], " – ", fixed_text(high, 2)[..]);
     let plot = loon::Rect { body.x, body.y, body.width, max(0, body.height - 1) };
     charts::area_history(frame, plot, values[..columns],
-                         charts::AreaHistory { fill: signal_color(theme, 0.25), line: color(theme.accent), ground: style_text(theme) });
+                         charts::AreaHistory { ground: style_text(theme), graded: true, scale: scale(theme), low: 0.17, high: 0.9, .. });
     put(frame, body, body.height - 1, label[..], style_dim(theme));
 }

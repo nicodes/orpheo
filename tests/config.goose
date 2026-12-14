@@ -1,7 +1,7 @@
 // The configuration file: the built-in configuration printed and read back, a complete example, every kind of
 // mistake noted with its file and line, the workspace file over the user's, and the reducer putting it all in use.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.6.0";
+import loon from "nicodes/loon@v0.7.1";
 import .support;
 import os;
 import std;
@@ -76,10 +76,17 @@ fn round_trip() {
         assert(abs(config.theme.signal[i].position - builtin.theme.signal[i].position) < 1e-12);
     }
     assert(config.panels.len == 0 && config.rules.len == 0);
+    // The mouse: on by default, printed with what it does, and off when the file says so.
+    assert(config.mouse && has(text[..], "[mouse]\nenabled = true\n") && has(text[..], "Shift with the mouse"));
+    var off = orpheo::Config { .. };
+    var off_notes: u8[>..] = [];
+    assert(orpheo::config_read(off, "[mouse]\nenabled = false\n", "mouse.toml", off_notes) && off_notes.len == 0 && !off.mouse);
+    assert(orpheo::config_read(off, "[mouse]\nenabled = \"yes\"\nwheel = 1\n", "mouse.toml", off_notes));
+    assert(has(off_notes[..], "mouse.toml:2") && has(off_notes[..], "mouse.toml:3"));
     // Printing what was read gives the same file.
-    assert(has(text[..], "[start]\nworkspace = \"mission\"\nfile = \"deck\"\npattern = \"automatic\"\n"));
+    assert(has(text[..], "[start]\nworkspace = \"mission\"\nfile = \"stage\"\npattern = \"focus\"\n"));
     // The keys printed read back as the built-in bindings, in their order.
-    assert(has(text[..], "[keys]\nevaluate = [\"Ctrl+Enter\", \"Alt+Enter\", \"Ctrl+J\"]    # evaluate"));
+    assert(has(text[..], "[keys]\nevaluate = [\"Ctrl+Enter\", \"Alt+Enter\", \"Ctrl+J\", \"F7\"]    # Play the pattern at the caret"));
     assert(has(text[..], "mute = [\"m\", \"Alt+M\"]"));
     let keys = orpheo::config_bindings(config);
     var same = 0;
@@ -236,15 +243,15 @@ fn layers() {
     assert(count == orpheo::level_layout_count(orpheo::Level.File) + 1);
     let mixing = orpheo::config_layout(config, orpheo::Level.File, count - 1);
     assert(mixing.id[..] == "mixing" && mixing.nodes.len == 1);
-    // The deck preset is replaced in its place.
-    let deck = orpheo::config_layout(config, orpheo::Level.File, 0);
+    // The deck preset is replaced in its place (after Stage).
+    let deck = orpheo::config_layout(config, orpheo::Level.File, 1);
     assert(deck.name[..] == "My deck" && deck.nodes.len == 3);
     assert(orpheo::config_theme(config, loon::ColorProfile.TrueColor).accent == 0x38bdf8);
 }
 
 fn shows(model: orpheo::Model&, text: const u8[:]) -> bool {
     let screen = check::screen(model, 160, 45);
-    return check::has(screen[..], text);
+    return check::shown(screen[..], text);
 }
 
 // The reducer: start layouts, F3 through the user's layouts, hidden panels, rules and the theme; a broken file
@@ -270,7 +277,7 @@ fn in_use() {
     // The File level starts in the user's layout.
     assert(model.level == orpheo::Level.File);
     assert(orpheo::view_layout(model).id[..] == "mixing");
-    assert(shows(model, "layout: Mixing") && shows(model, "Log · every file"));
+    assert(shows(model, "Log · every file"));
     // F3 goes on to the presets and back.
     check::press(model, host, check::escape());
     for i in orpheo::level_layout_count(orpheo::Level.File) {
@@ -409,7 +416,11 @@ fn keys() {
     model.selected = 0;
     check::press(model, host, check::enter());
     assert(model.level == orpheo::Level.File && orpheo::editing(model));
-    assert(shows(model, "C-e eval") && shows(model, "F9 save") && shows(model, "A-x mute") && !shows(model, "C-Enter"));
+    assert(shows(model, "Ctrl+E play") && shows(model, "F9 save") && !shows(model, "Ctrl+Enter"));
+    // The help list names them too.
+    check::press(model, host, check::function(1));
+    assert(shows(model, "X or Alt+X") && shows(model, "Ctrl+E"));
+    check::press(model, host, check::escape());
     check::press(model, host, check::escape());
     assert(shows(model, "X mute"));
     check::press(model, host, check::char('x'));

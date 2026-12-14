@@ -11,7 +11,7 @@ struct Digits {
     color: loon::Color = loon::Color.Rgb { 0xf8, 0xa2, 0x1c },
     // Put the figures and unit against the area's right edge instead of its left.
     right:  bool        = false,
-    unit:   loon::Style = loon::Style { fg: loon::Color.Rgb { 0x8a, 0x85, 0x80 }, bg: loon::Color.Rgb { 0x0b, 0x0b, 0x0c }, .. },
+    unit:   loon::Style = loon::Style { fg: loon::Color.Rgb { 0x9a, 0x94, 0x8e }, bg: loon::Color.Rgb { 0x0b, 0x0b, 0x0c }, .. },
     ground: loon::Style = ground_style(),
 }
 

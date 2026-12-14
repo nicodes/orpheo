@@ -210,6 +210,34 @@ class Terminal:
         if text in self.display():
             raise AssertionError(f'Unexpected {text!r}:\n{self.display()}')
 
+    def where(self, text, from_row=0, seconds=15):
+        """The column and row (0-based) where `text` first shows, from row `from_row` on, once it shows."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.pump()
+            for row, line in enumerate(self.screen.display):
+                if row >= from_row and text in line:
+                    return line.index(text), row
+        raise AssertionError(f'Missing {text!r} to point at:\n{self.display()}')
+
+    def mouse(self, button, column, row, release=False):
+        """An SGR mouse report at a 0-based cell."""
+        self.send(f'\x1b[<{button};{column + 1};{row + 1}{"m" if release else "M"}')
+
+    def click(self, text, from_row=0, times=1):
+        """Clicks the middle of `text` where it shows, with the left button, `times` in a row (a double click)."""
+        column, row = self.where(text, from_row)
+        column += len(text) // 2
+        for _ in range(times):
+            self.mouse(0, column, row)
+            self.mouse(0, column, row, release=True)
+        # Past the double-click window, so the next click starts its own count.
+        time.sleep(0.45)
+
+    def wheel(self, text, up=True, shift=False, from_row=0):
+        column, row = self.where(text, from_row)
+        self.mouse((64 if up else 65) + (4 if shift else 0), column, row)
+
     def wait_for_report(self):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -247,7 +275,7 @@ def open_first(terminal):
     terminal.contains('a.strudel')
     terminal.contains('b.strudel')
     terminal.send('\r')
-    terminal.contains('opened a.strudel')
+    terminal.contains('Workspace › a.strudel')
     terminal.contains('note("c e g")')
 
 
@@ -263,12 +291,12 @@ class Journeys(unittest.TestCase):
         with Terminal(cwd=self.path) as terminal:
             terminal.contains('a.strudel')
             terminal.contains('b.strudel')
-            terminal.contains('not open')
+            terminal.contains('Enter opens it')
             terminal.lacks('.hidden')
             terminal.lacks('null engine ready')
             terminal.send('\r')
             terminal.contains('null engine ready')
-            terminal.contains('engine null: running')
+            terminal.contains('○ silent')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -280,7 +308,6 @@ class Journeys(unittest.TestCase):
             # Ctrl+Enter evaluates the block at the caret: the first line only, since a blank line follows it.
             terminal.send(CTRL_ENTER)
             terminal.contains('eval #1 block lines 1-1')
-            terminal.contains('): xs("bd sd")')
             terminal.send(CTRL_DOT)
             terminal.contains('hush')
             # The fallbacks for terminals without the kitty keyboard protocol.
@@ -332,12 +359,12 @@ class Journeys(unittest.TestCase):
             open_first(terminal)
             terminal.send('z')
             terminal.send(ESCAPE + ESCAPE)  # leave the editor, then back to the files
-            terminal.contains('3 files · 1 open')
+            terminal.contains('nothing playing')
             terminal.send(RIGHT + '\r')  # the next tile
-            terminal.contains('opened b.strudel')
+            terminal.contains('Workspace › b.strudel')
             terminal.contains('sound("hh*4")')
             terminal.send(ESCAPE + ESCAPE)
-            terminal.contains('3 files · 2 open')
+            terminal.contains('nothing playing')
             terminal.send(LEFT + '\r')
             terminal.contains('zs("bd sd")')
             terminal.contains('(modified)')
@@ -354,10 +381,9 @@ class Journeys(unittest.TestCase):
             terminal.send(CTRL_N)
             terminal.contains('New file name:')
             terminal.send('sub/escape.strudel\r')
-            terminal.contains('path separator')
+            terminal.contains('cannot create "sub/escape.strudel"')
             terminal.send('\x7f' * 20 + 'c.strudel\r')
-            terminal.contains('created c.strudel')
-            terminal.contains('Code: c.strudel')
+            terminal.contains('Workspace › c.strudel')
             terminal.send('stack(s("bd"))')
             terminal.send(CTRL_S)
             terminal.contains('saved c.strudel')
@@ -369,8 +395,9 @@ class Journeys(unittest.TestCase):
             terminal.contains('null engine stopped')
             terminal.send(CTRL_ENTER)
             terminal.contains('the engine is not running')
+            terminal.contains(' stopped ')
             terminal.send(F2)
-            terminal.contains('null engine ready')
+            terminal.contains('○ silent')
             terminal.send(CTRL_Q)
             terminal.restored()
         self.assertEqual((self.path / 'c.strudel').read_bytes(), b'stack(s("bd"))')
@@ -382,12 +409,11 @@ class Journeys(unittest.TestCase):
         config = home / 'orpheo' / 'config.toml'
         config.write_text('[start]\nworkspace = "plain"\n', encoding='utf-8')
         with Terminal(str(self.path), cwd=ROOT, columns=120, rows=30, config_home=home) as terminal:
-            terminal.contains('layout: Plain')
+            terminal.contains('Enter opens it')
             # A mistake is reported with its file and line, a second or so after the file changes.
             config.write_text('[start]\nworkspace = "plain"\ncolour = 3\n', encoding='utf-8')
             # The path is long and the log wraps it, so the file and line are what is looked for.
             terminal.contains('config.toml:3:', 10)
-            terminal.contains('configuration read')
             terminal.send(CTRL_Q)
             terminal.restored()
 
@@ -400,7 +426,7 @@ class Journeys(unittest.TestCase):
             # The log names the whole path, which wraps where temporary folders are long (macOS).
             terminal.contains('# Orpheo configuration.')
             terminal.contains('save and apply')
-            terminal.lacks('C-Enter eval')
+            terminal.lacks('Alt+Enter play')
             terminal.send(CTRL_ENTER)
             terminal.contains('is a configuration file, not patterns')
             # A mistake typed at the top is marked on its line once saved; the file and its folder are written.
@@ -430,6 +456,8 @@ class Journeys(unittest.TestCase):
         home = self.path / f'config-home-{columns}'
         with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows, config_home=home) as terminal:
             open_first(terminal)
+            terminal.send(F3)  # Stage, the first, to Deck
+            terminal.contains('layout: Deck')
             terminal.send(F4)
             terminal.contains('ARRANGING Deck')
             terminal.contains('Esc done')
@@ -470,7 +498,10 @@ class Journeys(unittest.TestCase):
             self.assertIn('id = "my-mix"', saved)
             self.assertIn('{ panel = "scope", weight = 2 }', saved)
             terminal.send(ESCAPE)
-            terminal.contains('layout: My mix')
+            # Out of the layout mode and before anything plays, the charts are unlabelled; playing names them.
+            terminal.contains('Click ▶ Play, or press')
+            terminal.send(F5)
+            terminal.contains('SCOPE')
             terminal.send(CTRL_Q)
             terminal.restored()
         # The next start reads it back: F3 reaches it after the built-in layouts.
@@ -498,7 +529,7 @@ class Journeys(unittest.TestCase):
             terminal.send(F3 + F3)  # the plain layout: code and log
             terminal.contains('layout: Plain')
             terminal.send(ESCAPE)  # leaves the editor for the log (Tab indents in the editor)
-            terminal.contains('[Log]')
+            terminal.contains('LOG ◂')
             for _ in range(5):
                 terminal.send(PAGE_UP)
             terminal.contains('opened a.strudel')
@@ -518,7 +549,8 @@ class Journeys(unittest.TestCase):
                 else:
                     terminal.contains('s("bd sd")')
                     terminal.contains('a.strudel')
-            terminal.contains('C-Enter eval')
+            # A terminal that does not say Ctrl+Enter arrives gets the key that does.
+            terminal.contains('Alt+Enter play')
             terminal.send('w')
             terminal.contains('(modified)')
             terminal.send(CTRL_S)
@@ -532,7 +564,7 @@ def open_patterns(terminal):
     terminal.contains('patterns.strudel')
     terminal.send(END)
     terminal.send('\r')
-    terminal.contains('opened patterns.strudel')
+    terminal.contains('Workspace › patterns.strudel')
     terminal.contains('bass: note("c2 e2 g2")')
 
 
@@ -548,13 +580,12 @@ class Levels(unittest.TestCase):
 
     def journey(self, columns, rows):
         with Terminal(str(self.path), cwd=ROOT, columns=columns, rows=rows) as terminal:
-            terminal.contains('[Files]')
+            terminal.contains('Enter opens it')
             terminal.contains('Enter open')
             open_patterns(terminal)
-            # The File level: the deck layout, with the patterns and a playing signal once evaluated.
-            terminal.contains('Code: patterns.strudel')
-            terminal.contains('Tempo')
-            terminal.contains('Esc leave editor')
+            # The File level: Stage, the code first, with the clock across the top once evaluated. In the code: EDIT.
+            terminal.contains('Esc controls')
+            terminal.contains(' EDIT ')
             terminal.send(F5)
             terminal.contains('eval #1 document')
             terminal.contains('beat ')
@@ -564,21 +595,21 @@ class Levels(unittest.TestCase):
             terminal.send(RIGHT)
             terminal.send('\r')
             terminal.contains('› bass')
-            terminal.contains('pattern 2/3')
-            terminal.contains('Code: patterns.strudel › bass')
-            terminal.contains('Piano roll')
-            terminal.contains('Parameter lpf')
+            terminal.contains('pattern 2 of 3')
+            terminal.contains('PIANO ROLL')
+            terminal.contains('PARAMETER LPF')
             terminal.lacks('$: s("hh*4")')
-            # The pattern's code has the keys; Esc leaves it for the panels.
-            terminal.contains('Esc leave editor')
+            # The pattern's code has the keys; Esc leaves it for the controls, E goes back.
+            terminal.contains('Esc controls')
             terminal.send(ESCAPE)
-            terminal.contains('Enter edit')
+            terminal.contains(' CONTROL ')
+            terminal.contains('E edit code')
             # Right and Left move between patterns.
             terminal.send(RIGHT)
-            terminal.contains('pattern 3/3')
-            terminal.contains('Steps')
+            terminal.contains('pattern 3 of 3')
+            terminal.contains('STEPS')
             terminal.send(LEFT)
-            terminal.contains('pattern 2/3')
+            terminal.contains('pattern 2 of 3')
             # Mute: the marker appears in the source and the file is modified; again removes it.
             terminal.send('m')
             terminal.contains('_bass: note(')
@@ -595,31 +626,106 @@ class Levels(unittest.TestCase):
             terminal.lacks('_$: s("bd sd")')
             terminal.send('s')
             terminal.lacks('· solo')
-            # F3 cycles the Pattern layouts: automatic, then plain, then back.
-            terminal.send(F3)
-            terminal.contains('layout: Plain')
-            terminal.lacks('Piano roll')
+            # F3 cycles the Pattern layouts: focus, automatic, then plain, then back.
             terminal.send(F3)
             terminal.contains('layout: Automatic')
-            terminal.contains('Piano roll')
+            terminal.send(F3)
+            terminal.contains('layout: Plain')
+            terminal.lacks('PIANO ROLL')
+            terminal.send(F3)
+            terminal.contains('layout: Focus')
+            terminal.contains('PIANO ROLL')
             # Escape zooms back out, level by level.
             terminal.send(ESCAPE)
             terminal.contains('Enter pattern')
-            terminal.lacks('pattern 2/3')
-            terminal.contains('Patterns')
-            terminal.send(F3)
-            terminal.contains('layout: Stage')
-            terminal.send(F3)
+            terminal.lacks('pattern 2 of 3')
+            terminal.lacks('› bass')
             terminal.send(F3)
             terminal.contains('layout: Deck')
+            terminal.send(F3)
+            terminal.send(F3)
+            terminal.contains('layout: Stage')
             terminal.send(ESCAPE)
-            terminal.contains('[Files]')
-            terminal.contains('1 open · 1 playing')
+            terminal.contains('FILES ◂')
+            terminal.contains('● 1 playing')
             terminal.send(F3)
             terminal.contains('layout: Plain')
             terminal.send(F3)
             terminal.contains('layout: Mission control')
             terminal.send(CTRL_Q)
+            terminal.restored()
+
+    def test_mouse_only(self):
+        """Everything a newcomer needs with the mouse alone: open a file from the launcher, play, mute a pattern, go
+        into a pattern and back by the breadcrumb, change the tempo with the wheel, hush, and quit through the command
+        list."""
+        with Terminal(str(self.path), cwd=ROOT, columns=160, rows=45) as terminal:
+            terminal.contains('Enter opens it')
+            # Motion and button reports, SGR-encoded, are asked for (the journey itself sends button reports only).
+            for mode in (b'\x1b[?1003h', b'\x1b[?1006h'):
+                if mode not in terminal.raw:
+                    raise AssertionError(f'Mouse mode {mode!r} was not asked for: {terminal.raw[:400]!r}')
+            terminal.click('patterns.strudel')
+            terminal.contains('› patterns.strudel')
+            terminal.click('patterns.strudel', from_row=2)
+            terminal.contains('Workspace › patterns.strudel')
+            # Play plays the whole file, wherever the caret is.
+            terminal.click('▶ Play')
+            terminal.contains('eval #1 document')
+            terminal.contains('▶ Update')
+            # The caret into bass by a click in the code; its line's chips show without hover (this journey sends no
+            # motion reports, as a terminal with button reports only): ▶ plays bass alone, S solos it and back.
+            terminal.click('bass: note')
+            terminal.contains('bass: note')
+            end = time.monotonic() + 10
+            while True:
+                column, row = terminal.where('▶   S   ›', from_row=2)
+                if 'bass: note' in terminal.screen.display[row] or time.monotonic() > end:
+                    break
+                terminal.pump()
+            self.assertIn('bass: note', terminal.screen.display[row], terminal.display())
+            terminal.mouse(0, column, row)
+            terminal.mouse(0, column, row, release=True)
+            terminal.contains('eval #2 block')
+            time.sleep(0.45)
+            terminal.mouse(0, column + 4, row)
+            terminal.mouse(0, column + 4, row, release=True)
+            terminal.contains(' S  5 bass')  # the gutter marks the soloed pattern
+            time.sleep(0.45)
+            terminal.mouse(0, column + 4, row)
+            terminal.mouse(0, column + 4, row, release=True)
+            terminal.lacks(' S  5 bass', 2)
+            # Into CONTROL by the mode badge, pick bass by its row, and mute it by the hint.
+            terminal.click(' EDIT ', from_row=44)
+            terminal.contains(' CONTROL ')
+            # The layout chip's menu: Deck has the pattern rows.
+            terminal.click('Stage')
+            terminal.contains('● Stage')
+            terminal.click('Deck', from_row=1)
+            terminal.contains('PATTERNS')
+            # A click on a row picks that pattern; bass is picked already (the caret is in it).
+            terminal.click('$3  ', from_row=2)
+            terminal.contains('› $3')
+            terminal.click('M mute', from_row=44)
+            terminal.contains('muted')
+            # Into bass by its row: once to pick it, again to go in; back by the breadcrumb.
+            terminal.click('bass  ', from_row=2)
+            terminal.contains('› bass')
+            terminal.click('bass  ', from_row=2)
+            terminal.contains('pattern 2 of 3')
+            terminal.click('patterns.strudel')
+            terminal.lacks('pattern 2 of 3')
+            # The wheel over the tempo.
+            terminal.wheel('bpm', from_row=1)
+            terminal.contains('tempo 121.0 bpm')
+            terminal.click('■ Hush')
+            terminal.contains('hush')
+            terminal.click('Menu')
+            terminal.contains('Click a row to run it')
+            terminal.click('Quit', from_row=1)
+            # Muting changed the file: the question has buttons.
+            terminal.contains('Unsaved changes')
+            terminal.click('Discard', from_row=44)
             terminal.restored()
 
     def test_levels_layouts_mute_and_solo_at_160_by_45(self):

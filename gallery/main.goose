@@ -1,5 +1,5 @@
 import platform.loon;
-import loon from "nicodes/loon@v0.6.0";
+import loon from "nicodes/loon@v0.7.1";
 import loon.terminal;
 import charts from "../src/charts";
 import .scenes;

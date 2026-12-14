@@ -87,6 +87,10 @@ struct Config {
     rules:           TraitRule[..MAX_RULES]              = [],
     // The colours; the profile is the terminal's, set when the theme is applied (`config_theme`).
     theme: Theme = Theme { .. },
+    // [look] borders: every panel in a rounded box, as before the borderless look.
+    borders: bool = false,
+    // [mouse] enabled: Orpheo takes the mouse (click, drag, wheel); false leaves it to the terminal's own selection.
+    mouse: bool = true,
 }
 
 // True when the workspace lists a file of this name: by its extension, compared without case.
@@ -170,6 +174,12 @@ fn config_layout(config: const Config&, level: Level, index: i64) -> Layout {
     return level_layout(level, 0);
 }
 
+// True when the user's configuration replaces the built-in layout with this id.
+fn config_overrides(config: const Config&, id: const u8[:]) -> bool {
+    for l in config.layouts { if l.id[..] == id { return true; } }
+    return false;
+}
+
 // The index of the layout of `level` with `id`, or -1.
 fn config_layout_index(config: const Config&, level: Level, id: const u8[:]) -> i64 {
     for i in config_layout_count(config, level) { if config_layout(config, level, i).id[..] == id { return i; } }
@@ -186,6 +196,10 @@ fn config_theme(config: const Config&, profile: loon::ColorProfile) -> Theme {
     var theme = config.theme;
     theme.profile = profile;
     let fallback = theme_for(profile);
+    // The signal scale is not configurable: it follows the profile (exact palette stops, stepped, in 256 colours).
+    theme.signal = fallback.signal;
+    theme.stepped = fallback.stepped;
+    theme.ramp = fallback.ramp;
     if profile == loon::ColorProfile.Ansi16 {
         if !shows_on_ground(theme, theme.border) { theme.border = fallback.border; }
         if !shows_on_ground(theme, theme.unlit) { theme.unlit = fallback.unlit; }
@@ -279,6 +293,32 @@ fn config_read(config: Config&, input: const u8[:], file: const u8[:], notes: u8
             if expect(top, toml::Kind.Table, "workspace") { detail_read_workspace(config, doc, top, notes, file); }
         } else if key == "keys" {
             if expect(top, toml::Kind.Table, "keys") { detail_read_keys(config, doc, top, notes, file); }
+        } else if key == "look" {
+            if expect(top, toml::Kind.Table, "look") {
+                var c = doc.values[top].first;
+                while c >= 0 {
+                    if toml::key_of(doc, c) == "borders" {
+                        if doc.values[c].kind == toml::Kind.Boolean { config.borders = doc.values[c].boolean; }
+                        else { note(c, "borders is true or false; it is ignored"); }
+                    } else {
+                        unknown(c, "look setting");
+                    }
+                    c = doc.values[c].next;
+                }
+            }
+        } else if key == "mouse" {
+            if expect(top, toml::Kind.Table, "mouse") {
+                var c = doc.values[top].first;
+                while c >= 0 {
+                    if toml::key_of(doc, c) == "enabled" {
+                        if doc.values[c].kind == toml::Kind.Boolean { config.mouse = doc.values[c].boolean; }
+                        else { note(c, "enabled is true or false; it is ignored"); }
+                    } else {
+                        unknown(c, "mouse setting");
+                    }
+                    c = doc.values[c].next;
+                }
+            }
         } else {
             unknown(top, "setting");
         }
@@ -822,6 +862,10 @@ fn config_print(out: u8[>..]&) {
         out.append(action.about);
         out.push('\n');
     }
+    format(out, "\n# The look: borders = true draws every panel in a box; by default a panel is a label and space.\n",
+           "[look]\nborders = false\n");
+    format(out, "\n# The mouse: enabled = true lets you click, drag and scroll everything (Shift with the mouse still selects\n",
+           "# text the terminal's way); false leaves the mouse to the terminal.\n[mouse]\nenabled = true\n");
     format(out, "\n# Colours, as \"#rrggbb\". Terminals with fewer colours get the nearest they have.\n", "[theme]\n");
     var theme = Theme { .. };
     for i in detail_THEME_KEYS.len {

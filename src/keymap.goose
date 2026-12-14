@@ -25,7 +25,7 @@ import loon;
 enum Command {
     None, FocusNext, FocusPrevious, Evaluate, EvaluateDocument, Hush, Save, NewFile, Quit, ToggleEngine, Tempo, ZoomIn,
     ZoomOut, LeaveEditor, CycleLayout, NextPattern, PreviousPattern, Mute, Solo, MuteNumber, HidePanel, ShowPanels, Find, ReloadConfig, ArrangeLayout,
-    EditConfig, MoreKeys,
+    EditConfig, Help, Edit,
 }
 
 enum KeyContext { Any, Editing, Browsing }
@@ -45,17 +45,23 @@ struct Binding {
 
 // Ctrl+Enter and Ctrl+. are Strudel's own keys. A terminal without the kitty keyboard protocol sends Ctrl+Enter as a
 // plain Enter and Ctrl+. as a plain dot, so Alt+Enter and Alt+. do the same everywhere, and F5 evaluates the whole
-// document. LIBRARY GAP (Loon): Loon reports Ctrl+Enter from the Windows console as Ctrl+J, and decodes a legacy
-// terminal's Ctrl+J (a line feed) as a plain Enter, so Ctrl+J is bound to evaluate as well. Alt+1 to Alt+9 mute the
-// pattern of that number (`MuteNumber`; the digit is read from the key).
+// document. Without an extended keyboard protocol Ctrl+Enter arrives as Ctrl+J (a line feed), so Ctrl+J is bound to
+// evaluate as well; F7 plays the pattern and F8 hushes on any terminal, and Windows Terminal, where Alt+Enter is the
+// terminal's own, names those in its hints until its reply settles what arrives (`KeyDelivery.function_first`). Alt+1 to Alt+9 mute the
+// pattern of that number (`MuteNumber`; the digit is read from the key). Every action that works while typing also has
+// a key from the set every terminal delivers (F-keys, Ctrl+letter, Alt+letter): Alt+H hushes where Ctrl+. and Alt+.
+// do not arrive (`arrives`), and the hints then name it.
 let BINDINGS = [
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, control: true },
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Enter, alt: true },
     Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Character, scalar: 'j', control: true },
+    Binding { command: Command.Evaluate, code: loon_terminal::KeyCode.Function, number: 7 },
     Binding { command: Command.EvaluateDocument, code: loon_terminal::KeyCode.Enter, control: true, shift: true },
     Binding { command: Command.EvaluateDocument, code: loon_terminal::KeyCode.Function, number: 5 },
     Binding { command: Command.Hush, code: loon_terminal::KeyCode.Character, scalar: '.', control: true },
     Binding { command: Command.Hush, code: loon_terminal::KeyCode.Character, scalar: '.', alt: true },
+    Binding { command: Command.Hush, code: loon_terminal::KeyCode.Character, scalar: 'h', alt: true },
+    Binding { command: Command.Hush, code: loon_terminal::KeyCode.Function, number: 8 },
     Binding { command: Command.Save, code: loon_terminal::KeyCode.Character, scalar: 's', control: true },
     Binding { command: Command.NewFile, code: loon_terminal::KeyCode.Character, scalar: 'n', control: true },
     Binding { command: Command.Quit, code: loon_terminal::KeyCode.Character, scalar: 'q', control: true },
@@ -65,8 +71,9 @@ let BINDINGS = [
     Binding { command: Command.ArrangeLayout, code: loon_terminal::KeyCode.Function, number: 4 },
     Binding { command: Command.Find, code: loon_terminal::KeyCode.Character, scalar: 'f', control: true },
     Binding { command: Command.EditConfig, code: loon_terminal::KeyCode.Function, number: 6 },
-    Binding { command: Command.MoreKeys, code: loon_terminal::KeyCode.Character, scalar: '?', context: KeyContext.Browsing },
-    Binding { command: Command.MoreKeys, code: loon_terminal::KeyCode.Function, number: 1 },
+    Binding { command: Command.Help, code: loon_terminal::KeyCode.Function, number: 1 },
+    Binding { command: Command.Help, code: loon_terminal::KeyCode.Character, scalar: 'k', control: true },
+    Binding { command: Command.Help, code: loon_terminal::KeyCode.Character, scalar: '?', context: KeyContext.Browsing },
     Binding { command: Command.ReloadConfig, code: loon_terminal::KeyCode.Character, scalar: 'r', control: true },
     Binding { command: Command.FocusNext, code: loon_terminal::KeyCode.Tab, context: KeyContext.Browsing },
     Binding { command: Command.FocusPrevious, code: loon_terminal::KeyCode.Tab, shift: true, context: KeyContext.Browsing },
@@ -81,50 +88,39 @@ let BINDINGS = [
     Binding { command: Command.Mute, code: loon_terminal::KeyCode.Character, scalar: 'm', alt: true },
     Binding { command: Command.Solo, code: loon_terminal::KeyCode.Character, scalar: 's', context: KeyContext.Browsing },
     Binding { command: Command.Solo, code: loon_terminal::KeyCode.Character, scalar: 's', alt: true },
+    Binding { command: Command.Edit, code: loon_terminal::KeyCode.Character, scalar: 'e', context: KeyContext.Browsing },
     Binding { command: Command.HidePanel, code: loon_terminal::KeyCode.Character, scalar: 'h', context: KeyContext.Browsing },
     Binding { command: Command.ShowPanels, code: loon_terminal::KeyCode.Character, scalar: 'u', context: KeyContext.Browsing },
 ];
 
-// The key hint line. Hints are listed most important first; the line shows those that apply to the level and to
-// whether the editor has the keys, in this order, and leaves out whole hints that do not fit. It sits beside the table
-// so a rebinding updates both. `levels` is a mask of the levels a hint shows at (registry.goose); `context` whether it
-// shows while editing, browsing or both. `Command.None` marks the editor's own keys (code_editor in Loon), which are
-// not in the table above because the editor handles them itself.
+// The key hint line: at most four hints for where you are, in plain words ("Ctrl+Enter play"), then "F1 help", which
+// opens every action with its key. The keys are the user's own (`command_key` over the configuration's bindings). The
+// table is in order of importance; the line takes the first four that apply to the level and to whether the code has
+// the keys (`context`). `levels` is a mask of levels (registry.goose).
 struct KeyHelp {
     command: Command,
-    keys:    const u8[:],
     label:   const u8[:],
     levels:  i64        = 7,
     context: KeyContext = KeyContext.Any,
 }
 
+// In the code (EDIT) the line says how to play, hush, save and leave it; at the controls (CONTROL) how to get back to
+// the code, go in and out, and mute.
 let KEY_HELP = [
-    KeyHelp { Command.ZoomIn, "Enter", "open", AT_WORKSPACE, KeyContext.Browsing },
-    KeyHelp { Command.ZoomIn, "Enter", "pattern", AT_FILE, KeyContext.Browsing },
-    KeyHelp { Command.ZoomIn, "Enter", "edit", AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.Evaluate, "C-Enter", "eval", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.Hush, "C-.", "hush", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.LeaveEditor, "Esc", "leave editor", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.ZoomOut, "Esc", "back", AT_FILE | AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.PreviousPattern, "←/→", "pattern", AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.Mute, "M", "mute", AT_FILE | AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.Solo, "S", "solo", AT_FILE | AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.Mute, "A-m", "mute", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.Solo, "A-s", "solo", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.Save, "C-s", "save", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.None, "C-z", "undo", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.Find, "C-f", "find", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.None, "C-/", "comment", AT_FILE | AT_PATTERN, KeyContext.Editing },
-    KeyHelp { Command.FocusNext, "Tab", "focus", 7, KeyContext.Browsing },
-    KeyHelp { Command.CycleLayout, "F3", "layout" },
-    KeyHelp { Command.ArrangeLayout, "F4", "arrange" },
-    KeyHelp { Command.EvaluateDocument, "F5", "eval all", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.ToggleEngine, "F2", "engine", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.Tempo, "C-t", "tempo", AT_FILE | AT_PATTERN },
-    KeyHelp { Command.HidePanel, "H", "hide panel", AT_PATTERN, KeyContext.Browsing },
-    KeyHelp { Command.EditConfig, "F6", "config" },
-    KeyHelp { Command.NewFile, "C-n", "new" },
-    KeyHelp { Command.Quit, "C-q", "quit" },
+    KeyHelp { Command.ZoomIn, "open", AT_WORKSPACE, KeyContext.Browsing },
+    KeyHelp { Command.NewFile, "new file", AT_WORKSPACE },
+    KeyHelp { Command.Quit, "quit", AT_WORKSPACE },
+    KeyHelp { Command.Evaluate, "play", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.Hush, "hush", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.LeaveEditor, "controls", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.Save, "save", AT_FILE | AT_PATTERN, KeyContext.Editing },
+    KeyHelp { Command.Edit, "edit code", AT_FILE | AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.ZoomIn, "pattern", AT_FILE, KeyContext.Browsing },
+    KeyHelp { Command.PreviousPattern, "pattern", AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.Mute, "mute", AT_FILE | AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.ZoomOut, "back", AT_FILE | AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.Solo, "solo", AT_FILE | AT_PATTERN, KeyContext.Browsing },
+    KeyHelp { Command.Evaluate, "play", AT_FILE | AT_PATTERN, KeyContext.Browsing },
 ];
 
 // True for the commands that act on patterns or an engine: they mean nothing in a configuration file.
@@ -170,32 +166,34 @@ fn command_in(bindings: const Binding[:], key: loon_terminal::Key, editing: bool
 // editor's own keys are not configurable.
 struct Action { name: const u8[:], command: Command, context: KeyContext, about: const u8[:] }
 
+// In the help list's order: what people need first, then layout and configuration. The words are the hints' words.
 let ACTIONS = [
-    Action { "evaluate", Command.Evaluate, KeyContext.Any, "evaluate the pattern, or the block, at the caret" },
-    Action { "evaluate-all", Command.EvaluateDocument, KeyContext.Any, "evaluate the whole file" },
-    Action { "hush", Command.Hush, KeyContext.Any, "silence the engine" },
-    Action { "save", Command.Save, KeyContext.Any, "save the file" },
-    Action { "new-file", Command.NewFile, KeyContext.Any, "create a file" },
-    Action { "quit", Command.Quit, KeyContext.Any, "quit" },
-    Action { "tempo", Command.Tempo, KeyContext.Any, "set the tempo" },
-    Action { "engine", Command.ToggleEngine, KeyContext.Any, "start or stop the engine" },
-    Action { "next-layout", Command.CycleLayout, KeyContext.Any, "the level's next layout" },
-    Action { "arrange", Command.ArrangeLayout, KeyContext.Any, "layout mode" },
-    Action { "find", Command.Find, KeyContext.Any, "find in the file" },
-    Action { "reload-config", Command.ReloadConfig, KeyContext.Any, "read the configuration again" },
-    Action { "edit-config", Command.EditConfig, KeyContext.Any, "open config.toml, then orpheo.toml" },
-    Action { "more-keys", Command.MoreKeys, KeyContext.Browsing, "the next page of the key hints, when they do not fit" },
-    Action { "focus-next", Command.FocusNext, KeyContext.Browsing, "focus the next panel" },
-    Action { "focus-previous", Command.FocusPrevious, KeyContext.Browsing, "focus the previous panel" },
-    Action { "zoom-in", Command.ZoomIn, KeyContext.Browsing, "open, go in a level, or edit" },
-    Action { "zoom-out", Command.ZoomOut, KeyContext.Browsing, "go out a level" },
-    Action { "leave-editor", Command.LeaveEditor, KeyContext.Editing, "leave the editor" },
-    Action { "previous-pattern", Command.PreviousPattern, KeyContext.Browsing, "focus the previous pattern" },
-    Action { "next-pattern", Command.NextPattern, KeyContext.Browsing, "focus the next pattern" },
-    Action { "mute", Command.Mute, KeyContext.Browsing, "mute or unmute the pattern" },
-    Action { "solo", Command.Solo, KeyContext.Browsing, "solo the pattern, or end the solo" },
-    Action { "hide-panel", Command.HidePanel, KeyContext.Browsing, "hide the panel for this pattern" },
-    Action { "show-panels", Command.ShowPanels, KeyContext.Browsing, "show this pattern's hidden panels" },
+    Action { "evaluate", Command.Evaluate, KeyContext.Any, "Play the pattern at the caret" },
+    Action { "evaluate-all", Command.EvaluateDocument, KeyContext.Any, "Play the whole file" },
+    Action { "hush", Command.Hush, KeyContext.Any, "Hush: silence everything" },
+    Action { "tempo", Command.Tempo, KeyContext.Any, "Set the tempo" },
+    Action { "mute", Command.Mute, KeyContext.Browsing, "Mute or unmute this pattern" },
+    Action { "solo", Command.Solo, KeyContext.Browsing, "Solo this pattern, or end the solo" },
+    Action { "zoom-in", Command.ZoomIn, KeyContext.Browsing, "Open a file, or go into a pattern" },
+    Action { "zoom-out", Command.ZoomOut, KeyContext.Browsing, "Go back out" },
+    Action { "save", Command.Save, KeyContext.Any, "Save the file" },
+    Action { "quit", Command.Quit, KeyContext.Any, "Quit" },
+    Action { "new-file", Command.NewFile, KeyContext.Any, "New file" },
+    Action { "edit", Command.Edit, KeyContext.Browsing, "Edit the code" },
+    Action { "leave-editor", Command.LeaveEditor, KeyContext.Editing, "Leave the code for the controls" },
+    Action { "previous-pattern", Command.PreviousPattern, KeyContext.Browsing, "Previous pattern" },
+    Action { "next-pattern", Command.NextPattern, KeyContext.Browsing, "Next pattern" },
+    Action { "find", Command.Find, KeyContext.Any, "Find in the file" },
+    Action { "engine", Command.ToggleEngine, KeyContext.Any, "Start or stop the sound engine" },
+    Action { "help", Command.Help, KeyContext.Browsing, "Every action and its key (this list)" },
+    Action { "focus-next", Command.FocusNext, KeyContext.Browsing, "Next panel" },
+    Action { "focus-previous", Command.FocusPrevious, KeyContext.Browsing, "Previous panel" },
+    Action { "next-layout", Command.CycleLayout, KeyContext.Any, "Next layout" },
+    Action { "arrange", Command.ArrangeLayout, KeyContext.Any, "Arrange the layout" },
+    Action { "hide-panel", Command.HidePanel, KeyContext.Browsing, "Hide this panel for this pattern" },
+    Action { "show-panels", Command.ShowPanels, KeyContext.Browsing, "Show this pattern's hidden panels" },
+    Action { "reload-config", Command.ReloadConfig, KeyContext.Any, "Read the configuration again" },
+    Action { "edit-config", Command.EditConfig, KeyContext.Any, "Edit the configuration (config.toml, then orpheo.toml)" },
 ];
 
 let MAX_BINDINGS = 96;
@@ -308,23 +306,24 @@ fn key_name(b: Binding, out: u8[>..]&) {
     }
 }
 
-// The short form the hint line uses ("C-Enter", "A-m", "M", "F5").
+// The form the screen shows ("Ctrl+Enter", "Alt+M", "Shift+Tab", "M", "F5", "←"): plain words, as the
+// configuration writes keys, with arrows as arrows.
 fn key_hint(b: Binding, out: u8[>..]&) {
-    if b.control { out.append("C-"); }
-    if b.alt { out.append("A-"); }
-    if b.shift { out.append("S-"); }
+    if b.control { out.append("Ctrl+"); }
+    if b.alt { out.append("Alt+"); }
+    if b.shift { out.append("Shift+"); }
     match b.code {
         Character => {
             if b.scalar == ' ' { out.append("Space"); }
-            else if !b.control && !b.alt && b.scalar >= 'a' && b.scalar <= 'z' { out.push((b.scalar - 32) as u8); }
+            else if b.scalar >= 'a' && b.scalar <= 'z' { out.push((b.scalar - 32) as u8); }
             else { out.push(b.scalar as u8); }
         },
         Function => { format(out, "F", b.number); },
         Escape => { out.append("Esc"); }, Enter => { out.append("Enter"); }, Tab => { out.append("Tab"); },
-        Backspace => { out.append("Bksp"); }, Up => { out.append("↑"); }, Down => { out.append("↓"); },
+        Backspace => { out.append("Backspace"); }, Up => { out.append("↑"); }, Down => { out.append("↓"); },
         Left => { out.append("←"); }, Right => { out.append("→"); }, Home => { out.append("Home"); },
-        End => { out.append("End"); }, Insert => { out.append("Ins"); }, Delete => { out.append("Del"); },
-        PageUp => { out.append("PgUp"); }, PageDown => { out.append("PgDn"); },
+        End => { out.append("End"); }, Insert => { out.append("Insert"); }, Delete => { out.append("Delete"); },
+        PageUp => { out.append("PageUp"); }, PageDown => { out.append("PageDown"); },
     }
 }
 
@@ -398,12 +397,35 @@ fn default_bindings(out: Binding[..MAX_BINDINGS]&) {
 
 // The short name of the first key of `command` that works in `context` (Any: a key that works everywhere first, else
 // any), as the hint line writes it; empty when the command has none.
-fn command_key(bindings: const Binding[:], command: Command, context: KeyContext = KeyContext.Any) -> u8[>..] {
+// Which keys this terminal delivers as themselves (Loon's probe, app/session.goose): Ctrl+Enter apart from Enter
+// and Ctrl+J, Ctrl with punctuation at all, and Alt+Enter (Windows Terminal keeps it for full screen). Everything is
+// assumed to arrive until the probe says otherwise. F-keys, Ctrl+letter and Alt+letter always arrive.
+// What the terminal delivers, for the hints. `function_first`: name an F-key where the command has one (Windows
+// Terminal before its reply settles which keys arrive: Ctrl+J for play would be true but reads as a riddle).
+struct KeyDelivery { ctrl_enter: bool = true, ctrl_punctuation: bool = true, alt_enter: bool = true, function_first: bool = false }
+
+// True when the terminal delivers this binding's key.
+fn arrives(b: Binding, delivery: KeyDelivery) -> bool {
+    if b.code == loon_terminal::KeyCode.Enter && b.control && !delivery.ctrl_enter { return false; }
+    if b.code == loon_terminal::KeyCode.Enter && b.alt && !b.control && !delivery.alt_enter { return false; }
+    let punctuation = b.code == loon_terminal::KeyCode.Character && b.scalar > ' ' && b.scalar < 0x7f
+                      && !ascii::is_alnum(b.scalar as u8);
+    if punctuation && (b.control || b.alt) && !delivery.ctrl_punctuation { return false; }
+    return true;
+}
+
+// The key a hint names for `command`: its first binding in `context` that this terminal delivers (an F-key first
+// where `function_first`), else its first.
+fn command_key(bindings: const Binding[:], command: Command, context: KeyContext = KeyContext.Any,
+               delivery: KeyDelivery = KeyDelivery { .. }) -> u8[>..] {
     var out: u8[>..] = [];
-    for pass in 2 {
+    for pass in 6 {
         for b in bindings {
             if b.command != command { continue; }
-            let fits = if context == KeyContext.Any { pass == 1 || b.context == KeyContext.Any }
+            if pass < 2 && (!delivery.function_first || b.code != loon_terminal::KeyCode.Function) { continue; }
+            if pass < 4 && !arrives(b, delivery) { continue; }
+            let wide = pass % 2 == 1;
+            let fits = if context == KeyContext.Any { wide || b.context == KeyContext.Any }
                        else { b.context == KeyContext.Any || b.context == context };
             if !fits { continue; }
             key_hint(b, out);
@@ -413,21 +435,12 @@ fn command_key(bindings: const Binding[:], command: Command, context: KeyContext
     return out;
 }
 
-// The keys a hint shows: its own text, unless the configuration bound the command, when its first key in the hint's
-// context (both of "previous" and "next" pattern for the arrows' hint).
-fn hint_keys(config_keys: const Binding[:], rebound: u64, help: KeyHelp) -> u8[>..] {
-    var out: u8[>..] = [];
-    let index = command_index(help.command);
-    let next = command_index(Command.NextPattern);
-    let moved = index >= 0 && ((rebound >> index as u64) & 1) != 0;
-    let pair = help.command == Command.PreviousPattern && next >= 0 && ((rebound >> next as u64) & 1) != 0;
-    if !moved && !pair {
-        out.append(help.keys);
-        return out;
-    }
-    out = command_key(config_keys, help.command, help.context);
+// The keys a hint shows: the command's first key in the hint's context, from the user's bindings; both arrows for
+// the previous/next pattern hint ("←/→").
+fn hint_keys(bindings: const Binding[:], help: KeyHelp, delivery: KeyDelivery = KeyDelivery { .. }) -> u8[>..] {
+    var out = command_key(bindings, help.command, help.context, delivery);
     if help.command == Command.PreviousPattern {
-        let other = command_key(config_keys, Command.NextPattern, help.context);
+        let other = command_key(bindings, Command.NextPattern, help.context, delivery);
         if out.len > 0 && other.len > 0 { out.push('/'); }
         out.append(other[..]);
     }

@@ -52,9 +52,9 @@ fn detail_sooner(a: i64, b: i64) -> i64 {
 fn detail_options() -> loon::TerminalOptions {
     var options = loon_terminal::options();
     // Kitty keyboard reporting where the terminal has it, so Ctrl+Enter and Ctrl+. arrive as themselves.
-    // The mouse places the caret, drags a selection and scrolls the code (Shift with the mouse still selects text in
-    // the terminal itself).
-    options.input = loon::InputModes { mouse: loon::MouseMode.Drag, paste: true, extended_keys: true, .. };
+    // The mouse works every control, with motion reports for hover where the terminal sends them (Shift with the mouse
+    // still selects text in the terminal itself). `[mouse] enabled = false` turns it off (`detail_mouse_mode`).
+    options.input = loon::InputModes { mouse: loon::MouseMode.Motion, paste: true, extended_keys: true, .. };
     // Ctrl+C and SIGINT reach the model as an event, so unsaved changes are asked about first.
     options.interrupts = loon::InterruptMode.Report;
     return options;
@@ -68,11 +68,22 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
     var redraw = true;
     var frame_at:  i64 = 0;
     var config_at: i64 = clock_ns() + CONFIG_NS;
+    var mouse_on = true;
     while true {
         if model.quit { return true; }
+        // `[mouse] enabled` as the configuration last said: off leaves the mouse to the terminal's own selection.
+        if model.config.mouse != mouse_on {
+            var modes = session.options.input;
+            modes.mouse = if model.config.mouse { loon::MouseMode.Motion } else { loon::MouseMode.Off };
+            // Tried once per change: a terminal that refuses keeps what it had.
+            loon_terminal::set_input(session, modes);
+            mouse_on = model.config.mouse;
+        }
         // The browser's news, engine events that came in since the last turn, frames that arrived, then the animation's
         // frame when it is due.
         let now = clock_ns();
+        // Taken before the clock moves on, so a deadline that passed is still seen (and drawn) once.
+        let flash = orpheo::decoration_deadline(model);
         if orpheo_browser::turn(host, now) { redraw = true; }
         if now >= config_at {
             let before = model.config_hash;
@@ -97,8 +108,8 @@ fn detail_drive<Session>(session: Session&, model: orpheo::Model&, host: orpheo:
         // Requests for the browser go out now.
         orpheo_browser::flush();
         if model.quit { return true; }
-        // The end of an evaluation's flash needs a frame of its own when nothing else is animating.
-        let flash = orpheo::decoration_deadline(model);
+        // The end of an evaluation's flash, or of a new message's room, needs a frame of its own when nothing else is
+        // animating.
         if flash > 0 && now >= flash { redraw = true; }
         if redraw {
             let painted = loon_terminal::draw(session, display, next) { frame => orpheo::paint(model, frame); };
@@ -156,7 +167,7 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
     var host = orpheo::Host { engine_kind: kind, .. };
     let ok = loon_terminal::run(detail_options()) { session =>
         var model = orpheo::Model { prompt: prompt, theme: orpheo::theme_for(session.options.profile), size: session.options.size,
-                                    .. };
+                                    open_lone: true, .. };
         model.editors.push(&e0);
         model.editors.push(&e1);
         model.editors.push(&e2);
@@ -174,6 +185,18 @@ fn open(directory: const u8[:], kind: orpheo::EngineKind, note: const u8[:], con
         orpheo::settle(model, host);
         var decoder = loon_terminal::EventDecoder { .. };
         let capabilities = loon_terminal::probe_capabilities(session, decoder);
+        // A terminal that keeps 24-bit colour gets it, and the theme is converted for it again.
+        if loon_terminal::upgrade_color(session, capabilities) { orpheo::set_profile(model, session.options.profile); }
+        // The hints name keys this terminal delivers: Ctrl+Enter and Ctrl with punctuation only where the terminal's
+        // reply (or the console) settled that they arrive, not on a guess. Windows Terminal keeps Alt+Enter for full
+        // screen. The other keys stay bound, and Ctrl+J plays (Ctrl+Enter arrives as it without an extended protocol).
+        let settled = capabilities.keys_established;
+        model.keys = orpheo::KeyDelivery { ctrl_enter: settled && capabilities.ctrl_enter,
+                                           ctrl_punctuation: settled && capabilities.ctrl_punctuation,
+                                           alt_enter:        capabilities.name[..] != "windows-terminal",
+                                           function_first: capabilities.name[..] == "windows-terminal" && !settled };
+        // The Linux console's fonts lack the controls' glyphs: they take ASCII forms there.
+        model.plain_glyphs = capabilities.name[..] == "linux";
         var display = loon::Frame { .. };
         let source = detail_attach();
         defer {

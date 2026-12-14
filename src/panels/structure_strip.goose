@@ -11,14 +11,14 @@ import std;
 let STRUCTURE_CYCLES = 2.0;
 
 fn detail_step_cells(model: const Model&, frame: loon::Frame&, lane: loon::Rect, event: const TelemetryEvent&, base: f64,
-                     cycle: f64, color_index: i64) {
+                     cycle: f64, color_index: i64) -> loon::Rect {
     let theme = model.theme;
     let width: f64 = lane.width;
     let from = (((event.start - base) / STRUCTURE_CYCLES) * width + 0.5) as! i64;
     let to = (((event.end - base) / STRUCTURE_CYCLES) * width + 0.5) as! i64;
     let left = clamp(from, 0, lane.width);
     let right = clamp(max(to, from + 1), 0, lane.width);
-    if right <= left { return; }
+    if right <= left { return loon::Rect { .. }; }
     let lit = event.start <= cycle && cycle < event.end;
     let fill = if lit { signal_color(theme, 0.66) } else { color(theme.unlit) };
     let ink = if lit { color(theme.ground) } else { color(theme.text) };
@@ -38,6 +38,7 @@ fn detail_step_cells(model: const Model&, frame: loon::Frame&, lane: loon::Rect,
         loon::text(frame, group, group.x + 1, group.y + 1, at[..],
                    loon::Style { fg: if lit { color(theme.ground) } else { color(theme.dim) }, bg: fill, reverse: flip, .. });
     }
+    return group;
 }
 
 fn panel_structure_strip(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx: PanelContext) {
@@ -65,10 +66,12 @@ fn panel_structure_strip(model: const Model&, frame: loon::Frame&, body: loon::R
         let y = body.y + (lane * lane_height) as i32;
         if gutter > 0 { loon::text(frame, loon::Rect { body.x, y, gutter - 1, 1 }, body.x, y, s.patterns[i].display[..], style_dim(theme)); }
         let row = loon::Rect { grid.x, y, grid.width, lane_height as i32 };
-        for e in f.events {
+        for e, k in f.events {
             if owner_pattern(s, e.pattern_line) != i { continue; }
             if e.end <= base || e.start >= base + STRUCTURE_CYCLES { continue; }
-            detail_step_cells(model, frame, row, e, base, f.cycle, i);
+            let cells = detail_step_cells(model, frame, row, e, base, f.cycle, i);
+            // A click on a step puts the caret on it in the code.
+            if ctx.session == model.current { zone(ctx, T_ELEMENT, event_spot(model, ctx.session, k), cells); }
         }
     }
 }

@@ -12,7 +12,7 @@ import std;
 // editor up keeps its text in `docs`, a byte arena, since a growable text cannot be an element of the sessions array.
 
 // A question or prompt that takes the keyboard until it is answered.
-enum Dialog { None, Unsaved, NewFile, Tempo, Find, Picker, SaveLayout }
+enum Dialog { None, Unsaved, NewFile, Tempo, Find, Picker, SaveLayout, Help }
 
 // What to do once the unsaved changes are saved or discarded.
 enum After { Nothing, Quit }
@@ -33,6 +33,8 @@ enum Effect {
     OpenConfig { part: i32 },
     Engine { session: i64, request: EngineRequest, at: i64, len: i64 },
     Quit,
+    // Reads the start of the file named `preview_for`, for the launcher's preview.
+    Preview,
 }
 
 // What comes back into the reducer. The text beside it is the event's payload: pasted text, file contents, the
@@ -53,6 +55,8 @@ enum Msg {
     LayoutsWritten { ok: bool },
     // A configuration file to edit: its text when `found`, else a starting text; when not `ok`, why it cannot be.
     ConfigOpened { part: i32, ok: bool, found: bool },
+    // The start of the file `preview_for` names (`Effect.Preview`).
+    Previewed { ok: bool },
 }
 
 struct FileEntry { name: Line = [] }
@@ -63,6 +67,10 @@ struct LogEntry {
     level:   LogLevel = LogLevel.Info,
     at:      i64      = 0,
     len:     i64      = 0,
+    // When it was added (`Model.now`).
+    when: i64 = 0,
+    // A mode's instruction (the layout mode's keys): off the bottom line once the mode ends.
+    instruction: bool = false,
 }
 
 let MAX_LOG = 1000;
@@ -200,10 +208,32 @@ root struct Model {
     config_path: u8[>..] = [],
     // The user's home folder, to write paths under it as ~ (`display_path`); empty when unknown.
     home: u8[>..] = [],
-    // The page of the key hint line shown (MoreKeys), and what the line was for when it was chosen: a different
-    // level, mode or focus starts at the first page again.
+    // The page of the layout mode's key hint line shown (? or F1 there), and what the line was for when it was chosen: a
+    // different level, mode or focus starts at the first page again.
     hint_page:    i64 = 0,
     hint_context: i64 = 0,
+    // The help list (F1): the selected entry among those its filter (the prompt) matches.
+    help_selected: i64 = 0,
+    // The workspace was listed at least once; and whether its first listing opens a lone pattern file (the app's
+    // first start does; the reducer's checks start at the Workspace level).
+    listed_once: bool = false,
+    open_lone:   bool = false,
+    // The launcher's preview: the file it is of, and its first lines.
+    preview_for: Line     = [],
+    preview:     u8[>..<] = [],
+    // Which keys the terminal delivers (app/session.goose sets it from Loon's probe): hints name keys that arrive.
+    keys: KeyDelivery = KeyDelivery { .. },
+    // The mouse (pointer.goose): the zones the last paint registered, and the pointer between reports.
+    zones:   pointer::Zones   = pointer::Zones { .. },
+    pointer: pointer::Pointer = pointer::Pointer { .. },
+    // The layout menu (the layout chip on the top line), and its row under the pointer.
+    layout_menu: bool = false,
+    // Controls draw ASCII forms of their glyphs (see `shown_text`).
+    plain_glyphs: bool = false,
+    // A panel zoomed to the whole view (a double click on it), or the editor for none.
+    zoomed: PanelKind = PanelKind.Editor,
+    // Rows the events table is scrolled from where it follows the playhead (the wheel over it).
+    events_scroll: i64 = 0,
     // The notes of the last reading of config.toml and orpheo.toml, for the sessions that edit them.
     config_notes_user:  u8[>..] = [],
     config_notes_local: u8[>..] = [],
@@ -253,7 +283,7 @@ fn log_add(model: Model&, level: LogLevel, text: const u8[:], session: i64 = -1)
         if end < it.len { while end > 0 && (it[end] & 0xc0) == 0x80 { end -= 1; } }
         let at = model.log_text.len;
         model.log_text.append(it[..end]);
-        model.log.push(LogEntry { session, level, at, end });
+        model.log.push(LogEntry { session, level, at, end, model.now });
         if model.log_scroll > 0 { model.log_scroll = min(model.log_scroll + 1, model.log.len - 1); }
     };
 }
@@ -386,3 +416,7 @@ fn start(model: Model&, workspace: const u8[:], caps: EngineCaps) {
     model.effects.push(Effect.ReadConfig { true });
     model.effects.push(Effect.Rescan);
 }
+
+// The terminal's colour profile changed (Loon raised it after asking the terminal): the theme and its scales are
+// converted again.
+fn set_profile(model: Model&, profile: loon::ColorProfile) { model.theme = config_theme(model.config, profile); }

@@ -51,7 +51,7 @@ class CommandLine(unittest.TestCase):
         done = run_cli('--print-config')
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(done.stdout.startswith('# Orpheo configuration.'), done.stdout[:200])
-        self.assertIn('[start]\nworkspace = "mission"\nfile = "deck"\npattern = "automatic"\n', done.stdout)
+        self.assertIn('[start]\nworkspace = "mission"\nfile = "stage"\npattern = "focus"\n', done.stdout)
         self.assertIn('[[layout]]\nid = "stage"', done.stdout)
         self.assertIn('[theme]\nground = "#', done.stdout)
         try:
@@ -61,7 +61,7 @@ class CommandLine(unittest.TestCase):
         if tomllib:
             # Any TOML reader reads it, not only Orpheo's.
             data = tomllib.loads(done.stdout)
-            self.assertEqual(data['start']['file'], 'deck')
+            self.assertEqual(data['start']['file'], 'stage')
             self.assertEqual(len(data['theme']['signal']), 7)
             self.assertEqual({layout['level'] for layout in data['layout']}, {'workspace', 'file', 'pattern'})
         self.assertIn('--config PATH', run_cli('--help').stdout)

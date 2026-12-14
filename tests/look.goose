@@ -1,7 +1,7 @@
 // The look under every colour profile, checked headlessly with Loon's own colour conversion: what a user would notice
 // on a true-colour, 256-colour, 16-colour or monochrome terminal while a file plays.
 import orpheo from "..";
-import loon from "nicodes/loon@v0.6.0";
+import loon from "nicodes/loon@v0.7.1";
 import .support;
 import math;
 import os;
@@ -93,11 +93,11 @@ fn visible_cells(frame: const loon::Frame&, model: const orpheo::Model&, panel: 
     assert(orpheo::solve_view(model, placement));
     let i = orpheo::placed_index(placement, panel);
     assert(i >= 0);
-    let r = placement.leaves[i].rect;
+    let r = orpheo::panel_body(model, placement.leaves[i]);
     var count = 0;
-    // Inside the border, below the title.
-    for y in r.y + 1..r.y + r.height - 1 {
-        for x in r.x + 1..r.x + r.width - 1 {
+    // Inside the border or below the label.
+    for y in r.y..r.y + r.height {
+        for x in r.x..r.x + r.width {
             let glyph = loon::glyph_at(frame, x, y);
             let cell, _ = loon::cell_at(frame, x, y);
             if cell.style.reverse || (glyph != " " && !is_text(glyph)) { count += 1; }
@@ -106,14 +106,13 @@ fn visible_cells(frame: const loon::Frame&, model: const orpheo::Model&, panel: 
     return count;
 }
 
-// The rectangle inside a placed panel's border.
+// The rectangle a placed panel draws in: inside its border, or below its label.
 fn panel_inside(model: const orpheo::Model&, panel: orpheo::PanelKind) -> loon::Rect {
     var placement = orpheo::Placement { .. };
     assert(orpheo::solve_view(model, placement));
     let i = orpheo::placed_index(placement, panel);
     assert(i >= 0);
-    let r = placement.leaves[i].rect;
-    return loon::Rect { r.x + 1, r.y + 1, r.width - 2, r.height - 2 };
+    return orpheo::panel_body(model, placement.leaves[i]);
 }
 
 // True when the panel shows at least two different glyphs (blank cells left out).
@@ -317,8 +316,22 @@ fn events_heights(model: orpheo::Model&, frame: loon::Frame&) {
         } else {
             assert(check::has(top[..], "times in cycles from the cycle's start"));
             assert(check::has(row_of(frame, 1)[..], "start end"));
+            // In time order: each start ("d.dd") no earlier than the one above.
             var events = 0;
-            for y in 2..height { if is_event(row_of(frame, y as i32)[..]) { events += 1; } }
+            var last = -1;
+            for y in 2..height {
+                let row = row_of(frame, y as i32);
+                if !is_event(row[..]) { continue; }
+                events += 1;
+                let text = trim(row[..]);
+                let from = text[(if starts_with(text, "▶") { 4 } else { 0 })..];
+                let cut = find(from, " ");
+                let start = if cut > 0 { from[..cut] } else { from };
+                assert(start.len == 4 && start[1] == '.');
+                let value = (start[0] - '0') as i64 * 100 + (start[2] - '0') as i64 * 10 + (start[3] - '0');
+                assert(value >= last);
+                last = value;
+            }
             assert(events >= 1);
         }
     }
@@ -329,6 +342,9 @@ fn events_heights(model: orpheo::Model&, frame: loon::Frame&) {
 }
 
 fn main() {
+    // A 256-colour theme carries Loon's converted signal ramp; the others interpolate or step their stops.
+    assert(orpheo::theme_for(loon::ColorProfile.Ansi256).ramp.len == charts::SIGNAL_RAMP_STEPS);
+    assert(orpheo::theme_for(loon::ColorProfile.TrueColor).ramp.len == 0 && orpheo::theme_for(loon::ColorProfile.Ansi16).ramp.len == 0);
     var code = orpheo::CodeBuffer { .. };
     var prompt = orpheo::Field { .. };
     var host = orpheo::Host { .. };
@@ -347,7 +363,7 @@ fn main() {
         for profile in PROFILES {
             // File, deck: tempo, beat, levels, code, piano roll, strips, spectrum, log.
             model.level = orpheo::Level.File;
-            model.layouts[1] = 0;
+            model.layouts[1] = 1;
             paint(model, frame, profile, width, height);
             labels_readable(frame, profile, "deck");
             highlights_show(model.theme);
@@ -360,11 +376,12 @@ fn main() {
             assert(visible_cells(frame, model, orpheo::PanelKind.BeatBar) > 0);
             assert(visible_cells(frame, model, orpheo::PanelKind.PatternStrips) > 0);
             if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrum) > 0); }
-            // File, stage: big tempo, spectrogram, waveform, spectrum, stereo field.
-            model.layouts[1] = 1;
+            // File, stage (the first): big tempo, spectrogram, waveform, spectrum, stereo field; at 80 columns the code
+            // keeps the room and the visuals go.
+            model.layouts[1] = 0;
             paint(model, frame, profile, width, height);
             labels_readable(frame, profile, "stage");
-            assert(visible_cells(frame, model, orpheo::PanelKind.Spectrogram) > 0);
+            if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrogram) > 0); }
             if width >= 160 { assert(visible_cells(frame, model, orpheo::PanelKind.Spectrum) > 0); }
             // Pattern: bass (notes) and the first drums pattern (step lanes, the structure strip).
             model.level = orpheo::Level.Pattern;

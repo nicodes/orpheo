@@ -1,7 +1,7 @@
 // The pieces under the screens: finding patterns, mute and solo, the null engine's signal, traits, which panels
 // apply, and layouts (their tree, their file form and the solver).
 import orpheo from "..";
-import loon from "nicodes/loon@v0.6.0";
+import loon from "nicodes/loon@v0.7.1";
 import .support;
 import os;
 import std;

@@ -47,11 +47,13 @@ struct PanelInfo {
     priority: i32        = 50,
     chart:    bool       = false,
     column:   AutoColumn = AutoColumn.None,
+    // Drawn under a label line naming it (when panels have no borders); the code and the top strip have none.
+    labelled: bool = true,
 }
 
 let PANELS = [
     PanelInfo { kind: PanelKind.Editor, id: "editor", title: "Code", levels: AT_FILE | AT_PATTERN, min_w: 20,
-                min_h: 3, priority: 100, column: AutoColumn.Main },
+                min_h: 3, priority: 100, column: AutoColumn.Main, labelled: false },
     PanelInfo { kind: PanelKind.Log, id: "log", title: "Log", levels: AT_WORKSPACE | AT_FILE | AT_PATTERN, min_w: 20,
                 min_h: 3, priority: 60 },
     PanelInfo { kind: PanelKind.FileTiles, id: "file-tiles", title: "Files", levels: AT_WORKSPACE, min_w: 24, min_h: 5,
@@ -59,9 +61,11 @@ let PANELS = [
     PanelInfo { kind: PanelKind.PatternStrips, id: "pattern-strips", title: "Patterns", levels: AT_FILE, min_w: 24,
                 min_h: 3, priority: 80 },
     PanelInfo { kind: PanelKind.Tempo, id: "tempo", title: "Tempo", levels: AT_WORKSPACE | AT_FILE | AT_PATTERN,
-                needs: TelemetryCaps { clock: true, .. }, min_w: 16, min_h: 3, priority: 70, column: AutoColumn.Top },
+                needs: TelemetryCaps { clock: true, .. }, min_w: 16, min_h: 3, priority: 70, column: AutoColumn.Top,
+                labelled: false },
     PanelInfo { kind: PanelKind.BeatBar, id: "beat-bar", title: "Beat", levels: AT_FILE | AT_PATTERN,
-                needs: TelemetryCaps { clock: true, .. }, min_w: 12, min_h: 3, priority: 40, column: AutoColumn.Top },
+                needs: TelemetryCaps { clock: true, .. }, min_w: 12, min_h: 3, priority: 40, column: AutoColumn.Top,
+                labelled: false },
     PanelInfo { kind: PanelKind.Spectrum, id: "spectrum", title: "Spectrum", levels: AT_FILE | AT_PATTERN,
                 needs: TelemetryCaps { spectrum: true, .. }, traits: NEEDS_EVENTS, min_w: 16, min_h: 5, priority: 55,
                 chart: true, column: AutoColumn.Side },

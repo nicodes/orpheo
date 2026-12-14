@@ -154,10 +154,58 @@ if os.name == 'nt':
                 time.sleep(0.05)
             raise AssertionError(f'Missing {text!r}, exit {self.exit_code() if not self.alive() else "running"}:\n{self.display()}')
 
+        def click(self, text, seconds=60):
+            """A left click on the middle of `text`, as SGR reports the pseudoconsole turns into mouse records."""
+            self.contains(text, seconds)
+            with self.lock:
+                lines = list(self.screen.display)
+            row = next(i for i, line in enumerate(lines) if text in line)
+            column = lines[row].index(text) + len(text) // 2
+            self.send(f'\x1b[<0;{column + 1};{row + 1}M')
+            self.send(f'\x1b[<0;{column + 1};{row + 1}m')
+
         def close(self):
             if self.alive():
                 k32.TerminateProcess(self.process, 1)
             k32.ClosePseudoConsole(self.hpc)
+
+
+# The glyphs Orpheo's controls use, checked under the pseudoconsole at 80 columns: shown, one cell wide, at the left
+# and at the right edge (see `glyph` in controls.goose for the forms used where they may not show).
+GLYPHS = '▶■●○‹›×−↑↓←→☰·━▏'
+
+
+@unittest.skipUnless(os.name == 'nt', 'ConPTY journeys run on Windows')
+class Glyphs(unittest.TestCase):
+    def test_control_glyphs_under_the_pseudoconsole(self):
+        with tempfile.TemporaryDirectory(prefix='orpheo-glyphs-') as folder:
+            script = Path(folder, 'glyphs.py')
+            script.write_text(
+                'import sys, time\n'
+                f'for g in {GLYPHS!r}:\n'
+                '    sys.stdout.write(" " + g + "|" + " " * 73 + g + "|\\r\\n")\n'
+                'sys.stdout.flush()\n'
+                'time.sleep(5)\n', encoding='utf-8')
+            env = dict(os.environ, PYTHONIOENCODING='utf-8')
+            terminal = ConPty(f'"{sys.executable}" "{script}"', 80, len(GLYPHS) + 4, env)
+            try:
+                terminal.contains(GLYPHS[-1] + '|', 30)
+                time.sleep(1)
+                with terminal.lock:
+                    lines = list(terminal.screen.display)
+                failed = []
+                for g in GLYPHS:
+                    line = next((ln for ln in lines if '|' in ln and ln[1:2] == g), None)
+                    if line is None:
+                        line = next((ln for ln in lines if ln.count('|') == 2 and g in ln), '')
+                    left = line[1:3] == g + '|'
+                    right = line[76:78] == g + '|'
+                    print(f'conpty glyph {g} U+{ord(g):04X}: left {left}, right edge {right}: {line.rstrip()!r}')
+                    if not (left and right):
+                        failed.append(g)
+                print(f'conpty glyphs that do not show whole: {"".join(failed) or "none"}')
+            finally:
+                terminal.close()
 
 
 @unittest.skipUnless(os.name == 'nt', 'ConPTY journeys run on Windows')
@@ -170,12 +218,14 @@ class Console(unittest.TestCase):
             try:
                 terminal.contains('a.strudel')
                 terminal.contains('b.strudel')
-                terminal.contains('[Files]')
+                terminal.contains('Enter opens it')
                 # Keys reach the loop through the console wait: Enter opens the selected file and starts its engine.
                 terminal.send('\r')
-                terminal.contains('engine null: running')
+                # The engine is on and quiet; the play button is on the top line.
+                terminal.contains('○ silent')
+                terminal.contains('▶ Play')
                 terminal.contains('note("c e g")')
-                # The plain layout keeps the log in view for the rest of the journey.
+                # The plain layout keeps the log in view for the rest of the journey (Stage, Deck, then Plain).
                 terminal.send(F3 + F3)
                 terminal.contains('layout: Plain')
                 terminal.contains('opened a.strudel')
@@ -200,18 +250,21 @@ class Console(unittest.TestCase):
                 # Out to the files and into another one, zooming to its second pattern and back.
                 terminal.escape()
                 terminal.escape()
-                terminal.contains('[Files]')
+                terminal.contains('FILES ◂')
                 terminal.send('\x1b[F\r')  # End: the last tile
-                terminal.contains('Code: patterns.strudel')
+                terminal.contains('Workspace › patterns.strudel')
                 terminal.escape()
                 terminal.send(RIGHT + '\r')
-                terminal.contains('pattern 2/3')
+                terminal.contains('pattern 2 of 3')
                 terminal.escape()  # the pattern's code has the keys: leave it, then zoom out twice
                 terminal.escape()
                 terminal.escape()
-                terminal.contains('[Files]')
+                terminal.contains('FILES ◂')
                 terminal.send('\x1b[H\r')  # Home: the first tile
-                terminal.contains('Code: a.strudel')
+                terminal.contains('Workspace › a.strudel')
+                # The mouse: a click on Play plays the whole file (console mouse records, through Loon's decoding).
+                terminal.click('▶ Play')
+                terminal.contains('eval #3 document')
                 # Quitting with unsaved changes asks; n discards them.
                 terminal.send('y')
                 terminal.contains('(modified)')

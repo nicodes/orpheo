@@ -109,6 +109,8 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
         if has_mark { marks.push(mark); }
     }
     loon::code_draw(frame, area, editor, options, spans[..], marks[..], model.now);
+    detail_pattern_meters(model, frame, editor, first, end);
+    if !editor.wrap { detail_pattern_controls(model, frame, editor, first, end, ctx); }
     // Under the pattern's lines, why there is nothing else to see for it, when the automatic layout has nothing more.
     if range_first > 0 && body.height - area.height >= 3 {
         var note: u8[>..] = [];
@@ -123,6 +125,71 @@ fn panel_editor(model: const Model&, frame: loon::Frame&, body: loon::Rect, ctx:
     // The error's message after the end of its line, where there is room; a configuration file's problems the same way.
     if error_line > 0 && s.error_text.len > 0 { detail_line_message(model, frame, editor, first, end, error_line, s.error_text[..]); }
     for i in problem_lines.len { detail_line_message(model, frame, editor, first, end, problem_lines[i], s.problems[i].text[..]); }
+}
+
+// A small level meter at the end of each pattern's first line (mockup F), where the line leaves room for it: how
+// loud the pattern is now, in the signal colours; nothing for a muted pattern or one that is quiet.
+let PATTERN_METER = 10;
+
+fn detail_pattern_meters(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64) {
+    let theme = model.theme;
+    let s = model.sessions[model.current];
+    if editor.wrap || !(s.status == EngineStatus.Running && s.frame.running) { return; }
+    let view = editor.view;
+    let x = view.x + view.width - PATTERN_METER - 1;
+    for p in s.patterns {
+        let line = p.span.first_line - 1;
+        if line < first || line >= end || p.span.muted { continue; }
+        // Its own peak from the engine's tap for it, on a 48 dB scale; how busy it is where the engine has no taps.
+        var level = clamp(p.traits.activity, 0.0, 1.0);
+        if s.caps.telemetry.pattern_audio {
+            level = 0.0;
+            for tap in s.frame.taps {
+                if tap.pattern_line == p.eval_line as i32 { level = clamp((decibels(tap.peak) + 48.0) / 48.0, 0.0, 1.0) as f32; }
+            }
+        }
+        if level < 0.02 { continue; }
+        let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
+        if view.x + width - editor.scroll_x + 3 > x { continue; }
+        let y = view.y + (line - editor.scroll_line);
+        charts::meter(frame, loon::Rect { x, y as i32, PATTERN_METER, 1 }, level, -1.0,
+                      charts::Meter { scale: scale(theme), track: color(theme.ground), peak: color(theme.text), ground: style_text(theme), .. });
+    }
+}
+
+// The mouse on a pattern's first line: its gutter mark mutes it; ▶ plays it alone, S solos it and › goes into it,
+// chips at the end of the line shown on the picked pattern and on the line under the pointer (over the meter where the
+// line is long); the meter goes into it too.
+fn detail_pattern_controls(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64,
+                           ctx: PanelContext) {
+    if ctx.zones.len == 0 { return; }
+    let s = model.sessions[model.current];
+    let view = editor.view;
+    let gutter = editor.gutter;
+    let meter_x = view.x + view.width - PATTERN_METER - 1;
+    for p, i in s.patterns {
+        let line = p.span.first_line - 1;
+        if line < first || line >= end { continue; }
+        let y = (view.y + (line - editor.scroll_line)) as i32;
+        if y < view.y || y >= view.y + view.height { continue; }
+        if gutter.width > 0 { zone(ctx, T_MUTE, i, loon::Rect { gutter.x, y, gutter.width, 1 }); }
+        if model.level != Level.File { continue; }
+        zone(ctx, T_INTO, i, loon::Rect { meter_x, y, PATTERN_METER, 1 });
+        let picked = p.id == s.focus_pattern;
+        let under = model.pointer.motion && model.pointer.y == y && loon::contains(view, model.pointer.x, model.pointer.y);
+        if !picked && !under { continue; }
+        let width = loon::code_display_column(editor, loon::CodePosition { line, loon::code_line(editor, line).len });
+        let ends = view.x + width - editor.scroll_x + 2;
+        // Before the meter where the line leaves room, else over it.
+        var x = meter_x - 1 - chip_width("▶") - 1 - chip_width("S") - 1 - chip_width("›");
+        if ends > x { x = meter_x; }
+        if ends > x { continue; }
+        // Over the meter, its cells between the chips are cleared.
+        if x == meter_x { loon::fill(frame, loon::Rect { x, y, view.x + view.width - x, 1 }, style_text(model.theme)); }
+        x += panel_chip(model, frame, ctx, x, y, "▶", T_PLAY_ROW, i) + 1;
+        x += panel_chip(model, frame, ctx, x, y, "S", T_SOLO, i, true, p.soloed) + 1;
+        panel_chip(model, frame, ctx, x, y, "›", T_INTO, i);
+    }
 }
 
 fn detail_line_message(model: const Model&, frame: loon::Frame&, editor: const loon::CodeEditor&, first: i64, end: i64,

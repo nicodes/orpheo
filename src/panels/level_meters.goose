@@ -14,7 +14,7 @@ fn panel_level_meters(model: const Model&, frame: loon::Frame&, body: loon::Rect
     let theme = model.theme;
     if panel_pattern_sound(model, ctx) {
         if !panel_pattern_audible(model, frame, body, ctx) { return; }
-        detail_meter_row(frame, body, body.y, max(1, body.height), "P", s.tap.rms, s.tap.peak, theme);
+        detail_meter_row(frame, body, body.y + (body.height - 1) / 2, 1, "P", s.tap.rms, s.tap.peak, theme);
         return;
     }
     let channels = ["L", "R"];
@@ -22,7 +22,8 @@ fn panel_level_meters(model: const Model&, frame: loon::Frame&, body: loon::Rect
     for side in 2 {
         let y = body.y + (side * rows) as i32;
         if y >= body.y + body.height { break; }
-        detail_meter_row(frame, body, y, min(rows, body.y + body.height - y), channels[side], s.frame.rms[side],
+        // One row a channel, in the middle of its share: a thin bar reads as a meter, a tall one as a box.
+        detail_meter_row(frame, body, y + (rows - 1) / 2, 1, channels[side], s.frame.rms[side],
                          s.frame.peak[side], theme);
     }
 }
@@ -35,6 +36,6 @@ fn detail_meter_row(frame: loon::Frame&, body: loon::Rect, y: i32, rows: i64, na
     let label_width: i32 = 8;
     let bar = loon::Rect { body.x + 2, y, max(0, body.width - 2 - label_width), rows as i32 };
     charts::meter(frame, bar, detail_meter_position(rms), detail_meter_position(peak),
-                  charts::Meter { scale: scale(theme), track: color(theme.unlit), peak: color(theme.text), ground: style_text(theme), .. });
+                  charts::Meter { scale: scale(theme), low: QUIET_FLOOR, track: color(theme.unlit), peak: color(theme.text), ground: style_text(theme), .. });
     loon::text(frame, body, body.x + body.width - label_width + 1, y, db[..], style_dim(theme));
 }

@@ -4,7 +4,9 @@ import loon;
 import math;
 import std;
 
-// The beats of the current cycle as lights, the current one lit, with the cycle's progress as text under them.
+// The cycle's sixteen steps on one calm row, in four beats set apart by a space, each the same mark: faint for steps
+// still to come, dim for the steps already played this cycle, bright for the step sounding now. Under it, where there is a row, which beat it is. The tempo's figures and the
+// state on the top line lead; this only keeps time.
 
 let BEATS = 4;
 let SUBDIVISIONS = 4;
@@ -15,31 +17,35 @@ fn panel_beat_bar(model: const Model&, frame: loon::Frame&, body: loon::Rect, ct
     let s = model.sessions[ctx.session];
     let running = s.status == EngineStatus.Running && s.frame.running;
     let phase = if running { fract(s.frame.cycle) } else { 0.0 };
-    var levels: f64[BEATS * SUBDIVISIONS] = [0.0; BEATS * SUBDIVISIONS];
-    let lit = (phase * BEATS * SUBDIVISIONS) as! i64;
-    for i in BEATS * SUBDIVISIONS {
-        let on_beat = i % SUBDIVISIONS == 0;
-        levels[i] = if !running { 0.0 } else if i == lit { 1.0 } else if i < lit { if on_beat { 0.55 } else { 0.3 } }
-                    else { 0.0 };
+    let steps = BEATS * SUBDIVISIONS;
+    let lit = (phase * steps) as! i64;
+    // The row: in the middle of a three-row strip (level with the tempo's figures), else the first.
+    let row = if body.height >= 3 { 1 } else { 0 };
+    // Each step's width: the row less a space between beats, shared evenly, at most four columns a step.
+    let width: i64 = body.width;
+    let span = clamp((width - (BEATS - 1)) / steps, 1, 4);
+    let ground = theme.ground;
+    for i in steps {
+        let beat = i / SUBDIVISIONS;
+        let x = beat * (SUBDIVISIONS * span + 1) + (i % SUBDIVISIONS) * span;
+        if x + span > width { break; }
+        // One mark for every step; only its brightness says coming (faint), played (dim) or now (bright).
+        // Without colour (monochrome) brightness cannot show, so there the step now is a block and coming steps thin.
+        let glyph = if !look_by_glyph(theme) { "━" } else if running && i == lit { "█" } else if running && i < lit { "━" } else { "─" };
+        let ink = if running && i == lit { color(theme.highlight) }
+                  else if running && i < lit { color(theme.dim) }
+                  else { charts::mix(color(theme.dim), theme.ground, 0.65) };
+        var cell: u8[>..] = [];
+        // A step one column narrower than its share, so the steps read as separate.
+        let drawn = if span >= 3 { span - 1 } else { span };
+        for k in drawn { cell.append(glyph); }
+        put(frame, body, row, cell[..], loon::Style { fg: ink, bg: color(ground), .. }, x);
     }
-    let lights = loon::Rect { body.x, body.y, body.width, min(2, body.height) };
-    charts::segments(frame, lights, levels[..], charts::Segments { scale: scale(theme), unlit: color(theme.unlit), gap: 1,
-                                                                    ground: style_text(theme), shades: look_by_glyph(theme) });
-    if body.height >= 3 {
+    if body.height >= 2 {
         var text: u8[>..] = [];
-        if running { format(text, "beat ", lit / SUBDIVISIONS + 1, " of ", BEATS, " · ", (phase * 100.0) as! i64, "%"); }
-        else if s.status == EngineStatus.Running {
-            // The engine is up but its clock is not going: nothing was evaluated yet, or it was hushed. The longest
-            // form that fits.
-            let key = command_key(config_bindings(model.config), Command.Evaluate);
-            let long = str("not playing · ", key[..], " plays the code");
-            let short = str(key[..], " plays");
-            text.append(if loon::text_width(long[..]) <= body.width { long[..] } else if loon::text_width(short[..]) <= body.width { short[..] } else { "silent" });
-        } else {
-            let key = command_key(config_bindings(model.config), Command.ToggleEngine);
-            let long = str("engine ", status_name(s.status), " · ", key[..], " starts it");
-            text.append(if loon::text_width(long[..]) <= body.width { long[..] } else { status_name(s.status) });
-        }
-        put(frame, body, body.height - 1, text[..], style_dim(theme));
+        if running { format(text, "beat ", lit / SUBDIVISIONS + 1, " of ", BEATS); }
+        // Silent: the top line and the largest chart say which key plays it.
+        else { text.append(if s.status == EngineStatus.Running { "silent" } else { status_name(s.status) }); }
+        put(frame, body, row + 1, text[..], style_dim(theme));
     }
 }

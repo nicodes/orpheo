@@ -4,7 +4,7 @@ import loon;
 import math;
 import std;
 
-// The events in the engine's window, one per line: when (in cycles from the start of the current cycle), which
+// The events in the engine's window in time order, one per line: when (in cycles from the start of the current cycle), which
 // pattern, what it plays and its named parameters. The ones sounding now are marked ▶ and drawn in the accent colour.
 // The panel's title names the cycle ("Events · cycle 2"), and below 5 rows also the playhead (", now 0.42"): the
 // title costs no row and is never cut by the columns (see `events_title`). The rows go to events first; by the body's
@@ -65,32 +65,62 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
         row += 1;
         placed = true;
     }
-    for e in f.events {
-        if row >= body.height { break; }
+    // The events in time order, and from where they are listed: the first sounding one (or the first after the
+    // playhead) kept in view, a third of the way down.
+    var order: i64[>..] = [];
+    for e, i in f.events {
         if !panel_event(ctx, e) { continue; }
+        var at = order.len;
+        order.push(i);
+        while at > 0 && f.events[order[at - 1]].start > e.start {
+            order[at] = order[at - 1];
+            at -= 1;
+        }
+        order[at] = i;
+    }
+    var focus = order.len;
+    for k in order.len {
+        let e = f.events[order[k]];
+        if e.end > f.cycle || e.start > f.cycle { focus = k; break; }
+    }
+    let rows: i64 = body.height - row - (if placed { 0 } else { 1 });
+    // The wheel moves the list from there (see `events_scroll`).
+    let skip = clamp(focus - rows / 3 + model.events_scroll, 0, max(0, order.len - rows));
+    for k in order.len - skip {
+        let e = f.events[order[skip + k]];
+        if row >= body.height { break; }
         if !placed && e.start > f.cycle {
             now_row();
             if row >= body.height { break; }
         }
         let now = f.running && e.start <= f.cycle && f.cycle < e.end;
-        var line: u8[>..] = [];
-        line.append(if now { "▶ " } else { "  " });
+        // The times and parameters dim, the pattern and what it plays in full; the sounding event in the accent.
+        var times: u8[>..] = [];
+        times.append(if now { "▶ " } else { "  " });
         let start = fixed_text(e.start - base, 2);
         let end = fixed_text(e.end - base, 2);
-        format(line, start[..]);
-        pad_with(line, start.len, 6);
-        format(line, end[..]);
-        pad_with(line, end.len, 6);
+        format(times, start[..]);
+        pad_with(times, start.len, 6);
+        format(times, end[..]);
+        pad_with(times, end.len, 6);
+        var middle: u8[>..] = [];
         let owner = owner_pattern(s, e.pattern_line);
         let name = if owner >= 0 { s.patterns[owner].display[..] } else { "?" };
-        line.append(name);
-        pad_with(line, name.len, 9);
+        middle.append(name);
+        pad_with(middle, name.len, 9);
         var plays: u8[>..] = [];
         event_label(plays, e);
-        line.append(plays[..]);
-        pad_with(line, plays.len, 9);
-        for p in e.params { format(line, param_name(p.param), "=", fixed_text(p.value, 2)[..], " "); }
-        row_text(row, line[..], if now { style_accent(theme) } else { style_text(theme) });
+        middle.append(plays[..]);
+        pad_with(middle, plays.len, 9);
+        var params: u8[>..] = [];
+        for p in e.params { format(params, param_name(p.param), "=", fixed_text(p.value, 2)[..], " "); }
+        let quiet = if now { style_accent(theme) } else { style_dim(theme) };
+        let loud = if now { style_accent(theme) } else { style_text(theme) };
+        var x = detail_events_part(frame, body, row, 0, times[..], quiet);
+        x = detail_events_part(frame, body, row, x, middle[..], loud);
+        detail_events_part(frame, body, row, x, params[..], quiet);
+        // A click puts the caret on what played it.
+        if ctx.session == model.current { zone(ctx, T_ELEMENT, event_spot(model, ctx.session, order[skip + k]), loon::Rect { body.x, body.y + row as i32, body.width, 1 }); }
         row += 1;
     }
     if row == first_event_row {
@@ -99,4 +129,20 @@ fn panel_events_table(model: const Model&, frame: loon::Frame&, body: loon::Rect
     }
     // After the last event: the playhead is past every event shown.
     if !placed && row < body.height { now_row(); }
+}
+
+// One part of a row from column `x`, in its own style, cut with an ellipsis where the width ends; the column after it
+// (past the width once cut).
+fn detail_events_part(frame: loon::Frame&, body: loon::Rect, row: i64, x: i64, part: const u8[:], style: loon::Style) -> i64 {
+    let width: i64 = body.width;
+    let room = width - x;
+    if room <= 0 || part.len == 0 { return x; }
+    let shown = loon::text_width(part);
+    if shown <= room {
+        put(frame, body, row, part, style, x);
+        return x + shown;
+    }
+    let fitted = fit_text(part, room);
+    put(frame, body, row, fitted[..], style, x);
+    return width + 1;
 }

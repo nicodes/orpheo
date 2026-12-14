@@ -13,6 +13,11 @@ struct Bars {
     high: f64 = 1.0,
     // Empty columns after each bar, used only when every bar gets at least two columns.
     gap: i32 = 1,
+    // The fewest columns a bar takes with its gap: values are merged (by their largest) into fewer bars to keep it.
+    // 2 or more leaves a gap between every two bars.
+    pitch: i64 = 1,
+    // Colour each bar by its own value (the whole bar one colour, louder brighter) instead of by height.
+    by_value: bool = false,
     // Colour of the peak-hold caps.
     peak:   loon::Color = loon::Color.Rgb { 0xe7, 0xe5, 0xe4 },
     ground: loon::Style = ground_style(),
@@ -35,7 +40,7 @@ fn detail_bars<T, P>(frame: loon::Frame&, area: loon::Rect, values: const T[:], 
     loon::fill(frame, box, options.ground);
     if box.width == 0 || box.height == 0 || values.len == 0 { return; }
     let width: i64 = box.width;
-    let slots = min(values.len, width);
+    let slots = max(1, min(values.len, width / clamp(options.pitch, 1, width)));
     for slot in slots {
         let first, last = detail_bucket(values.len, slots, slot);
         let value = detail_bucket_max(values, first, last, 0.0, 1.0);
@@ -52,6 +57,11 @@ fn detail_height_color(options: Bars, position: f64) -> loon::Color {
     return scale_color(options.scale, options.low + (options.high - options.low) * position);
 }
 
+// A cell's colour: by its height, or with `by_value` by the bar's value.
+fn detail_cell_color(options: Bars, position: f64, value: f64) -> loon::Color {
+    return detail_height_color(options, if options.by_value { value } else { position });
+}
+
 // One column of an upright bar. Heights are counted in eighths of a cell from the box's top edge.
 fn detail_bar_column(frame: loon::Frame&, box: loon::Rect, x: i64, value: f64, peak: f64, options: Bars) {
     let rows: i64 = box.height;
@@ -62,7 +72,7 @@ fn detail_bar_column(frame: loon::Frame&, box: loon::Rect, x: i64, value: f64, p
         let start = top - row * 8;
         if start >= 8 { continue; }
         let middle = (row * 8 * 2 + max(start, 0) + 8) as f64 / 2.0;
-        let color = detail_height_color(options, (total - middle) / total);
+        let color = detail_cell_color(options, (total - middle) / total, value);
         detail_column_span(frame, x, box.y + row, start, 8, color, options.ground);
     }
     let held = (peak * total + 0.5) as! i64;
@@ -84,7 +94,7 @@ fn detail_mirrored_column(frame: loon::Frame&, box: loon::Rect, x: i64, value: f
         let end = half + reach - row * 8;
         if end <= 0 || start >= 8 { continue; }
         let middle = (row * 8 * 2 + max(start, 0) + min(end, 8)) as f64 / 2.0;
-        let color = detail_height_color(options, abs(middle - half) / half);
+        let color = detail_cell_color(options, abs(middle - half) / half, value);
         detail_column_span(frame, x, box.y + row, start, end, color, options.ground);
     }
     let held = (peak * half + 0.5) as! i64;
