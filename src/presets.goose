@@ -67,7 +67,7 @@ fn preset_stage_narrow() -> Layout {
     add_split(l, 1, SplitAxis.Row, cells(4));
     add_leaf(l, 2, PanelKind.Tempo, weight(2));
     add_leaf(l, 2, PanelKind.BeatBar, weight(3));
-    add_leaf(l, 1, PanelKind.LevelMeters, cells(4));
+    add_leaf(l, 1, PanelKind.LevelMeters, cells(3));
     add_leaf(l, 1, PanelKind.Editor, weight(1));
     return l;
 }
