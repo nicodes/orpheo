@@ -170,6 +170,44 @@ if os.name == 'nt':
             k32.ClosePseudoConsole(self.hpc)
 
 
+# The glyphs Orpheo's controls use, checked under the pseudoconsole at 80 columns: shown, one cell wide, at the left
+# and at the right edge (see `glyph` in controls.goose for the forms used where they may not show).
+GLYPHS = '▶■●○‹›×−↑↓←→☰·━▏'
+
+
+@unittest.skipUnless(os.name == 'nt', 'ConPTY journeys run on Windows')
+class Glyphs(unittest.TestCase):
+    def test_control_glyphs_under_the_pseudoconsole(self):
+        with tempfile.TemporaryDirectory(prefix='orpheo-glyphs-') as folder:
+            script = Path(folder, 'glyphs.py')
+            script.write_text(
+                'import sys, time\n'
+                f'for g in {GLYPHS!r}:\n'
+                '    sys.stdout.write(" " + g + "|" + " " * 73 + g + "|\\r\\n")\n'
+                'sys.stdout.flush()\n'
+                'time.sleep(5)\n', encoding='utf-8')
+            env = dict(os.environ, PYTHONIOENCODING='utf-8')
+            terminal = ConPty(f'"{sys.executable}" "{script}"', 80, len(GLYPHS) + 4, env)
+            try:
+                terminal.contains(GLYPHS[-1] + '|', 30)
+                time.sleep(1)
+                with terminal.lock:
+                    lines = list(terminal.screen.display)
+                failed = []
+                for g in GLYPHS:
+                    line = next((ln for ln in lines if '|' in ln and ln[1:2] == g), None)
+                    if line is None:
+                        line = next((ln for ln in lines if ln.count('|') == 2 and g in ln), '')
+                    left = line[1:3] == g + '|'
+                    right = line[76:78] == g + '|'
+                    print(f'conpty glyph {g} U+{ord(g):04X}: left {left}, right edge {right}: {line.rstrip()!r}')
+                    if not (left and right):
+                        failed.append(g)
+                print(f'conpty glyphs that do not show whole: {"".join(failed) or "none"}')
+            finally:
+                terminal.close()
+
+
 @unittest.skipUnless(os.name == 'nt', 'ConPTY journeys run on Windows')
 class Console(unittest.TestCase):
     def test_open_edit_evaluate_save_resize_and_quit(self):
