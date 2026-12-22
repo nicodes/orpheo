@@ -1,0 +1,12 @@
+{
+  "name": "Orpheo",
+  "url": "https://nicodes.github.io/orpheo/",
+  "repository": "https://github.com/nicodes/orpheo",
+  "description": "A terminal control room for live-coding music: edit Strudel patterns, play them, and watch them as spectrum, scope, piano roll and step grid.",
+  "pages": [
+    {"slug": "start", "label": "Install"},
+    {"slug": "guide", "label": "Guide", "grouped": true},
+    {"slug": "configure", "label": "Configure", "grouped": true},
+    {"slug": "reference", "label": "Reference", "grouped": true}
+  ]
+}

@@ -1,0 +1,35 @@
+{{style}}
+<section class="hero hero-single wrap">
+  <div class="hero-copy">
+    <h1>Live-code music <em>in your terminal.</em></h1>
+    <p class="lede">Orpheo is a control room for live-coding music. You edit Strudel patterns in the terminal, evaluate them with Ctrl+Enter, and watch what plays: spectrum, scope, piano roll, step grid and levels, for the whole mix or one pattern at a time. Strudel makes the sound, in a browser Orpheo starts and drives in the background.</p>
+    <div class="actions">
+      <a class="button primary" href="@ROOT@start/">Install</a>
+      <a class="button secondary" href="@ROOT@guide/">Read the guide</a>
+    </div>
+  </div>
+</section>
+<div class="wrap home-screen">
+  <figure class="screen-figure">
+    {{screen:file-deck}}
+    <figcaption>One file in the Deck layout, playing on the null engine. Captured from the real binary when this site was built.</figcaption>
+  </figure>
+</div>
+<div class="wrap home-body">
+  <section>
+    <h2 id="what">What it does</h2>
+    <div class="feature-grid">
+      <div class="feature"><h3>Three levels</h3><p>Every file of a folder as tiles, one file with its patterns, or one pattern alone. Enter zooms in, Esc zooms out.</p></div>
+      <div class="feature"><h3>An editor made for patterns</h3><p>Undo, selection, find, syntax colours, the words that are sounding lit as they play, evaluation errors marked on their line.</p></div>
+      <div class="feature"><h3>Live views</h3><p>Twenty-one panels, from a spectrogram to a drum-machine grid. A pattern that plays notes gets a piano roll; one that plays drums gets a step grid.</p></div>
+      <div class="feature"><h3>Your layouts and keys</h3><p>Rearrange any screen in the layout mode, or write layouts, panel rules, key bindings and a theme in a TOML file that F6 opens in Orpheo.</p></div>
+      <div class="feature"><h3>Several files at once</h3><p>Each open file plays in its own engine, with its own clock, mute and solo.</p></div>
+      <div class="feature"><h3>Any terminal</h3><p>Linux, macOS and Windows; true colour, 256 colours, 16 colours or none; every action has a key that works without enhanced keyboard support.</p></div>
+    </div>
+  </section>
+  <section>
+    <h2 id="status">Status</h2>
+    <p>Orpheo is early: version 0.y.z, and the layouts and keys may still change. The Strudel engine runs end to end on Linux and macOS; on Windows it is built the same way but has not yet been run end to end. Without a browser, Orpheo runs on its built-in null engine, which makes no sound but drives every view, so you can try everything first.</p>
+    <p>Orpheo is MIT-licensed and written in <a href="https://github.com/aardappel/goose">Goose</a> on <a href="https://nicodes.github.io/loon/">Loon</a> and <a href="https://nicodes.github.io/aukio/">Aukio</a>. Strudel is AGPL-licensed: Orpheo contains none of it. Your browser fetches it at run time.</p>
+  </section>
+</div>

@@ -1,0 +1,36 @@
+{{style}}
+<section>
+  <h2 id="command-line">Command line</h2>
+  <h3 id="usage">Usage</h3>
+  <p>Generated from the binary this site was built from.</p>
+  {{help}}
+  <h3 id="environment">Environment</h3>
+  <dl>
+    <dt><code>ORPHEO_BROWSER</code></dt><dd>The browser that runs Strudel, as <code>--browser</code> names it.</dd>
+    <dt><code>XDG_CONFIG_HOME</code>, <code>APPDATA</code>, <code>HOME</code></dt><dd>Where the configuration file is looked for; see <a href="@ROOT@configure/#files">the configuration file</a>.</dd>
+    <dt><code>XDG_CACHE_HOME</code>, <code>LOCALAPPDATA</code>, <code>HOME</code></dt><dd>Where browser profiles live; see <a href="@ROOT@guide/#profiles">profiles</a>.</dd>
+    <dt><code>TERM</code>, <code>COLORTERM</code>, <code>NO_COLOR</code></dt><dd>The terminal's colours; see <a href="@ROOT@configure/#terminals">terminals with few colours</a>.</dd>
+  </dl>
+  <p><code>--help</code>, <code>--version</code> and <code>--print-config</code> need no terminal. A wrong option, a folder that does not exist, or a <code>--browser</code> or <code>--config</code> file that does not exist stops Orpheo with exit status 2 and a message, before the terminal is touched.</p>
+</section>
+<section>
+  <h2 id="keys">Keys</h2>
+  <h3 id="key-table">Orpheo's keys</h3>
+  <p>Generated from Orpheo's key table. "In the editor" applies while the editor has the keys; "Outside the editor" after Esc has left it. The editor's own keys are listed in the <a href="@ROOT@guide/#editor-keys">guide</a>, and the layout mode's under <a href="@ROOT@configure/#layout-mode">Layout mode</a>. Ctrl+J evaluates as well because the Windows console and some terminals report Ctrl+Enter as Ctrl+J. The third column is the action's name in the configuration's <a href="@ROOT@configure/#key-bindings"><code>[keys]</code></a> table, which changes its keys; the ones marked (fixed) cannot be changed.</p>
+  {{keys}}
+</section>
+<section>
+  <h2 id="panels">Panels</h2>
+  <h3 id="panel-table">Every panel</h3>
+  <p>Generated from Orpheo's panel registry. The id is what a layout names. At the Pattern level a panel is offered only when the focused pattern has the trait in the fourth column; every panel also needs the engine to report its data, which both engines do.</p>
+  {{panels}}
+</section>
+<section>
+  <h2 id="configuration-keys">Configuration</h2>
+  <h3 id="config-key-table">Every key</h3>
+  <p>Checked against Orpheo's configuration reader when this site is built.</p>
+  {{config-keys}}
+  <h3 id="built-in-configuration">The built-in configuration</h3>
+  <p>The output of <code>orpheo --print-config</code>: every built-in layout, the files the workspace lists, every action's keys and the theme, with comments. Read back as a configuration file, it gives exactly the built-in configuration.</p>
+  {{print-config}}
+</section>

@@ -1,0 +1,60 @@
+{{style}}
+<section>
+  <h2 id="install">Install</h2>
+  <p>Orpheo is one executable. The installers download the release archive for your system from <a href="https://github.com/nicodes/orpheo/releases">GitHub Releases</a>, check its SHA-256 against the release's <code>checksums.txt</code> before anything is unpacked, and put the executable in a folder of your own. They need no administrator rights, never use <code>sudo</code>, and do not change your <code>PATH</code>; they tell you how when the folder is not on it.</p>
+  <h3 id="install-unix">Linux and macOS</h3>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>curl -fsSL https://nicodes.github.io/orpheo/install | sh</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <p>This installs <code>~/.local/bin/orpheo</code>. Linux x86-64 and arm64 (with glibc) and macOS on Intel and Apple silicon are supported. Options go after <code>sh -s --</code>:</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>curl -fsSL https://nicodes.github.io/orpheo/install | sh -s -- --version v0.1.0 --install-dir /opt/me/bin</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <ul>
+    <li><code>--version vX.Y.Z</code> installs that release instead of the latest.</li>
+    <li><code>--install-dir /absolute/path</code> installs there instead; the <code>INSTALL_DIR</code> environment variable does the same.</li>
+    <li><code>--uninstall</code> removes the executable.</li>
+  </ul>
+  <h3 id="install-windows">Windows</h3>
+  <p>In PowerShell:</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">&gt;</span><code>powershell -ExecutionPolicy Bypass -c "irm https://nicodes.github.io/orpheo/install.ps1 | iex"</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <p>This installs <code>%LOCALAPPDATA%\Programs\orpheo\orpheo.exe</code> for Windows on x86-64. To pass options, run the script as a script block:</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">&gt;</span><code>&amp; ([scriptblock]::Create((irm https://nicodes.github.io/orpheo/install.ps1))) -Version v0.1.0 -InstallDir C:\Tools\orpheo</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <p><code>-Version</code>, <code>-InstallDir</code> and <code>-Uninstall</code> work like the options above.</p>
+  <h3 id="upgrade">Upgrade and uninstall</h3>
+  <p>Run the installer again to upgrade: the new executable is verified first and then replaces the old one in a single step, so a failed download leaves the installed one as it was. Uninstalling removes only the executable. Your configuration stays in its folder (see <a href="@ROOT@configure/#files">where the configuration lives</a>), and so do any browser profiles left in the cache folder (see <a href="@ROOT@guide/#profiles">where profiles live</a>); delete those folders yourself if you want them gone.</p>
+  <h3 id="manual">By hand</h3>
+  <p>Each release has five archives, <code>orpheo_Linux_x86_64.tar.gz</code>, <code>orpheo_Linux_arm64.tar.gz</code>, <code>orpheo_Darwin_x86_64.tar.gz</code>, <code>orpheo_Darwin_arm64.tar.gz</code> and <code>orpheo_Windows_x86_64.zip</code>, and <code>checksums.txt</code>. Each archive holds the executable, <code>LICENSE</code> and <code>THIRD_PARTY_NOTICES.txt</code>. Every file has a build provenance attestation, which the GitHub CLI checks:</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>gh attestation verify orpheo_Linux_x86_64.tar.gz --repo nicodes/orpheo</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <h3 id="browser">A browser for Strudel</h3>
+  <p>Orpheo plays through <a href="https://strudel.cc">Strudel</a>, which runs in a Chromium-family browser: Chrome, Chromium, Edge, Brave or <code>chrome-headless-shell</code>. Orpheo finds one by itself. Without one it starts on its silent null engine and its log says how to name a browser; see <a href="@ROOT@guide/#engines">Engines</a>. Strudel also needs the network: the browser fetches it each time the engine starts.</p>
+  <h3 id="source">From source</h3>
+  <p>Install <a href="https://mise.jdx.dev">Mise</a>, Git and a C compiler (clang or gcc; on Windows, Visual Studio with the C++ tools). In a clone of the repository:</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>mise run setup &amp;&amp; mise run build</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <p>Setup builds the Goose compiler commit named in <code>goose.pin</code> (a few minutes the first time) and fetches Loon and Aukio; the build writes <code>.artifacts/build/orpheo</code>. <code>mise run help</code> lists every task.</p>
+</section>
+<section>
+  <h2 id="first-run">First run</h2>
+  <p>Orpheo opens a folder of pattern files: the files directly inside it whose extension is <code>.strudel</code>, <code>.str</code> or <code>.js</code>, the ones Strudel users save patterns as. Make one with a pattern in it and open it:</p>
+  <figure class="output"><figcaption class="command-bar"><span class="terminal-prompt" aria-hidden="true">$</span><code>mkdir beats &amp;&amp; cd beats &amp;&amp; printf '$: s("bd*2 [~ bd] sd ~")\n' &gt; drums.strudel &amp;&amp; orpheo</code><button type="button" class="copy" data-copy aria-label="Copy command" hidden></button></figcaption></figure>
+  <p>In a folder with no pattern files yet, the tiles say which extensions are listed, and <kbd>Ctrl+N</kbd> makes a new file there (<code>.strudel</code> unless you have <a href="@ROOT@guide/#files">listed others</a>). <code>orpheo DIR</code> opens another folder. <code>orpheo --engine null</code> runs without a browser and without sound, which is a good way to learn the keys. The terminal must be at least {{min-size}}; Orpheo uses the whole window and gives it back as it was when you quit with Ctrl+Q.</p>
+  <figure class="screen-figure">
+    {{screen:workspace-new}}
+    <figcaption>A folder of three files, none open yet: the Workspace level.</figcaption>
+  </figure>
+</section>
+<section>
+  <h2 id="tour">The five-minute tour</h2>
+  <h3 id="tour-open">1. Open a file and play it</h3>
+  <p>The tiles are the files of the folder. Choose one with the arrows and press Enter: Orpheo opens it at the File level, starts its engine, and puts you in the editor. Until you evaluate, the beat bar says <em>not playing</em> and which key plays the code. Press <kbd>Ctrl+Enter</kbd> to evaluate. In a terminal that cannot report Ctrl+Enter, <kbd>Alt+Enter</kbd> does the same, and <kbd>F5</kbd> evaluates the whole file. The lines sent flash, and the panels come alive: tempo and beat across the top, the pattern strips, the spectrum, the piano roll and the log.</p>
+  {{screen:file-deck}}
+  <h3 id="tour-edit">2. Change it while it plays</h3>
+  <p>Edit the code and evaluate again: the new version takes over from the old. The words that are sounding now are lit. A mistake marks its line with <code>E</code> and its message, and the last good pattern keeps playing. <kbd>Ctrl+.</kbd> (or <kbd>Alt+.</kbd>) hushes. <kbd>Ctrl+S</kbd> saves.</p>
+  <h3 id="tour-patterns">3. Mute, solo and zoom into a pattern</h3>
+  <p>A pattern is a section that starts with a label line: <code>$:</code>, or a name such as <code>bass:</code>. Press <kbd>Esc</kbd> to leave the editor; then <kbd>Left</kbd> and <kbd>Right</kbd> choose a pattern, <kbd>M</kbd> mutes it and <kbd>S</kbd> solos it. <kbd>Enter</kbd> zooms into the focused pattern: its own code, ready to edit, and the panels that fit what it plays. <kbd>Esc</kbd> there leaves the code for the panels, where <kbd>M</kbd> and <kbd>S</kbd> work again, and <kbd>Esc</kbd> once more goes back to the file. A muted pattern shows only its code and says how to unmute it.</p>
+  {{screen:pattern}}
+  <h3 id="tour-layouts">4. Other layouts</h3>
+  <p><kbd>F3</kbd> cycles the layouts of a level. Stage gives the code a spectrogram, waveform, spectrum and stereo field for performing; Plain is the code and the log.</p>
+  {{screen:file-stage}}
+  <p><kbd>F4</kbd> enters the layout mode, where you split, resize, swap and replace panels and save the result; see <a href="@ROOT@configure/#layout-mode">Layout mode</a>.</p>
+  <h3 id="tour-workspace">5. Every file at once</h3>
+  <p><kbd>Esc</kbd> zooms out to the Workspace level. Open a second file and play it too: every open file plays at the same time in its own engine, and the tiles show each one live.</p>
+  {{screen:workspace}}
+  <p><kbd>Ctrl+Q</kbd> quits, and asks first when a file has unsaved changes. The bottom line always shows the keys that apply where you are, most used first; when they do not all fit, <kbd>?</kbd> (or <kbd>F1</kbd> in the editor) shows the next page. <kbd>F6</kbd> opens your configuration file in Orpheo, where you can change the layouts, the theme and any key; see <a href="@ROOT@configure/#edit-config">editing the configuration</a>. Next: the <a href="@ROOT@guide/">guide</a>.</p>
+</section>
